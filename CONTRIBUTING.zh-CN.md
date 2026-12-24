@@ -49,7 +49,7 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 | --- | --- |
 | `src/index.ts` | 薄 Host 适配层：监听器、一次 `ctx.llm.stream` 请求、`agent.steer()`、可选状态 Fetch 路由与状态日志格式。 |
 | `src/core/` | 与 Host 无关的配置、控制器、证据快照、提示、严格结论解析、测试门槛、引导渲染、脱敏与文本辅助。 |
-| `client/client.js` | 注册在 `conversation.composer.dock` 的 Web 状态条；挂载期间约每 2 秒轮询状态路由。 |
+| `client/client.js` | 注册在 `conversation.chat.turnTail` 的 Web 回复内状态行（ID `fortisloop-status`，order 90）；行挂载时为该已完成轮次获取一次状态。`package.json` 的 `dsh.client.inject` 只为激活顺序指定 `@deepseek-ai/dsh-client-ui-chat`。 |
 | `cordis.patch.yml` | 插入 `fortisloop` 行，`name` 为 `dsh-fortisloop`，`config: {}`。 |
 | `locale/en.json`、`locale/zh.json` | Plugin Manager 展示元数据：标题、固定描述、本地化 `meta.detail`。 |
 | `assets/fortisloop.svg`、`icon.svg` | 原创双语 Logo 与包图标。两者都是手写 SVG，不含文字、字体、脚本或远程引用。 |
@@ -66,11 +66,11 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 
 | 分层 | 位置 | 验证什么 |
 | --- | --- | --- |
-| 单元 | `tests/unit/` | 配置默认值与校验、证据归类与测试门槛、严格结论解析与门槛覆盖、流/错误处理、控制器预算、取消与去重、脱敏、文本边界、引导文案。 |
-| 集成 | `tests/integration/` | 与 Host 无关的核心决策流程（首次通过、缺证补救、复验通过/失败、受阻、纯分析、过期/矛盾证据、伪造引用、超时、取消与销毁），使用可控时钟与请求计数。 |
-| 宿主 | `tests/host/` | 通过 `@deepseek-ai/dsh-agent-loop-testkit` 的真实 DSH 运行时：默认配置、购物车轮次、预算内的补救循环（最多八次验收与七条引导）、同轮继续、可见状态、无递归、首次通过只验收一次，以及显式关闭后的原始行为。导入的是已构建的 tarball，而不只是 `src/`。 |
+| 单元 | `tests/unit/` | 配置默认值与校验、证据归类与测试门槛、严格结论解析与门槛覆盖、流/错误处理、控制器预算、取消与去重、按轮次保留至多 32 条状态与精确轮次查询、脱敏、文本边界、引导文案。 |
+| 集成 | `tests/integration/` | 与 Host 无关的核心决策流程（首次通过、缺证修复、复验通过/失败、受阻、纯分析、过期/矛盾证据、伪造引用、超时、取消与销毁），使用可控时钟与请求计数。 |
+| 宿主 | `tests/host/` | 通过 `@deepseek-ai/dsh-agent-loop-testkit` 的真实 DSH 运行时：默认配置、购物车轮次、预算内的修复循环（最多八次验收与七条引导）、同轮继续、按轮次保留的状态与精确轮次状态路由、无递归、首次通过只验收一次，以及显式关闭后的原始行为。导入的是已构建的 tarball，而不只是 `src/`。 |
 | 发布 | `tests/release/` | 更新日志提取（精确版本、CRLF、代码围栏、中文、缺失/重复小节）、发布说明组合、标签与包版本校验、使用假 `gh` 的幂等/冲突发布、工作流结构、打包校验。 |
-| 文档 | `tests/docs/` | 双语配对与内容同步、README 开篇顺序、恰好两个 Mermaid 块且标签随语言、Logo 引用与 SVG 合法性、相对链接、品牌/版本/徽章规则，以及渲染器的提取/校验辅助。 |
+| 文档 | `tests/docs/` | 双语配对与内容同步、README 开篇顺序、恰好两个 Mermaid 块且标签随语言、Logo 引用与 SVG 合法性、相对链接、品牌/版本/徽章规则、回复内状态行事实、旧界面措辞扫描，以及渲染器的提取/校验辅助。 |
 | 发布说明覆盖率 | `pnpm test:coverage` | 对 `src/core/**/*.ts`（不含 `src/core/types.ts`）与 `scripts/release-lib.mjs` 应用至少 90% 的行与分支阈值。文档测试与宿主测试分别运行，不在覆盖率目标集合内。 |
 
 `pnpm test:docs` 是快速的结构测试。`pnpm docs:render` 是实际渲染门槛，也是 `pnpm verify` 与两个工作流的组成部分：它从每份 README 提取两个 `mermaid` 围栏块，使用 `@mermaid-js/mermaid-cli` 通过无头 Chrome/Edge 逐个渲染，断言 PNG 非空且签名与尺寸有效，并清理临时文件。浏览器优先取 `PUPPETEER_EXECUTABLE_PATH`，然后检测 Windows Edge/Chrome、macOS 与 Linux 的常见路径，例如 `/usr/bin/google-chrome`。机器上没有这些浏览器时，`pnpm docs:render` 会明确失败；`pnpm test:docs` 仍可运行。可选预览写入被忽略的 `docs/previews/`（或通过 CLI 参数指定任意目录）；不要提交生成的 PNG。
@@ -79,11 +79,11 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 
 ## 测试分层
 
-- **单元**测试守住核心契约：严格四字段结论、真实证据 ID、每轮最多 8 次验收请求与 7 条引导、预算内反复反馈缺口、第八次 `revise` 以 `not-passed` 结束、`pass`/`blocked`/未验证为终态、最新被识别修改之前的旧测试不算通过、受限且脱敏的证据。使用可控时钟与假流；超时测试不要真的等待。
+- **单元**测试守住核心契约：严格四字段结论、真实证据 ID、每轮最多 8 次验收请求与 7 条引导、预算内反复反馈缺口、第八次 `revise` 以 `not-passed` 结束、`pass`/`blocked`/未验证为终态、按轮次保留至多 32 条状态与精确轮次查询、最新被识别修改之前的旧测试不算通过、受限且脱敏的证据。使用可控时钟与假流；超时测试不要真的等待。
 - **集成**测试用假件通过控制器走决策与生命周期流程：并发会话、重复停止事件、用户打断与新消息、轮次结束、会话销毁、卸载清理、预算耗尽、纯分析、受阻与未验证代码。汇报时与真实宿主层分开。
-- **宿主**测试是真实 DeepSeek Harness 集成：官方 testkit 挂载生产 Agent Loop 与服务；插件来自打包后的 tarball；脚本化假模型和本地工具替代在线推理。它们必须端到端运行购物车流程，覆盖反复缺口反馈与预算边界（包括到达上限时的 not-passed）、同轮继续、可见状态、无递归，以及关闭后的原始行为。不要把这类测试称为“真实模型提供方”或“远端”运行。
+- **宿主**测试是真实 DeepSeek Harness 集成：官方 testkit 挂载生产 Agent Loop 与服务；插件来自打包后的 tarball；脚本化假模型和本地工具替代在线推理。它们必须端到端运行购物车流程，覆盖反复缺口反馈与预算边界（包括到达上限时的 not-passed）、同轮继续、按轮次保留的状态与精确轮次状态路由、无递归，以及关闭后的原始行为。不要把这类测试称为“真实模型提供方”或“远端”运行。
 - **发布**测试让发布保持失败即关闭：校验失败绝不调用 `gh`；已存在且内容完全一致的完整 Release 会跳过；草稿、残缺 Release、额外资产、错误的说明/标题/预发布标志或校验和不匹配都算冲突，绝不覆盖。发布说明只从匹配版本的小节逐字提取。所有 GitHub 行为都在本地用假运行器验证。
-- **文档**测试保护 README 与本指南中的契约：双语配对、固定的开篇文案与标语、Logo、每份 README 恰好两张语言对应的 Mermaid 流程图、参数与命令、八次验收/七条引导的预算与旧的单轮补救说法的缺席、资产命名、版本声明，以及不虚构远端 URL 或 CI 徽章。`pnpm docs:render` 提供实际渲染证据；仅通过结构测试不算渲染成功。
+- **文档**测试保护 README 与本指南中的契约：双语配对、固定的开篇文案与标语、Logo、每份 README 恰好两张语言对应的 Mermaid 流程图、参数与命令、八次验收/七条引导的预算与旧的单轮说法的缺席、回复内状态行事实、旧界面与周期性刷新措辞的缺席、资产命名、版本声明，以及不虚构远端 URL 或 CI 徽章。`pnpm docs:render` 提供实际渲染证据；仅通过结构测试不算渲染成功。
 
 覆盖率阈值针对核心决策与发布提取模块，不针对文档或全部脚本。不要降低阈值，也不要用凑数的断言达标；为新分支补真实断言。`tests/.tmp` 与 `coverage/` 是生成物并被忽略。
 
@@ -98,16 +98,17 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 - [docs/DETAIL.md](docs/DETAIL.md) ↔ [docs/DETAIL.zh-CN.md](docs/DETAIL.zh-CN.md)
 - [CHANGELOG.md](CHANGELOG.md) ↔ [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)（由发布负责人维护；修改前先协调）
 
-每一对文件顶部都有指向另一份文件的语言切换，并以英文作为首选页面。两种语言要保持相同的标题数量与顺序、命令、配置默认值（`enabled: true`、`timeoutMs: 15000`、整数 1..600000）、版本固定（Node `^24.22.3 || >=26.13.1`、pnpm `11.28.5`、DSH `0.3.0-rc.5`）、示例与限制。不要翻译产品标识：`DSH-FortisLoop` 是全名与一级标题；`FortisLoop` 是品牌简称；`dsh-fortisloop` 是小写的包名/安装名/锁文件/工作流名称；发布标题是 `DSH-FortisLoop vX.Y.Z`；资产是 `dsh-fortisloop-X.Y.Z.tgz` 与 `dsh-fortisloop-X.Y.Z.tgz.sha256`。英文主标语为 “A stronger, more dependable Agent Loop.”，中文主标语为 “为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。”。开篇简介段落与 locale 元数据描述要在两种语言中同步；它们现在描述每轮最多八次验收和七条缺口引导的预算，取代任务书原来的单轮补救措辞。
+每一对文件顶部都有指向另一份文件的语言切换，并以英文作为首选页面。两种语言要保持相同的标题数量与顺序、命令、配置默认值（`enabled: true`、`timeoutMs: 15000`、整数 1..600000）、版本固定（Node `^24.22.3 || >=26.13.1`、pnpm `11.28.5`、DSH `0.3.0-rc.5`）、示例与限制。不要翻译产品标识：`DSH-FortisLoop` 是全名与一级标题；`FortisLoop` 是品牌简称；`dsh-fortisloop` 是小写的包名/安装名/锁文件/工作流名称；发布标题是 `DSH-FortisLoop vX.Y.Z`；资产是 `dsh-fortisloop-X.Y.Z.tgz` 与 `dsh-fortisloop-X.Y.Z.tgz.sha256`。英文主标语为 “A stronger, more dependable Agent Loop.”，中文主标语为 “为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。”。开篇简介段落与 locale 元数据描述要在两种语言中同步；它们现在描述每轮最多八次验收和七条缺口引导的预算，取代任务书原来的单轮措辞。
 
 测试会执行的 README 规则：
 
 1. 前三部分依次为简介、安装、安装前后发生了什么；简介之前没有目录或横幅。
 2. 简介开头紧凑排列 `assets/fortisloop.svg` 小 Logo（对应语言的替代文本）、一级标题、本语言主标语、语言切换与少量真实徽章。MIT 许可、DSH 版本与 Node 范围的少量静态 shields.io 徽章是唯一的远程图片；没有 CI 徽章，也没有虚构的 GitHub/npm URL。
 3. 安装部分给出已验证的环境、可复现的本地构建与安装路径、重启说明、如何确认生效、费用提示，以及关闭方式的页内链接。插件尚未发布到 npm，v0.1.0 未发布；不要写仓库安装来源。
-4. “安装前后发生了什么”先用一句话点题，再依次给出恰好两个独立的 `mermaid` 块：默认 DSH 循环与加载插件后的循环。README 中不存在其他 Mermaid 块。保留节点、形状、方向、翻译后的标签与图注，以及配色：`#EFF6FF` 基础节点、`#E2F9F1` 验环节点、只有补救节点使用琥珀色 `#FFF5E3`、终态节点 `#F5F8FB`。两张图使用相同布局、字体处理与连线风格；缺口反馈始终回到同一个主 Agent。图注要如实说明预算内的循环（一次初始验收加上最多七次复验，共八次验收），以及未验证即放行。不要暗示缺口只会反馈一轮。
+4. “安装前后发生了什么”先用一句话点题，再依次给出恰好两个独立的 `mermaid` 块：默认 DSH 循环与加载插件后的循环。README 中不存在其他 Mermaid 块。保留节点、形状、方向、翻译后的标签与图注，以及配色：`#EFF6FF` 基础节点、`#E2F9F1` 验环节点、只有修复节点使用琥珀色 `#FFF5E3`、终态节点 `#F5F8FB`。两张图使用相同布局、字体处理与连线风格；缺口反馈始终回到同一个主 Agent。图注要如实说明预算内的循环（一次初始验收加上最多七次复验，共八次验收），以及未验证即放行。不要暗示缺口只会反馈一轮。
 5. 图后依次是明确标注为示意的购物车前后对照、精简配置表、关闭、费用与隐私、FAQ、双语文档导航。示例必须说明是示意，不能暗示默认 DSH 总会漏测。
-6. 命令与路径要能在已验证的 PowerShell 环境复制运行，同时给出 POSIX 的 tarball 写法；不要虚构 GitHub 仓库 URL 或已发布包的说法。Headless 日志示例与界面文案必须匹配 `src/index.ts` 与 `client/client.js`：状态为 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked`、`unverified`；通过时 `tests=verified|not-required`；未验证时 `code=…`；正在补救、未通过、受阻时带 JSON 加引号、200 字符上限、脱敏的 `detail`。
+6. 命令与路径要能在已验证的 PowerShell 环境复制运行，同时给出 POSIX 的 tarball 写法；不要虚构 GitHub 仓库 URL 或已发布包的说法。Headless 日志示例与界面文案必须匹配 `src/index.ts` 与 `client/client.js`：状态为 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked`、`unverified`；通过时 `tests=verified|not-required`；未验证时 `code=…`；正在修复、未通过、受阻时带 JSON 加引号、200 字符上限、脱敏的 `detail`。中文界面标签为 `正在修复 · 已请求补充证据`（中文用户文档统一用“修复”，英文可保留 `remediating` 状态代码的 remediation 词汇）。
+7. Web 状态要描述为注册在 `conversation.chat.turnTail`（槽位 ID `fortisloop-status`，order 90）的一行弱化回复内状态，位于已完成的助手回复内、回复操作图标之前，并且只在该轮获取一次。该行显示终态结果；`reviewing` 与 `remediating` 是只写入日志的瞬态。逐轮状态按轮次保存在内存中，每个会话最多保留最近 32 条；未完成状态在轮次结束时清除，终态在后续轮次开始后保留，会话销毁或插件卸载时全部清除，重启后丢失。精确轮次路由为 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>`，省略 `turn` 时兼容回退到轮次号最高的状态；无效查询返回 `status: null`，响应需要认证所有者连接并带 `cache-control: no-store`。不要重新引入旧界面描述、胶囊或圆点样式，或周期性刷新措辞。
 
 文档改动还要检查每个相对 Markdown 链接可解析、被引用的锚点存在、Logo 与图标仍是合法 SVG，并且 SVG 资产没有引入远程图片。`pnpm test:docs` 会校验这些；新的不变式应增加针对性的测试，而不是临时列路径。`docs/DETAIL*.md` 是 `meta.detail` 指向的插件页详情文档；保持精简、纯文本，并控制在 1 MiB 内（实际很小）。`files` 已包含两份详情文档、两份 README、两份更新日志、locale 文件、图标、Logo 与许可。若新增需要打包的文档或资产，请与维护者协调更新 `package.json` 的 `files` 并扩展 `scripts/verify-pack.mjs` 的测试。
 

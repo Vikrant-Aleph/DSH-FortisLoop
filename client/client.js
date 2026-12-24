@@ -1,10 +1,11 @@
 /**
- * DSH-FortisLoop Web status strip.
+ * DSH-FortisLoop in-reply review row.
  *
  * A browser plugin loaded by the DSH client module loader. It registers one
- * ambient entry below the composer and polls only the current session's tiny
- * status JSON from the authenticated Host route. No session data is cached
- * beyond this component and nothing is written to the DOM outside its slot.
+ * static row into the chat view's completed-turn tail list. The row reads the
+ * one turn's tiny status JSON from the authenticated Host route when its reply
+ * renders, and uses the same compact row rhythm as DSH's own process summaries.
+ * Nothing is written to the DOM outside its slot and message text is untouched.
  */
 
 window.__ModuleLoader__.load({
@@ -13,7 +14,6 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'fortisloop'
-    const POLL_MS = 2_000
     const STATUS_PATH = 'api/fortisloop.status'
 
     const DICTIONARIES = {
@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
       },
       zh: {
         reviewing: '正在验收…',
-        remediating: '正在补救 · 已请求补充证据',
+        remediating: '正在修复 · 已请求补充证据',
         'passed.verified': '验收通过 · 最新测试通过',
         'passed.not-required': '验收通过 · 证据充分',
         passed: '验收通过',
@@ -39,13 +39,33 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const STATE_COLORS = {
-      reviewing: '--dsw-alias-brand-primary',
-      remediating: '--dsw-alias-state-warn-primary',
-      passed: '--dsw-alias-state-success-primary',
-      'not-passed': '--dsw-alias-state-error-primary',
-      blocked: '--dsw-alias-state-warn-primary',
-      unverified: '--dsw-alias-state-idle-primary',
+    const ROW_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '6px',
+      maxWidth: '100%',
+      minWidth: 0,
+      color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))',
+      font: 'inherit',
+      fontSize: 'var(--dsh-content-font-size, 14px)',
+      lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))',
+      textAlign: 'left',
+    }
+    const LEADING_STYLE = {
+      position: 'relative',
+      flex: 'none',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: 'calc(16px + var(--dsh-content-font-delta, 0px))',
+      height: 'calc(16px + var(--dsh-content-font-delta, 0px))',
+      color: 'inherit',
+    }
+    const LABEL_STYLE = {
+      minWidth: 0,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
     }
 
     function statusKey(status) {
@@ -62,12 +82,25 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function statusUrl(sessionId) {
-      return `${STATUS_PATH}?sessionId=${encodeURIComponent(sessionId)}`
+    function turnNumber(turn) {
+      if (typeof turn === 'number' && Number.isFinite(turn)) return turn
+      if (
+        turn !== null &&
+        typeof turn === 'object' &&
+        typeof turn.turn === 'number' &&
+        Number.isFinite(turn.turn)
+      ) {
+        return turn.turn
+      }
+      return null
     }
 
-    async function readStatus(sessionId, signal) {
-      const response = await fetch(statusUrl(sessionId), {
+    function statusUrl(sessionId, turn) {
+      return `${STATUS_PATH}?sessionId=${encodeURIComponent(sessionId)}&turn=${turn}`
+    }
+
+    async function readStatus(sessionId, turn, signal) {
+      const response = await fetch(statusUrl(sessionId, turn), {
         headers: { accept: 'application/json' },
         signal,
       })
@@ -79,38 +112,35 @@ window.__ModuleLoader__.load({
     function FortisLoopStatus(props) {
       const sessionId = props.sessionId
       const t = props.t
+      const turn = turnNumber(props.turn)
       const [status, setStatus] = React.useState(null)
 
       React.useEffect(() => {
-        if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+        if (typeof sessionId !== 'string' || sessionId.length === 0 || turn === null || turn < 1) {
+          return undefined
+        }
         let active = true
         const controller = new AbortController()
         const load = async () => {
           try {
-            const next = await readStatus(sessionId, controller.signal)
-            if (active) setStatus(next)
+            const next = await readStatus(sessionId, turn, controller.signal)
+            if (active) setStatus(next !== null && next.turn === turn ? next : null)
           } catch (error) {
             if (!active || (error !== null && typeof error === 'object' && error.name === 'AbortError'))
               return
-            // A transient failure hides the strip; the next poll retries.
             setStatus(null)
           }
         }
         setStatus(null)
         void load()
-        const timer = setInterval(() => {
-          void load()
-        }, POLL_MS)
         return () => {
           active = false
-          clearInterval(timer)
           controller.abort()
         }
-      }, [sessionId])
+      }, [sessionId, turn])
 
       const key = statusKey(status)
       if (key === null) return null
-      const token = STATE_COLORS[status.state]
       const label = typeof t === 'function' ? t(key) : key
       const detail =
         typeof status.detail === 'string' && status.detail.length > 0 ? ` · ${status.detail}` : ''
@@ -118,45 +148,32 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
-          role: 'status',
-          'aria-live': 'polite',
           'data-fortisloop-status': status.state,
-          style: {
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            alignSelf: 'flex-start',
-            maxWidth: '100%',
-            boxSizing: 'border-box',
-            padding: '3px 10px',
-            borderRadius: '999px',
-            border: '1px solid var(--dsw-alias-border-l1)',
-            background: 'var(--dsw-alias-bg-layer-1)',
-            color: 'var(--dsw-alias-label-secondary)',
-            fontSize: '12px',
-            lineHeight: '1.5',
-          },
+          style: ROW_STYLE,
         },
-        h('span', {
-          key: 'dot',
-          'aria-hidden': true,
-          style: {
-            width: '7px',
-            height: '7px',
-            borderRadius: '50%',
-            flex: '0 0 auto',
-            background: `var(${token})`,
-          },
-        }),
         h(
           'span',
-          {
-            key: 'label',
-            title: text,
-            style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-          },
-          text,
+          { key: 'icon', 'aria-hidden': true, style: LEADING_STYLE },
+          h(
+            'svg',
+            {
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.4,
+              'aria-hidden': true,
+              focusable: 'false',
+              style: {
+                display: 'block',
+                width: 'calc(14px + var(--dsh-content-font-delta, 0px))',
+                height: 'calc(14px + var(--dsh-content-font-delta, 0px))',
+              },
+            },
+            h('circle', { cx: 5.8, cy: 8, r: 3.3 }),
+            h('circle', { cx: 10.2, cy: 8, r: 3.3 }),
+          ),
         ),
+        h('span', { key: 'label', title: text, style: LABEL_STYLE }, text),
       )
     }
 
@@ -164,10 +181,10 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'fortisloop: locale')
-        ctx.slots.inject('conversation.composer.dock', () =>
+        ctx.slots.inject('conversation.chat.turnTail', () =>
           ctx.slots.register(
             {
-              name: 'conversation.composer.dock',
+              name: 'conversation.chat.turnTail',
               id: 'fortisloop-status',
               order: 90,
               locale: NS,

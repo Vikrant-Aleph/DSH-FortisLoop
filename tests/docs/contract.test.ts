@@ -16,6 +16,7 @@ import {
   ZH_TAGLINE,
   extractFencedBlocks,
   findStaleBudgetPhrases,
+  findStaleStatusPhrases,
   headings,
   remoteUrls,
   validateBilingualPairs,
@@ -24,6 +25,7 @@ import {
   validateReadme,
   validateRelativeLinks,
   validateStaleBudgetWording,
+  validateStaleStatusWording,
 } from '../../scripts/validate-docs.mjs'
 import { extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
 
@@ -217,6 +219,63 @@ describe('documentation contract', () => {
     }
     expect(read('README.md')).toContain('English | [简体中文](README.zh-CN.md)')
     expect(read('README.zh-CN.md')).toContain('[English](README.md) | 简体中文')
+  })
+
+  it('documents the in-reply status row, exact-turn route, retention, and 修复 UI wording', () => {
+    const scanned = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
+    for (const file of scanned) expect(findStaleStatusPhrases(read(file)), file).toEqual([])
+    expect(validateStaleStatusWording(root)).toEqual([])
+    expect(
+      findStaleStatusPhrases('old below the composer status strip; 正在补救; 状态条; polled every 2 seconds'),
+    ).not.toEqual([])
+    expect(
+      findStaleStatusPhrases(
+        'a muted in-reply row, fetched once for the completed turn; 正在修复 · 已请求补充证据',
+      ),
+    ).toEqual([])
+
+    const enReadme = read('README.md')
+    const zhReadme = read('README.zh-CN.md')
+    expect(enReadme).toContain('Where is the FortisLoop status shown?')
+    expect(zhReadme).toContain('在哪里看到 FortisLoop 状态？')
+    expect(enReadme).toContain('completed assistant reply')
+    expect(zhReadme).toContain('已完成的助手回复')
+    expect(enReadme).not.toContain('Why is there no status strip?')
+    expect(zhReadme).not.toContain('为什么没有看到状态条？')
+    expect(enReadme).toContain('latest 32 turns')
+    expect(zhReadme).toContain('最近 32 个轮次')
+
+    for (const file of [
+      'docs/architecture.md',
+      'docs/architecture.zh-CN.md',
+      'docs/usage.md',
+      'docs/usage.zh-CN.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toContain('conversation.chat.turnTail')
+      expect(text, file).toContain('MAX_RETAINED_STATUSES_PER_SESSION = 32')
+      expect(text, file).toContain('api/fortisloop.status?sessionId=<id>&turn=<n>')
+      expect(text, file).toContain('正在修复 · 已请求补充证据')
+      expect(text, file).not.toContain('正在补救')
+    }
+    for (const file of ['docs/architecture.md', 'docs/architecture.zh-CN.md']) {
+      expect(read(file), file).toContain('@deepseek-ai/dsh-client-ui-chat')
+      expect(read(file), file).toContain('dsh.client.inject')
+      expect(read(file), file).toContain('fortisloop-status')
+    }
+    expect(read('docs/architecture.md')).toContain('highest-turn')
+    for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
+      expect(read(file), file).toContain('conversation.chat.turnTail')
+      expect(read(file), file).toContain('@deepseek-ai/dsh-client-ui-chat')
+      expect(read(file), file).toContain('fortisloop-status')
+    }
+    for (const file of ['docs/usage.zh-CN.md', 'docs/architecture.zh-CN.md', 'docs/DETAIL.zh-CN.md']) {
+      expect(read(file), file).toContain('修复')
+    }
+    const pkg = readJson('package.json') as {
+      dsh?: { client?: { inject?: string[] } }
+    }
+    expect(pkg.dsh?.client?.inject).toEqual(['@deepseek-ai/dsh-client-ui-chat'])
   })
 
   it('keeps the bilingual pairs in sync and identical command/config examples', () => {

@@ -12,7 +12,7 @@ export type ReviewPhase = 'reviewing' | 'remediating' | 'passed' | 'not-passed' 
 
 export type TestOutcome = 'passed' | 'failed' | 'unknown'
 
-/** The short test summary the Web status strip and log line may carry. */
+/** The short test summary the in-reply status row and log line may carry. */
 export type TestSummary = 'verified' | 'not-required'
 
 export type UnverifiedCode =
@@ -83,7 +83,7 @@ export interface FinalToolOutcome {
   exitCode?: number | null
 }
 
-/** Short, non-sensitive status publication carried by the log and the Web strip. */
+/** Short, non-sensitive status publication carried by the log and the in-reply row. */
 export interface PublicStatus {
   state: ReviewPhase
   turn: number

@@ -3,6 +3,7 @@ import type { ResolvedConfig } from '../../src/core/config.js'
 import {
   FortisLoopController,
   MAX_REVIEWS_PER_TASK,
+  MAX_RETAINED_STATUSES_PER_SESSION,
   MAX_STEERS_PER_TASK,
   type TurnStoppingInput,
 } from '../../src/core/controller.js'
@@ -121,7 +122,7 @@ function harnessInput(
 const always = (result: VerifyResult) => async (): Promise<VerifyResult> => result
 
 describe('FortisLoopController', () => {
-  it('passes on sufficient evidence after one review, clears the badge on a new turn, and dedupes', async () => {
+  it('passes on sufficient evidence after one review, retains per-turn reply rows, and dedupes', async () => {
     const h = makeHarness()
     const events = testedEvents()
     const input = harnessInput(h, events, always(passOutcome))
@@ -141,9 +142,19 @@ describe('FortisLoopController', () => {
     expect(h.verifyCalls).toHaveLength(1)
     expect(h.steerCalls).toEqual([])
 
-    // A new turn start removes the prior badge; old terminal task state is cleaned.
+    // A new turn starts without a status of its own; earlier reply rows stay in memory.
     h.controller.handleTurnStart('session-1', 2)
-    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.statusFor('session-1')).toEqual({
+      state: 'passed',
+      turn: 1,
+      tests: 'verified',
+    })
+    expect(h.controller.statusFor('session-1', 1)).toEqual({
+      state: 'passed',
+      turn: 1,
+      tests: 'verified',
+    })
+    expect(h.controller.statusFor('session-1', 2)).toBeNull()
     const turn2 = new Events()
       .turnStart(2)
       .user('Explain why the cart total is wrong, just analyze it.')
@@ -156,11 +167,58 @@ describe('FortisLoopController', () => {
       turn: 2,
       tests: 'not-required',
     })
+    expect(h.controller.statusFor('session-1', 1)).toEqual({
+      state: 'passed',
+      turn: 1,
+      tests: 'verified',
+    })
     h.controller.handleTurnEnd('session-1', 2)
     // A passed badge survives its own turn end.
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
     h.controller.handleTurnStart('session-1', 3)
+    expect(h.controller.statusFor('session-1', 3)).toBeNull()
+    expect(h.controller.statusFor('session-1', 2)).toEqual({
+      state: 'passed',
+      turn: 2,
+      tests: 'not-required',
+    })
+    expect(h.controller.statusFor('session-1')).toEqual({
+      state: 'passed',
+      turn: 2,
+      tests: 'not-required',
+    })
+  })
+
+  it('bounds the retained reply rows per session and clears them with the session', async () => {
+    const h = makeHarness()
+    const total = MAX_RETAINED_STATUSES_PER_SESSION + 2
+    for (let turn = 1; turn <= total; turn += 1) {
+      if (turn > 1) h.controller.handleTurnStart('session-1', turn)
+      const events = new Events()
+        .turnStart(turn)
+        .user('请只分析这个数字的含义。')
+        .assistant(turn, 1, '这是分析结果。')
+        .build()
+      await h.controller.handleTurnStopping(harnessInput(h, events, always(passOutcome), { turn }))
+    }
+    expect(h.controller.statusFor('session-1', total)).toEqual({
+      state: 'passed',
+      turn: total,
+      tests: 'not-required',
+    })
+    expect(h.controller.statusFor('session-1')).toEqual({
+      state: 'passed',
+      turn: total,
+      tests: 'not-required',
+    })
+    expect(h.controller.statusFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION)).toBeNull()
+    expect(h.controller.statusFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION + 1)?.turn).toBe(
+      total - MAX_RETAINED_STATUSES_PER_SESSION + 1,
+    )
+
+    h.controller.handleSessionDisposed('session-1')
     expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.statusFor('session-1', total)).toBeNull()
   })
 
   it('sends one steer after a revise, re-reviews in the same turn, and stops the loop at the first pass', async () => {

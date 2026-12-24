@@ -210,6 +210,9 @@ interface ScenarioResult {
   pluginSteerMessages: string[]
   logLines: string[]
   statusFromRoute: unknown
+  turnStatusFromRoute: unknown
+  otherTurnStatus: unknown
+  invalidTurnStatus: unknown
   unknownSessionStatus: unknown
   routeCacheControl: string | null
   connection: ConnectionState
@@ -279,6 +282,9 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
       ) ?? false
 
     let statusFromRoute: unknown = null
+    let turnStatusFromRoute: unknown = null
+    let otherTurnStatus: unknown = null
+    let invalidTurnStatus: unknown = null
     let unknownSessionStatus: unknown = null
     let routeCacheControl: string | null = null
     const route = connection.routes.find((candidate) => candidate.path === '/api/fortisloop.status')
@@ -288,6 +294,18 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
       )
       routeCacheControl = response.headers.get('cache-control')
       statusFromRoute = await response.json()
+      const turnResponse = await route.fetch(
+        new Request(`http://fortisloop.test/api/fortisloop.status?sessionId=${SESSION_ID}&turn=1`),
+      )
+      turnStatusFromRoute = await turnResponse.json()
+      const otherTurn = await route.fetch(
+        new Request(`http://fortisloop.test/api/fortisloop.status?sessionId=${SESSION_ID}&turn=2`),
+      )
+      otherTurnStatus = await otherTurn.json()
+      const invalidTurn = await route.fetch(
+        new Request(`http://fortisloop.test/api/fortisloop.status?sessionId=${SESSION_ID}&turn=abc`),
+      )
+      invalidTurnStatus = await invalidTurn.json()
       const missing = await route.fetch(
         new Request('http://fortisloop.test/api/fortisloop.status?sessionId=no-such-session'),
       )
@@ -305,6 +323,9 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
       pluginSteerMessages,
       logLines: allLogs.filter((line) => line.startsWith('FortisLoop')),
       statusFromRoute,
+      turnStatusFromRoute,
+      otherTurnStatus,
+      invalidTurnStatus,
       unknownSessionStatus,
       routeCacheControl,
       connection,
@@ -401,6 +422,11 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(result.statusFromRoute).toEqual({
       status: { state: 'passed', turn: 1, tests: 'verified' },
     })
+    expect(result.turnStatusFromRoute).toEqual({
+      status: { state: 'passed', turn: 1, tests: 'verified' },
+    })
+    expect(result.otherTurnStatus).toEqual({ status: null })
+    expect(result.invalidTurnStatus).toEqual({ status: null })
     expect(result.unknownSessionStatus).toEqual({ status: null })
     expect(result.routeCacheControl).toBe('no-store')
     // Context disposal unloaded the plugin and disposed the route registration.

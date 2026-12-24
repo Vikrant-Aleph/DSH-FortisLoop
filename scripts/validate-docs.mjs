@@ -71,10 +71,41 @@ const STALE_BUDGET_FILES = [
   'locale/zh.json',
 ]
 
+/**
+ * UI wording from the superseded below-composer polling strip. The current
+ * surface is a single in-reply row fetched once per completed turn, and the
+ * Chinese UI says 修复 rather than 补救. CHANGELOG files are release-owned and
+ * are intentionally not scanned here.
+ */
+export const STALE_STATUS_PATTERNS = [
+  /conversation\.composer\.dock/i,
+  /\bcomposer\b/i,
+  /\bstatus strip\b/i,
+  /below[- ]the[- ]composer/i,
+  /below[- ]composer/i,
+  /输入区下方/,
+  /状态条/,
+  /every 2 seconds/i,
+  /每 2 秒/,
+  /\bpolls?\b/i,
+  /\bpolling\b/i,
+  /\bpolled\b/i,
+  /轮询/,
+  /正在补救/,
+  /补救/,
+  /clears? (?:on|when) a new turn starts?/i,
+  /new turn starts?[^.\n]{0,24}clear/i,
+  /新轮次(?:开始|开始时)[^。\n]{0,12}清除/,
+  /Why is there no status strip\?/i,
+  /为什么没有看到状态条？/,
+]
+
+const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
+
 export const EN_INTRO =
   "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
 export const ZH_INTRO =
-  'DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次补救后都会在预算内复验。'
+  'DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次修复后都会在预算内复验。'
 export const EN_TAGLINE = 'A stronger, more dependable Agent Loop.'
 export const ZH_TAGLINE = '为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。'
 export const EN_DESCRIPTION =
@@ -104,6 +135,8 @@ const README_CONTRACT = {
     costNote: 'Cost note:',
     disableLink: '[turn it off](#disable)',
     prompt: 'Fix the cart so shipping is not charged when the quantity is 0.',
+    statusQuestion: 'Where is the FortisLoop status shown?',
+    statusRowTokens: ['completed assistant reply', 'terminal outcome', 'latest 32 turns', 'in-reply'],
   },
   'README.zh-CN.md': {
     other: 'README.md',
@@ -126,6 +159,8 @@ const README_CONTRACT = {
     costNote: '费用提示',
     disableLink: '[关闭它](#disable)',
     prompt: '修复购物车中数量为 0 时仍计算运费的问题。',
+    statusQuestion: '在哪里看到 FortisLoop 状态？',
+    statusRowTokens: ['已完成的助手回复', '终态结果', '最近 32 个轮次', '回复内状态行'],
   },
 }
 
@@ -310,6 +345,25 @@ export function validateStaleBudgetWording(root, files = STALE_BUDGET_FILES) {
     const hits = findStaleBudgetPhrases(readText(root, file))
     if (hits.length > 0) {
       issue(issues, `${file} still contains superseded single-remediation wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
+/** Return the superseded below-composer UI phrases still present in a text. */
+export function findStaleStatusPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_STATUS_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) => String(pattern))
+}
+
+/** Scan user docs and locale metadata for old polling/composer/补救 UI wording. */
+export function validateStaleStatusWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleStatusPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains superseded status-UI wording: ${hits.join(', ')}`)
     }
   }
   return issues
@@ -514,6 +568,13 @@ export function validateReadme(root, file) {
   if (!text.includes(contract.costNote)) issue(issues, `${file}: the one-line cost note is missing`)
   if (!text.includes(contract.disableLink)) issue(issues, `${file}: the in-page disable link is missing`)
   if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
+  if (!text.includes(contract.statusQuestion)) {
+    issue(issues, `${file}: FAQ must include the question ${JSON.stringify(contract.statusQuestion)}`)
+  }
+  for (const token of contract.statusRowTokens) {
+    if (!text.includes(token))
+      issue(issues, `${file}: the in-reply status-row answer is missing ${JSON.stringify(token)}`)
+  }
   if (/\bnpm\s+install\b/.test(text)) issue(issues, `${file}: must not imply a published npm install`)
   return issues
 }
@@ -597,6 +658,9 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '## 简体中文',
     'dist/index.js',
     'dist/core/**',
+    'conversation.chat.turnTail',
+    '@deepseek-ai/dsh-client-ui-chat',
+    'fortisloop-status',
   ]) {
     if (!enContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
     if (!zhContributing.includes(token))
@@ -616,6 +680,10 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '600000',
     '0.3.0-rc.5',
     'api/fortisloop.status',
+    'api/fortisloop.status?sessionId=<id>&turn=<n>',
+    'conversation.chat.turnTail',
+    'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+    '正在修复 · 已请求补充证据',
     '200',
     'detail',
     'FortisLoop',
@@ -640,6 +708,12 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'maxTokens',
     'fortisloop-review',
     'data-boundaries',
+    'conversation.chat.turnTail',
+    'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+    'api/fortisloop.status?sessionId=<id>&turn=<n>',
+    '@deepseek-ai/dsh-client-ui-chat',
+    'dsh.client.inject',
+    '正在修复 · 已请求补充证据',
   ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
@@ -736,6 +810,9 @@ export function validateMetadataAndAssets(root) {
       issue(issues, 'package.json locale export is missing')
     if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml')
       issue(issues, 'package.json dsh.bundle.patch must be ./cordis.patch.yml')
+    if (JSON.stringify(pkg.dsh?.client?.inject) !== JSON.stringify(['@deepseek-ai/dsh-client-ui-chat'])) {
+      issue(issues, 'package.json dsh.client.inject must be ["@deepseek-ai/dsh-client-ui-chat"]')
+    }
     for (const required of [
       'dist/index.js',
       'dist/core/**',
@@ -781,6 +858,7 @@ export function validateDocs(root) {
   issues.push(...validateRelativeLinks(root))
   issues.push(...validateMetadataAndAssets(root))
   issues.push(...validateStaleBudgetWording(root))
+  issues.push(...validateStaleStatusWording(root))
   return issues
 }
 

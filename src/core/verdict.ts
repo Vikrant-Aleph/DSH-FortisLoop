@@ -161,13 +161,13 @@ export function enforceTestGate(verdict: Verdict, snapshot: EvidenceSnapshot): V
   }
 }
 
-/** Indicator used by the Web status strip when a pass is recorded. */
+/** Indicator used by the in-reply status row when a pass is recorded. */
 export function testSummaryForPass(snapshot: EvidenceSnapshot): 'verified' | 'not-required' {
   return snapshot.gate.required && snapshot.gate.satisfied ? 'verified' : 'not-required'
 }
 
 /**
- * A concise reason for the visible status strip and log: the missing gaps for
+ * A concise reason for the visible status row and log: the missing gaps for
  * a revise, otherwise the verifier's short reason. Already redacted and
  * one-lined by `parseVerdict`; re-clipped here so a blocked reason stays short.
  */

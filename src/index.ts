@@ -40,7 +40,7 @@ export const inject = ['llm']
 const REVIEW_MAX_OUTPUT_TOKENS = 1_024
 /** Source kind carried by each gap steering message. */
 const STEER_SOURCE_KIND = 'fortisloop-review'
-/** Exact authenticated Fetch route path used by the Web status strip. */
+/** Exact authenticated Fetch route path used by the in-reply status row. */
 const STATUS_ROUTE_PATH = '/api/fortisloop.status'
 
 export interface Config {
@@ -170,14 +170,28 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
             requestBody: 'buffered',
             fetch: (request: Request): Promise<Response> => {
               let sessionId: string | null = null
+              let turn: number | undefined
+              let validTurn = true
               try {
-                sessionId = new URL(request.url, 'http://fortisloop.local').searchParams.get('sessionId')
+                const params = new URL(request.url, 'http://fortisloop.local').searchParams
+                sessionId = params.get('sessionId')
+                const rawTurn = params.get('turn')
+                if (rawTurn !== null) {
+                  if (/^\d+$/.test(rawTurn)) {
+                    const parsed = Number(rawTurn)
+                    if (Number.isSafeInteger(parsed)) turn = parsed
+                    else validTurn = false
+                  } else {
+                    validTurn = false
+                  }
+                }
               } catch {
                 sessionId = null
+                validTurn = false
               }
               const status =
-                sessionId !== null && sessionId.length > 0 && sessionId.length <= 200
-                  ? controller.statusFor(sessionId)
+                validTurn && sessionId !== null && sessionId.length > 0 && sessionId.length <= 200
+                  ? controller.statusFor(sessionId, turn)
                   : null
               return Promise.resolve(Response.json({ status }, { headers: { 'cache-control': 'no-store' } }))
             },
@@ -186,7 +200,7 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
       )
     })
   } catch {
-    // The Web status strip is optional; the Host review still works without a Connection service.
+    // The in-reply status row is optional; the Host review still works without a Connection service.
   }
 }
 

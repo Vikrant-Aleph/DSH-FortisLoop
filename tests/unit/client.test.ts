@@ -3,8 +3,11 @@ import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 type TreeNode = { type: string; props: Record<string, unknown>; children: unknown[] }
-type StatusProps = { sessionId?: unknown; t?: (key: string) => string }
+type StatusProps = { sessionId?: unknown; turn?: unknown; t?: (key: string) => string }
 type StatusComponent = (props: StatusProps) => TreeNode | null
+type FetchInit = { headers?: Record<string, string>; signal?: AbortSignal }
+type FetchImpl = (url: string, init: FetchInit) => Promise<unknown>
+type FetchCall = { url: string; init: FetchInit }
 
 interface Dicts {
   en: Record<string, string>
@@ -43,12 +46,12 @@ class HooksHarness {
   }[] = []
 
   readonly createElement = (
-    type: string,
-    props: Record<string, unknown>,
+    type: unknown,
+    props: Record<string, unknown> | null,
     ...children: unknown[]
   ): TreeNode => ({
-    type,
-    props,
+    type: typeof type === 'string' ? type : String(type),
+    props: props ?? {},
     children,
   })
 
@@ -106,16 +109,20 @@ function at<T>(items: readonly T[], index: number): T {
   return value
 }
 
-function loadClientModule(): {
+function loadClientModule(fetchImpl?: FetchImpl): {
   entry: { id: string; factory: (require: (name: string) => unknown) => FakePlugin }
+  requests: FetchCall[]
 } {
   const source = readFileSync(new URL('../../client/client.js', import.meta.url), 'utf8')
+  const requests: FetchCall[] = []
   const sandbox: Record<string, unknown> = {
     console,
     AbortController,
-    fetch: () => Promise.reject(new Error('fetch not configured')),
-    setInterval: () => 0,
-    clearInterval: () => undefined,
+    fetch: (url: string, init: FetchInit) => {
+      requests.push({ url, init })
+      if (fetchImpl === undefined) return Promise.reject(new Error('fetch not configured'))
+      return fetchImpl(url, init)
+    },
     window: {
       __ModuleLoader__: {
         load(entry: unknown) {
@@ -126,25 +133,33 @@ function loadClientModule(): {
   }
   vm.runInNewContext(source, sandbox, { filename: 'client/client.js' })
   return {
-    entry: sandbox['entry'] as { id: string; factory: (require: (name: string) => unknown) => FakePlugin },
+    entry: sandbox['entry'] as {
+      id: string
+      factory: (require: (name: string) => unknown) => FakePlugin
+    },
+    requests,
   }
 }
 
-function mountClient(harness: HooksHarness): {
+function mountClient(
+  harness: HooksHarness,
+  fetchImpl?: FetchImpl,
+): {
   plugin: FakePlugin
   component: StatusComponent
   locales: { namespace: string; dicts: Dicts }[]
   injections: string[]
   definitions: Record<string, unknown>[]
   disposers: (() => void)[]
+  requests: FetchCall[]
 } {
-  const client = loadClientModule()
+  const { entry, requests } = loadClientModule(fetchImpl)
   const react = {
     createElement: harness.createElement,
     useState: harness.useState,
     useEffect: harness.useEffect,
   }
-  const plugin = client.entry.factory((name) => {
+  const plugin = entry.factory((name) => {
     if (name === 'react') return react
     throw new Error(`unexpected client require: ${name}`)
   })
@@ -179,7 +194,7 @@ function mountClient(harness: HooksHarness): {
   }
   plugin.apply(ctx)
   if (component === undefined) throw new Error('client plugin registered no component')
-  return { plugin, component, locales, injections, definitions, disposers }
+  return { plugin, component, locales, injections, definitions, disposers, requests }
 }
 
 function labelOf(tree: TreeNode | null): string {
@@ -188,27 +203,39 @@ function labelOf(tree: TreeNode | null): string {
   return typeof label?.children[0] === 'string' ? label.children[0] : ''
 }
 
-describe('Web status strip client plugin', () => {
-  it('declares the module loader id, registers one dock entry and bilingual dictionaries', () => {
+function responseWith(status: unknown): FetchImpl {
+  return async () => ({
+    ok: true,
+    json: async () => ({ status }),
+  })
+}
+
+describe('in-reply review row client plugin', () => {
+  it('registers one turnTail row and bilingual dictionaries using 修复 wording', () => {
     const harness = new HooksHarness()
     const mounted = mountClient(harness)
     expect(mounted.plugin.inject).toEqual(['slots', 'locale'])
-    expect(mounted.injections).toEqual(['conversation.composer.dock'])
+    expect(mounted.injections).toEqual(['conversation.chat.turnTail'])
     expect(mounted.definitions).toEqual([
       {
-        name: 'conversation.composer.dock',
+        name: 'conversation.chat.turnTail',
         id: 'fortisloop-status',
         order: 90,
         locale: 'fortisloop',
       },
     ])
+    const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+      dsh: { client: { inject: string[] } }
+    }
+    expect(packageJson.dsh.client.inject).toEqual(['@deepseek-ai/dsh-client-ui-chat'])
+
     expect(mounted.locales).toHaveLength(1)
     const { namespace, dicts } = at(mounted.locales, 0)
     expect(namespace).toBe('fortisloop')
     expect(Object.keys(dicts).sort()).toEqual(['en', 'zh'])
     expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
     expect(dicts.zh.reviewing).toBe('正在验收…')
-    expect(dicts.zh.remediating).toBe('正在补救 · 已请求补充证据')
+    expect(dicts.zh.remediating).toBe('正在修复 · 已请求补充证据')
     expect(dicts.zh['passed.verified']).toBe('验收通过 · 最新测试通过')
     expect(dicts.zh['passed.not-required']).toBe('验收通过 · 证据充分')
     expect(dicts.zh['not-passed']).toBe('未通过 · 已停止干预')
@@ -218,135 +245,112 @@ describe('Web status strip client plugin', () => {
     expect(dicts.en['not-passed']).toBe('Not passed · intervention stopped')
     for (const value of [...Object.values(dicts.en), ...Object.values(dicts.zh)]) {
       expect(value.trim().length).toBeGreaterThan(0)
+      expect(value).not.toContain('补救')
     }
   })
 
-  it('initially renders nothing, polls the authenticated route every 2s, and renders localized states', async () => {
-    const source = readFileSync(new URL('../../client/client.js', import.meta.url), 'utf8')
+  it('fetches once for its own turn and renders a process-style row in the reply', async () => {
     const harness = new HooksHarness()
-    const react = {
-      createElement: harness.createElement,
-      useState: harness.useState,
-      useEffect: harness.useEffect,
-    }
-    const registered: StatusComponent[] = []
-    const locales: Dicts[] = []
-    const intervals: { callback: () => void; delay: number; cleared: boolean }[] = []
-    const requests: { url: string; init: { headers?: Record<string, string>; signal?: AbortSignal } }[] = []
-    let nextResponse: () => Promise<{ ok: boolean; json: () => Promise<unknown> }> = async () => ({
-      ok: true,
-      json: async () => ({ status: { state: 'passed', turn: 1, tests: 'verified' } }),
-    })
-    const sandbox: Record<string, unknown> = {
-      console,
-      AbortController,
-      fetch: (url: string, init: { headers?: Record<string, string>; signal?: AbortSignal }) => {
-        requests.push({ url, init })
-        return nextResponse()
-      },
-      setInterval: (callback: () => void, delay: number) => {
-        const timer = { callback, delay, cleared: false }
-        intervals.push(timer)
-        return timer
-      },
-      clearInterval: (timer: { cleared: boolean }) => {
-        timer.cleared = true
-      },
-      window: {
-        __ModuleLoader__: {
-          load: (entry: { id: string; factory: (req: (n: string) => unknown) => FakePlugin }) =>
-            (sandbox['entry'] = entry),
-        },
-      },
-    }
-    vm.runInNewContext(source, sandbox, { filename: 'client/client.js' })
-    const entry = sandbox['entry'] as { id: string; factory: (req: (name: string) => unknown) => FakePlugin }
-    expect(entry.id).toBe('dsh-fortisloop')
-    const plugin = entry.factory((name) => (name === 'react' ? react : undefined))
-    const ctx: FakeCtx = {
-      effect: (fn) => fn(),
-      slots: {
-        inject: (_key, cb) => cb(),
-        register: (_definition, component) => {
-          registered.push(component)
-          return () => undefined
-        },
-      },
-      locale: {
-        register: (_namespace, dicts) => {
-          locales.push(dicts)
-          return () => undefined
-        },
-      },
-    }
-    plugin.apply(ctx)
-    const component = at(registered, 0)
-    const tEn = (key: string): string => locales[0]?.en[key] ?? key
-    const tZh = (key: string): string => locales[0]?.zh[key] ?? key
+    const mounted = mountClient(harness, responseWith({ state: 'passed', turn: 1, tests: 'verified' }))
+    const t = (key: string): string => mounted.locales[0]?.dicts.en[key] ?? key
+    const props: StatusProps = { sessionId: 'cart-session', turn: { turn: 1 }, t }
 
-    expect(harness.render(component, { sessionId: 'cart-session', t: tEn })).toBeNull()
+    expect(harness.render(mounted.component, props)).toBeNull()
     harness.runEffects()
-    expect(requests).toHaveLength(1)
-    expect(requests[0]?.url).toBe('api/fortisloop.status?sessionId=cart-session')
-    expect(requests[0]?.init.headers).toEqual({ accept: 'application/json' })
-    expect(requests[0]?.init.signal).toBeInstanceOf(AbortSignal)
-    expect(intervals).toHaveLength(1)
-    expect(intervals[0]?.delay).toBe(2_000)
+    expect(mounted.requests).toHaveLength(1)
+    expect(at(mounted.requests, 0).url).toBe('api/fortisloop.status?sessionId=cart-session&turn=1')
+    expect(at(mounted.requests, 0).init.headers).toEqual({ accept: 'application/json' })
+    expect(at(mounted.requests, 0).init.signal).toBeInstanceOf(AbortSignal)
 
     await flush()
-    const passed = harness.render(component, { sessionId: 'cart-session', t: tEn })
-    expect(passed?.type).toBe('div')
-    expect(passed?.props.role).toBe('status')
-    expect(passed?.props['aria-live']).toBe('polite')
-    expect(passed?.props['data-fortisloop-status']).toBe('passed')
-    expect(labelOf(passed)).toBe('FortisLoop · Check passed · latest tests passed')
-    const dot = passed?.children[0] as TreeNode
-    expect((dot.props.style as { background: string }).background).toContain(
-      '--dsw-alias-state-success-primary',
-    )
+    const tree = harness.render(mounted.component, props)
+    expect(tree?.type).toBe('div')
+    // Persistent reply history stays plain text, not a live region per turn.
+    expect(tree?.props.role).toBeUndefined()
+    expect(tree?.props['aria-live']).toBeUndefined()
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(labelOf(tree)).toBe('FortisLoop · Check passed · latest tests passed')
 
-    nextResponse = async () => ({
-      ok: true,
-      json: async () => ({
-        status: { state: 'remediating', turn: 2, detail: 'Run relevant tests after the latest change.' },
-      }),
-    })
-    intervals[0]?.callback()
-    await flush()
-    const remediating = harness.render(component, { sessionId: 'cart-session', t: tEn })
-    expect(remediating?.props['data-fortisloop-status']).toBe('remediating')
-    expect(labelOf(remediating)).toBe(
-      'FortisLoop · Remediating · gaps sent to the agent · Run relevant tests after the latest change.',
-    )
-    const remediatingLabel = remediating?.children[1] as TreeNode
-    expect(remediatingLabel.props.title).toBe(
-      'FortisLoop · Remediating · gaps sent to the agent · Run relevant tests after the latest change.',
-    )
-    expect(requests).toHaveLength(2)
+    const rowStyle = tree?.props.style as Record<string, string>
+    expect(rowStyle.display).toBe('flex')
+    expect(rowStyle.gap).toBe('6px')
+    expect(rowStyle.color).toContain('--dsw-alias-label-tertiary')
+    expect(rowStyle.color).toContain('--dsw-alias-label-secondary')
+    expect(rowStyle.fontSize).toBe('var(--dsh-content-font-size, 14px)')
+    expect(rowStyle.lineHeight).toContain('24px')
+    expect(rowStyle.borderRadius).toBeUndefined()
+    expect(rowStyle.background).toBeUndefined()
+    expect(rowStyle.padding).toBeUndefined()
 
-    nextResponse = async () => ({
-      ok: true,
-      json: async () => ({ status: { state: 'passed', turn: 2, tests: 'not-required' } }),
-    })
-    intervals[0]?.callback()
-    await flush()
-    const passedNoTests = harness.render(component, { sessionId: 'cart-session', t: tZh })
-    expect(labelOf(passedNoTests)).toBe('FortisLoop · 验收通过 · 证据充分')
+    const icon = tree?.children[0] as TreeNode
+    expect(icon.type).toBe('span')
+    expect(icon.props['aria-hidden']).toBe(true)
+    const glyph = icon.children[0] as TreeNode
+    expect(glyph.type).toBe('svg')
+    expect(glyph.children).toHaveLength(2)
+    const label = tree?.children[1] as TreeNode
+    expect(label.props.title).toBe('FortisLoop · Check passed · latest tests passed')
+    expect((label.props.style as Record<string, string>).textOverflow).toBe('ellipsis')
 
-    nextResponse = async () => ({ ok: true, json: async () => ({ status: null }) })
-    intervals[0]?.callback()
-    await flush()
-    expect(harness.render(component, { sessionId: 'cart-session', t: tEn })).toBeNull()
-
-    const signal = requests[0]?.init.signal
-    expect(signal?.aborted).toBe(false)
+    // A rerender with the same session and turn does not start another request.
+    harness.render(mounted.component, props)
+    harness.runEffects()
+    expect(mounted.requests).toHaveLength(1)
+    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(false)
     harness.unmount()
-    expect(intervals[0]?.cleared).toBe(true)
-    expect(signal?.aborted).toBe(true)
+    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
+  })
+
+  it('reads the turn number directly when a harness supplies a plain number', async () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness, responseWith({ state: 'blocked', turn: 4 }))
+    expect(harness.render(mounted.component, { sessionId: 's', turn: 4, t: (key) => key })).toBeNull()
+    harness.runEffects()
+    await flush()
+    const tree = harness.render(mounted.component, { sessionId: 's', turn: 4, t: (key) => key })
+    expect(labelOf(tree)).toBe('FortisLoop · blocked')
+    expect(at(mounted.requests, 0).url).toBe('api/fortisloop.status?sessionId=s&turn=4')
+  })
+
+  it('shows detail inline and in the title for not-passed and blocked states', async () => {
+    const detail = '请补充最新修改之后的回归测试结果。'
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness, responseWith({ state: 'not-passed', turn: 3, detail }))
+    const props: StatusProps = {
+      sessionId: 's',
+      turn: { turn: 3 },
+      t: (key) => mounted.locales[0]?.dicts.zh[key] ?? key,
+    }
+    harness.render(mounted.component, props)
+    harness.runEffects()
+    await flush()
+    const tree = harness.render(mounted.component, props)
+    if (tree === null) throw new Error('expected the in-reply status row')
+    expect(labelOf(tree)).toBe(`FortisLoop · 未通过 · 已停止干预 · ${detail}`)
+    expect((tree.children[1] as TreeNode).props.title).toBe(`FortisLoop · 未通过 · 已停止干预 · ${detail}`)
+  })
+
+  it('hides the row when the route answers for a different turn or with no state', async () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness, responseWith({ state: 'passed', turn: 2, tests: 'verified' }))
+    const props: StatusProps = { sessionId: 's', turn: { turn: 1 }, t: (key) => key }
+    harness.render(mounted.component, props)
+    harness.runEffects()
+    await flush()
+    expect(harness.render(mounted.component, props)).toBeNull()
+
+    const emptyHarness = new HooksHarness()
+    const empty = mountClient(emptyHarness, responseWith(null))
+    emptyHarness.render(empty.component, props)
+    emptyHarness.runEffects()
+    await flush()
+    expect(emptyHarness.render(empty.component, props)).toBeNull()
   })
 
   it.each([
     ['reviewing', undefined, 'en', 'FortisLoop · Reviewing evidence…'],
+    ['remediating', undefined, 'en', 'FortisLoop · Remediating · gaps sent to the agent'],
+    ['remediating', undefined, 'zh', 'FortisLoop · 正在修复 · 已请求补充证据'],
     ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
     ['not-passed', undefined, 'en', 'FortisLoop · Not passed · intervention stopped'],
     ['unverified', undefined, 'en', 'FortisLoop · Unverified · original flow continued'],
@@ -356,109 +360,47 @@ describe('Web status strip client plugin', () => {
   ] as [string, string | undefined, 'en' | 'zh', string][])(
     'maps state %s/%s to a localized label in %s',
     async (state, tests, language, expected) => {
-      const source = readFileSync(new URL('../../client/client.js', import.meta.url), 'utf8')
       const harness = new HooksHarness()
-      const react = {
-        createElement: harness.createElement,
-        useState: harness.useState,
-        useEffect: harness.useEffect,
-      }
-      const sandbox: Record<string, unknown> = {
-        console,
-        AbortController,
-        fetch: async () => ({
-          ok: true,
-          json: async () => ({ status: { state, turn: 1, ...(tests === undefined ? {} : { tests }) } }),
-        }),
-        setInterval: () => 0,
-        clearInterval: () => undefined,
-        window: { __ModuleLoader__: { load: (entry: unknown) => (sandbox['entry'] = entry) } },
-      }
-      vm.runInNewContext(source, sandbox, { filename: 'client/client.js' })
-      const entry = sandbox['entry'] as { factory: (req: (name: string) => unknown) => FakePlugin }
-      const plugin = entry.factory((name) => (name === 'react' ? react : undefined))
-      const dicts: Dicts[] = []
-      const components: StatusComponent[] = []
-      plugin.apply({
-        effect: (fn) => fn(),
-        slots: {
-          inject: (_key, cb) => cb(),
-          register: (_definition, component) => {
-            components.push(component)
-            return () => undefined
-          },
-        },
-        locale: {
-          register: (_namespace, registered) => {
-            dicts.push(registered)
-            return () => undefined
-          },
-        },
-      })
-      const component = at(components, 0)
-      expect(
-        harness.render(component, { sessionId: 's', t: (key) => dicts[0]?.[language][key] ?? key }),
-      ).toBeNull()
+      const mounted = mountClient(
+        harness,
+        responseWith({ state, turn: 1, ...(tests === undefined ? {} : { tests }) }),
+      )
+      const t = (key: string): string => mounted.locales[0]?.dicts[language][key] ?? key
+      const props: StatusProps = { sessionId: 's', turn: { turn: 1 }, t }
+      expect(harness.render(mounted.component, props)).toBeNull()
       harness.runEffects()
       await flush()
-      const tree = harness.render(component, { sessionId: 's', t: (key) => dicts[0]?.[language][key] ?? key })
+      const tree = harness.render(mounted.component, props)
       expect(labelOf(tree)).toBe(expected)
       expect(typeof tree?.props['data-fortisloop-status']).toBe('string')
       harness.unmount()
     },
   )
 
-  it('hides the strip for an empty session id and transient fetch errors', async () => {
+  it('hides the row for missing session/turn data and transient fetch failures', async () => {
     const harness = new HooksHarness()
-    const mounted = mountClient(harness)
-    expect(harness.render(mounted.component, { sessionId: '', t: (key) => key })).toBeNull()
-    harness.runEffects()
-    expect(harness.records[0]?.fn()).toBeUndefined()
-
-    // A valid session whose fetch rejects shows nothing but keeps the polling effect alive.
-    const sandbox: Record<string, unknown> = {
-      console,
-      AbortController,
-      fetch: async () => {
-        throw new Error('network down')
-      },
-      setInterval: () => 0,
-      clearInterval: () => undefined,
-      window: {
-        __ModuleLoader__: {
-          load: (entry: unknown) => {
-            sandbox['entry'] = entry
-          },
-        },
-      },
-    }
-    const source = readFileSync(new URL('../../client/client.js', import.meta.url), 'utf8')
-    vm.runInNewContext(source, sandbox, { filename: 'client/client.js' })
-    const entry = sandbox['entry'] as { factory: (req: (name: string) => unknown) => FakePlugin }
-    const react = {
-      createElement: harness.createElement,
-      useState: harness.useState,
-      useEffect: harness.useEffect,
-    }
-    const plugin = entry.factory((name) => (name === 'react' ? react : undefined))
-    const components: StatusComponent[] = []
-    plugin.apply({
-      effect: (fn) => fn(),
-      slots: {
-        inject: (_key, cb) => cb(),
-        register: (_definition, component) => {
-          components.push(component)
-          return () => undefined
-        },
-      },
-      locale: {
-        register: () => () => undefined,
-      },
+    const mounted = mountClient(harness, async () => {
+      throw new Error('network down')
     })
-    expect(harness.render(at(components, 0), { sessionId: 's', t: (key) => key })).toBeNull()
+    const t = (key: string): string => key
+    for (const props of [
+      { sessionId: '', turn: { turn: 1 }, t },
+      { sessionId: 's', turn: { turn: 0 }, t },
+      { sessionId: 's', turn: undefined, t },
+      { sessionId: 's', turn: { turn: 'one' }, t },
+    ] satisfies StatusProps[]) {
+      expect(harness.render(mounted.component, props)).toBeNull()
+      harness.runEffects()
+      await flush()
+    }
+    expect(mounted.requests).toHaveLength(0)
+
+    const valid: StatusProps = { sessionId: 's', turn: { turn: 1 }, t }
+    harness.render(mounted.component, valid)
     harness.runEffects()
     await flush()
-    expect(harness.render(at(components, 0), { sessionId: 's', t: (key) => key })).toBeNull()
+    expect(harness.render(mounted.component, valid)).toBeNull()
+    expect(mounted.requests).toHaveLength(1)
     harness.unmount()
   })
 })

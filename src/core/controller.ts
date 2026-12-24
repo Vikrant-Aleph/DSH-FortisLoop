@@ -27,6 +27,8 @@ import type { ResolvedConfig } from './config.js'
 export const MAX_REVIEWS_PER_TASK = 8
 /** Every revise except the last of the eight review rounds can send one gap steer. */
 export const MAX_STEERS_PER_TASK = MAX_REVIEWS_PER_TASK - 1
+/** In-memory history bound for per-turn reply rows in one session. */
+export const MAX_RETAINED_STATUSES_PER_SESSION = 32
 const IN_PROGRESS: readonly ReviewPhase[] = ['reviewing', 'remediating']
 
 export interface TurnStoppingInput {
@@ -61,21 +63,30 @@ interface TaskState {
 }
 
 /**
- * State is isolated by session and turn. Statuses are kept as the single
- * latest public record per session and are cleared when a new turn starts or
- * a non-terminal turn ends.
+ * State is isolated by session and turn. A bounded history of per-turn public
+ * statuses is retained per session for the in-reply rows; in-progress statuses
+ * clear at turn end, and all statuses clear on session disposal or unload.
  */
 export class FortisLoopController {
   private readonly tasks = new Map<string, Map<number, TaskState>>()
-  private readonly statuses = new Map<string, PublicStatus>()
+  private readonly statuses = new Map<string, Map<number, PublicStatus>>()
   private disposed = false
 
   constructor(private readonly deps: ControllerDeps) {}
 
-  /** Latest short status for one session, if any. */
-  statusFor(sessionId: string): PublicStatus | null {
-    const status = this.statuses.get(sessionId)
-    return status === undefined ? null : { ...status }
+  /** One turn's status when `turn` is given, otherwise the highest-turn status. */
+  statusFor(sessionId: string, turn?: number): PublicStatus | null {
+    const sessionStatuses = this.statuses.get(sessionId)
+    if (sessionStatuses === undefined) return null
+    if (turn !== undefined) {
+      const status = sessionStatuses.get(turn)
+      return status === undefined ? null : { ...status }
+    }
+    let latest: PublicStatus | undefined
+    for (const status of sessionStatuses.values()) {
+      if (latest === undefined || status.turn > latest.turn) latest = status
+    }
+    return latest === undefined ? null : { ...latest }
   }
 
   /**
@@ -214,10 +225,7 @@ export class FortisLoopController {
     // The previous controller was aborted (by user input, the turn signal, or
     // disposal); a fresh one lets a later stop in a still-live task be checked.
     state.abort = new AbortController()
-    const status = this.statuses.get(sessionId)
-    if (status !== undefined && status.turn === state.turn && IN_PROGRESS.includes(status.state)) {
-      this.statuses.delete(sessionId)
-    }
+    this.clearInProgressStatus(sessionId, state.turn)
   }
 
   private publishStatus(
@@ -232,7 +240,17 @@ export class FortisLoopController {
       ...(extras.tests === undefined ? {} : { tests: extras.tests }),
       ...(extras.detail === undefined ? {} : { detail: extras.detail }),
     }
-    this.statuses.set(sessionId, status)
+    let sessionStatuses = this.statuses.get(sessionId)
+    if (sessionStatuses === undefined) {
+      sessionStatuses = new Map()
+      this.statuses.set(sessionId, sessionStatuses)
+    }
+    sessionStatuses.set(turn, status)
+    while (sessionStatuses.size > MAX_RETAINED_STATUSES_PER_SESSION) {
+      const oldest = sessionStatuses.keys().next().value
+      if (oldest === undefined) break
+      sessionStatuses.delete(oldest)
+    }
     this.deps.log?.({
       event: 'status',
       sessionId,
@@ -245,28 +263,29 @@ export class FortisLoopController {
   }
 
   private clearInProgressStatus(sessionId: string, turn: number): void {
-    const status = this.statuses.get(sessionId)
-    if (status !== undefined && status.turn === turn && IN_PROGRESS.includes(status.state)) {
-      this.statuses.delete(sessionId)
-    }
+    const sessionStatuses = this.statuses.get(sessionId)
+    if (sessionStatuses === undefined) return
+    const status = sessionStatuses.get(turn)
+    if (status !== undefined && IN_PROGRESS.includes(status.state)) sessionStatuses.delete(turn)
+    if (sessionStatuses.size === 0) this.statuses.delete(sessionId)
   }
 
-  /** Clear the previous turn's badge; abort and drop any stale task from older turns. */
+  /** Abort and drop stale tasks from older turns; keep their terminal status rows. */
   handleTurnStart(sessionId: string, turn: number): void {
     if (this.disposed) return
-    this.statuses.delete(sessionId)
     const sessionTasks = this.tasks.get(sessionId)
     if (sessionTasks === undefined) return
     for (const [taskTurn, task] of sessionTasks) {
       if (taskTurn >= turn) continue
       task.invalidated = true
       task.abort.abort(new Error('fortisloop: turn ended'))
+      this.clearInProgressStatus(sessionId, taskTurn)
       sessionTasks.delete(taskTurn)
     }
     if (sessionTasks.size === 0) this.tasks.delete(sessionId)
   }
 
-  /** Drop one completed/aborted turn's budget state and remove an unfinished badge. */
+  /** Drop one completed/aborted turn's budget state and remove only its unfinished status. */
   handleTurnEnd(sessionId: string, turn: number): void {
     const sessionTasks = this.tasks.get(sessionId)
     const task = sessionTasks?.get(turn)

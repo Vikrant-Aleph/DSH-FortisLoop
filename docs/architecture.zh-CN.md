@@ -21,9 +21,9 @@ Host 适配层位于 `src/index.ts`；判断与限制位于 `src/core/` 下与 H
 | `agent/turn-stopping` | 被 Host 串行等待的停止通知。只有这里会开始验收。适配层传入当前会话事件、轮次、边界序号、停止信号、验收闭包、引导闭包以及 `isCurrent` 身份检查。 |
 | `tools/result` | 按调用 ID 记录某个 Agent 的最终工具结果：错误标记，以及存在时的数值型 shell 退出码。这些权威结果补充持久会话事件。 |
 | `agent/inbox/inserted` | 来源类型为 `user` 的消息会使该会话的在途验收失效：中止并丢弃结果。插件自己发送的引导消息来源类型为 `fortisloop-review`，不算用户输入。 |
-| `session/event` | `turn/start` 清除会话状态并丢弃旧轮次的任务；`turn/end` 删除本轮任务、中止在途验收，并移除未完成状态。 |
-| `agent/disposed`、`session/disposed` | 丢弃会话任务、中止在途验收并清除状态。 |
-| 可选的 `connection` 服务 | 当 Web Connection 服务存在时，注册需要认证的 `GET /api/fortisloop.status` Fetch 路由。没有该服务时 Host 验收仍然工作，只是没有 Web 状态条。 |
+| `session/event` | `turn/start` 中止并丢弃旧轮次未完成的任务、清除它们的未完成状态，同时保留较早的终态逐轮状态；`turn/end` 删除本轮任务、中止在途验收，并只清除本轮的未完成状态。 |
+| `agent/disposed`、`session/disposed` | 丢弃会话任务、中止在途验收并清除该会话的全部逐轮状态。 |
+| 可选的 `connection` 服务 | 当 Web Connection 服务存在时，注册供回复内状态行使用的、需要认证的 `GET /api/fortisloop.status` Fetch 路由。没有该服务时 Host 验收仍然工作，只是没有 Web 回复内状态行。 |
 
 ### 事件时序
 
@@ -35,7 +35,7 @@ Host 适配层位于 `src/index.ts`；判断与限制位于 `src/core/` 下与 H
 6. `pass`、`blocked` 或未验证结果是本轮终态，会被发布。验收与引导预算都还有剩余的 `revise` 会调用一次 `agent.steer()`，传入一条带来源标记的消息，并发布 `remediating`。已知缺口写入状态 `detail`；`blocked` 在 `detail` 中携带验收器的简短理由；无法再次引导的 `revise` 在 `not-passed` 的 `detail` 中携带剩余缺口。
 7. 引导消息成为待处理的下一步输入。Host 在停止钩子处的等待已经结束，因此它会继续同一个轮次、再运行一段主 Agent 步骤，而不是结束轮次。
 8. 下一次正常停止时，如果边界序号更新且任务仍处于 `remediating`，就发起下一次验收。只要预算还在，`revise` 会这样继续循环；第八次验收仍返回 `revise`，或引导预算已用完时，任务变为 `not-passed`，插件停止。
-9. 轮次最终结束时，`turn/end` 删除任务状态和未完成状态。终态会保留在该会话中，直到新轮次开始或会话销毁。
+9. 轮次最终结束时，`turn/end` 删除任务状态并清除本轮的未完成状态。终态逐轮状态保留在该会话的内存中，供已完成轮次的回复内状态行读取；后续轮次开始不会清除较早的终态行。每个会话最多保留最近 32 条逐轮状态。
 
 ### 准入、取消与截断
 
@@ -111,18 +111,18 @@ Host 适配层位于 `src/index.ts`；判断与限制位于 `src/core/` 下与 H
 
 ## 控制器状态、预算与并发
 
-状态按会话和轮次隔离。每个会话只保留一条最新公开状态。每个轮次/任务有自己的验收次数、引导次数、边界序号、在途标志、失效标志和中止控制器。预算为常量：**每个轮次最多 8 次验收请求和 7 条引导消息**。初始验收算第 1 次；验收与引导预算都还在时，`revise` 发送一次引导，下一次停止后可以开始另一次验收。`pass`、`blocked`、`unverified` 是终态，绝不重试；只有 `revise` 会继续循环。第 8 次验收仍为 `revise`，或引导预算已用完时，发布 `not-passed`。计数器属于整个轮次，而不是单次请求：在途验收被取消或失效时，它已经消耗的轮次仍计数；同一存活轮次的下一次停止会带着剩余预算继续。因此新的用户输入不能退回或扩大 8 次验收的上限；只有新轮次才开始新预算。
+状态按会话和轮次隔离。每个会话按轮次保留最多 32 条最新公开状态，供已完成回复的状态行读取。每个轮次/任务有自己的验收次数、引导次数、边界序号、在途标志、失效标志和中止控制器。预算为常量：**每个轮次最多 8 次验收请求和 7 条引导消息**。初始验收算第 1 次；验收与引导预算都还在时，`revise` 发送一次引导，下一次停止后可以开始另一次验收。`pass`、`blocked`、`unverified` 是终态，绝不重试；只有 `revise` 会继续循环。第 8 次验收仍为 `revise`，或引导预算已用完时，发布 `not-passed`。计数器属于整个轮次，而不是单次请求：在途验收被取消或失效时，它已经消耗的轮次仍计数；同一存活轮次的下一次停止会带着剩余预算继续。因此新的用户输入不能退回或扩大 8 次验收的上限；只有新轮次才开始新预算。
 
 | 状态 | 中文界面 | 英文界面 | 含义 |
 | --- | --- | --- | --- |
 | `reviewing` | 正在验收… | Reviewing evidence… | 验收请求在途（首次验收或复验）。 |
-| `remediating` | 正在补救 · 已请求补充证据 | Remediating · gaps sent to the agent | 本轮已发送一条引导；等待主 Agent 继续并再次停止。`detail` 列出已知缺口。 |
+| `remediating` | 正在修复 · 已请求补充证据 | Remediating · gaps sent to the agent | 本轮已发送一条引导；等待主 Agent 继续并再次停止。`detail` 列出已知缺口。 |
 | `passed` | 验收通过 · 最新测试通过 / 验收通过 · 证据充分 | Check passed · latest tests passed / Check passed · evidence supports completion | 证据支持完成；测试措辞由测试门槛决定。 |
 | `not-passed` | 未通过 · 已停止干预 | Not passed · intervention stopped | 第八次验收，或最后一个仍有引导预算的轮次，仍发现可补缺口；不再尝试。`detail` 列出剩余缺口。 |
 | `blocked` | 受阻 · 需要你提供条件或权限 | Blocked · needs your input or permission | 需要用户提供条件或权限。`detail` 为验收器的简短理由。 |
 | `unverified` | 未验证 · 已放行原流程 | Unverified · original flow continued | 验收未能得到有效结论；不等于通过。 |
 
-Web 状态条会给这些字符串加上 `FortisLoop · ` 前缀；公开状态带 `detail` 时再追加 ` · <detail>`。`detail` 是脱敏、单行、最多 200 字符的字符串：`remediating` 与 `not-passed` 使用经校验的 `missing` 缺口拼接结果；`blocked` 使用验收器的简短 `reason`。胶囊会以省略号截断显示，并把完整文本作为 title 提示。`reviewing`、`passed`、`unverified` 没有 `detail`。没有测试摘要时，客户端使用朴素的 `Check passed` / `验收通过` 文案。
+回复内状态行会给这些字符串加上 `FortisLoop · ` 前缀；公开状态带 `detail` 时再追加 ` · <detail>`。`detail` 是脱敏、单行、最多 200 字符的字符串：`remediating` 与 `not-passed` 使用经校验的 `missing` 缺口拼接结果；`blocked` 使用验收器的简短 `reason`。该行是一行弱化的文本，前置双环图标；过长文本以省略号截断，完整文本作为 title 提示。由于 `turnTail` 槽位只在 `turn/end` 后存在，渲染出的行通常显示终态（`passed`、`not-passed`、`blocked` 或 `unverified`）；`reviewing` 与 `remediating` 是瞬态，在轮次结束时清除，不会在界面中实时显示。`reviewing`、`passed`、`unverified` 没有 `detail`。没有测试摘要时，客户端使用朴素的 `Check passed` / `验收通过` 文案。
 
 一个任务的状态转换：
 
@@ -137,8 +137,8 @@ Web 状态条会给这些字符串加上 `FortisLoop · ` 前缀；公开状态�
 
 ### 状态生命周期与展示位置
 
-- **Web 状态条。** 一个客户端插件在 `conversation.composer.dock` 注册环境条目（槽位 ID `fortisloop-status`），在会话视图挂载期间大约每 2 秒轮询需要认证的 `GET /api/fortisloop.status?sessionId=<id>` 路由。响应为 `{ "status": PublicStatus | null }`，带 `cache-control: no-store`；无效或过长的会话 ID 返回 `null`。路由只在可选的 Web Connection 服务存在时注册。一次拉取失败会隐藏状态条，下一次轮询再重试。
-- **仅内存。** 状态保存在 Host 控制器的内存中；新轮次开始或会话销毁时清除，Host 或页面重启后丢失。插件不持久化自己的状态。
+- **回复内状态行。** 一个客户端插件在 `conversation.chat.turnTail` 注册一条静态行（槽位 ID `fortisloop-status`，order 90）；这是已完成轮次的尾部列表，因此该行位于已完成的助手回复内、回复操作图标之前。它只在行挂载时读取那个确切轮次的状态一次，没有重复拉取。该槽位只在 `turn/end` 后存在，而未完成状态在轮次结束时清除，所以该行显示终态（`passed`、`not-passed`、`blocked` 或 `unverified`）；`reviewing` 与 `remediating` 只出现在日志中。没有可保留状态的轮次不显示该行。该行沿用 DSH 弱化过程摘要的样式：前置小型双环 SVG（16px 框、14px 图形、`currentColor`）、继承的 14px 正文字号、24px 行高、次级或三级标签颜色、6px 间距；没有胶囊、背景、边框或圆点。本地化文本为 `FortisLoop · <状态文案>[ · <detail>]`，保持单行并以省略号截断，完整文本通过 title 提示显示。`package.json` 的 `dsh.client.inject` 为 `["@deepseek-ai/dsh-client-ui-chat"]`，只用于决定客户端激活顺序；bundle 不从该界面包运行时导入任何内容。
+- **路由与保留。** `GET /api/fortisloop.status?sessionId=<id>&turn=<n>` 返回该确切会话与轮次的 `{ "status": PublicStatus | null }`，并带 `cache-control: no-store`。为兼容而省略 `turn` 时，路由返回该会话轮次号最高的状态。`turn` 不是安全的非负整数、会话 ID 缺失/为空/过长，或会话未知时返回 `null`。路由仅在可选的 Web Connection 服务存在时注册，并且需要认证的所有者连接。Host 在内存中为每个会话最多保留最近 **32** 条逐轮状态（`MAX_RETAINED_STATUSES_PER_SESSION = 32`），新条目把上限顶出时淘汰最旧的已存条目。未完成状态在各自轮次结束时清除。终态会跨过后续轮次的开始与结束保留下来，在会话销毁或插件卸载时清除，并在 Host 或应用重启后丢失。插件不持久化自己的状态，也不进行实时界面刷新。
 - **Headless 与其他场景。** 每次发布状态时，`fortisloop` logger 以 info 级别记录一行：`FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverified-code>] [detail=<JSON 字符串>] session=<session-id>`。`tests` 只在通过时出现，`code` 只在未验证时出现，`detail` 只在 `remediating`、`not-passed` 与 `blocked` 时出现。`detail` 是 JSON 加引号的单行字符串，引号和转义因此没有歧义。例如：`FortisLoop turn=1 state=reviewing session=abc`，随后可能是 `FortisLoop turn=1 state=passed tests=verified session=abc`，也可能是 `FortisLoop turn=1 state=remediating detail="在最新修改之后运行相关测试并记录通过结果。" session=abc`。
 
 ## <a id="data-boundaries"></a>数据边界
@@ -147,8 +147,8 @@ Web 状态条会给这些字符串加上 `FortisLoop · ` 前缀；公开状态�
 | --- | --- | --- |
 | 已配置的 LLM 提供方 | 固定的系统提示，以及一条包含快照 JSON 的用户消息。 | 快照按上文所述受限并裁剪。文本字段在截断并放入快照前经过基于模式的脱敏：私钥块、Bearer/Basic 凭据、URL 凭据、常见 key=value 密钥以及已知令牌前缀。脱敏尽力而为，不能保证移除所有密钥。请求发往当前提供方与路由，而不是其他服务。不包含推理过程或工具。 |
 | 引导消息 | 经校验的 `missing` 缺口、引用的证据 ID，以及用户语言的固定框架；来源类型为 `fortisloop-review`。 | 缺口只来自解析后的结论；原始工具输出不会被当作指令转发。消息要求主 Agent 只在原始请求范围内补齐这些缺口。 |
-| Web 路由 | 会话最新公开状态：状态、轮次，通过时的测试摘要，以及 `remediating` / `not-passed` / `blocked` 的可选简短 `detail`。 | 需要认证的所有者连接；只在内存中。不含原始提示或完整工具输出；`detail` 是受限脱敏的缺口文本或验收器简短理由。 |
-| 进程日志 | `FortisLoop` 状态行：状态、轮次、会话 ID、可选测试摘要、可选未验证代码以及可选带引号 `detail`；适配层内部失败时的警告。 | 不含原始提示或完整工具输出。包含会话 ID。`detail` 与状态条使用相同的脱敏、单行、200 字符上限文本，不含完整工具输出或原始提示。 |
+| Web 路由 | 所请求会话与轮次（或省略 `turn` 时轮次号最高）的公开状态：状态、轮次、通过时的测试摘要，以及 `remediating` / `not-passed` / `blocked` 的可选简短 `detail`。每个会话在内存中保留至多 32 条逐轮记录。 | 需要认证的所有者连接；只在内存中。不含原始提示或完整工具输出；`detail` 是受限脱敏的缺口文本或验收器简短理由。 |
+| 进程日志 | `FortisLoop` 状态行：状态、轮次、会话 ID、可选测试摘要、可选未验证代码以及可选带引号 `detail`；适配层内部失败时的警告。 | 不含原始提示或完整工具输出。包含会话 ID。`detail` 与回复内状态行使用相同的脱敏、单行、200 字符上限文本，不含完整工具输出或原始提示。 |
 | 插件落盘状态 | 无。 | 所有任务与状态都在内存中，卸载或重启即消失。DSH 自己的会话与日志持久化由 DSH 管理，不由本插件管理。 |
 | 其他服务 | 无。 | 插件不增加遥测、远程资源或额外提供方。README 中的徽章是文档链接的静态 shields.io 图片，不携带运行时数据。 |
 
@@ -173,9 +173,9 @@ Web 状态条会给这些字符串加上 `FortisLoop · ` 前缀；公开状态�
 - 修改识别是近似的。较晚且被识别为修改的操作之前的测试按构造即为过期；如果某个工具进行的修改未被启发式规则识别，更早的测试可能不会被判定为过期。
 - 验收使用当前模型路由，输出上限固定为 1,024 token，单次请求有截止时间（默认 15 秒，可设整数 1–600000 毫秒）。因此慢提供方可能产生 `unverified`；快照边界之外的内容会被省略。
 - 取消与错误会被跳过，因为 DSH 不会为它们调用正常停止钩子；截断只从记录的 `max-tokens` 结束标记识别。其他 Host 或版本不在支持范围内（见上文准入）。
-- Web 状态是短暂的，状态条需要 Web Connection 服务。插件不会改写、撤回或隐藏主 Agent 已输出的内容；验收在停止边界运行，之后只增加状态提示。
+- 回复内状态行只在 Web 提供，需要 Web Connection 服务，数据来自内存中按会话最多 32 条逐轮状态。它在回复完成后显示终态；瞬态的 `reviewing` 与 `remediating` 只写入日志；状态被淘汰、清除或从未保留时该行不出现。插件不会改写、撤回或隐藏主 Agent 已输出的内容；验收在停止边界运行，只在已完成回复中增加自己的状态行。
 - 配置刻意只有两个键。没有按会话开关、自定义提示、不同验收模型或超出八次预算的验收。也没有自动规划、记忆、路由、子 Agent 编排、额外服务或仪表盘。
 
 ## 兼容性
 
-插件面向 DeepSeek Harness `0.3.0-rc.5`。适配层依赖这些公开 Host 接口：`agent/turn-stopping`、`tools/result`、`agent/inbox/inserted`、`session/event`、`agent/disposed`、`session/disposed` 事件；`Agent.steer()` 方法；Agent 会话的事件快照、序号、ID 与请求头；当前模型路由；`ctx.llm.stream` 及其 `purpose` 字段；可选的 Connection Fetch 路由注册。本文描述的停止钩子时序已对照该版本的 Agent Loop 检查：钩子在 `turn/end` 之前被等待，且只在步骤系列正常完成时调用。`engines.dsh` 会拒绝其他版本，也不声称兼容其他 DSH 发布版本。
+插件面向 DeepSeek Harness `0.3.0-rc.5`。适配层依赖这些公开 Host 接口：`agent/turn-stopping`、`tools/result`、`agent/inbox/inserted`、`session/event`、`agent/disposed`、`session/disposed` 事件；`Agent.steer()` 方法；Agent 会话的事件快照、序号、ID 与请求头；当前模型路由；`ctx.llm.stream` 及其 `purpose` 字段；可选的 Connection Fetch 路由注册。Web 状态行依赖客户端槽位 `conversation.chat.turnTail`，以及由 `dsh.client.inject` 指定的 DSH 聊天界面包（`@deepseek-ai/dsh-client-ui-chat`）。本文描述的停止钩子时序已对照该版本的 Agent Loop 检查：钩子在 `turn/end` 之前被等待，且只在步骤系列正常完成时调用。`engines.dsh` 会拒绝其他版本，也不声称兼容其他 DSH 发布版本。
