@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.vitest/
+*.tsbuildinfo
+*.tgz
+*.tgz.sha256
+.tmp/
+tmp/
+tests/.tmp/
+docs/previews/
+

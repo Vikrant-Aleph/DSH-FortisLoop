@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags-ignore:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
+jobs:
+  ci:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Format check
+        run: pnpm format:check
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+      - name: Unit, integration, release, and docs tests with coverage
+        run: pnpm test:coverage
+      - name: Docs checks
+        run: pnpm test:docs
+      - name: Host integration tests
+        run: pnpm test:host
+      - name: Verify packed plugin
+        run: pnpm pack:check
+      - name: Render Mermaid diagrams
+        run: pnpm docs:render
+      - name: Verify release metadata offline
+        run: pnpm release:verify
+      - name: Preview release notes offline
+        run: pnpm release:preview --out-dir dist/release-preview
+      - name: Upload release preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preview
+          path: |
+            dist/release-preview/release-notes.md
+            dist/release-preview/release-plan.json
+          if-no-files-found: error

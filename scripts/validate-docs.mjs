@@ -1,0 +1,825 @@
+#!/usr/bin/env node
+/**
+ * Documentation contract checks for DSH-FortisLoop.
+ *
+ * `node scripts/validate-docs.mjs` validates the README pair, the bilingual
+ * documentation pairs, metadata, bundled assets, Mermaid blocks, and relative
+ * links/anchors. Tests import validateDocs(root) and the smaller helpers.
+ * This script is structural; scripts/render-diagrams.mjs is the render proof.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { extractMermaidBlocks } from './render-diagrams.mjs'
+import { validateSvg } from './verify-pack.mjs'
+
+export const DOC_FILES = [
+  'README.md',
+  'README.zh-CN.md',
+  'docs/architecture.md',
+  'docs/architecture.zh-CN.md',
+  'docs/usage.md',
+  'docs/usage.zh-CN.md',
+  'docs/DETAIL.md',
+  'docs/DETAIL.zh-CN.md',
+  'CONTRIBUTING.md',
+  'CONTRIBUTING.zh-CN.md',
+]
+
+export const BILINGUAL_PAIRS = [
+  ['README.md', 'README.zh-CN.md'],
+  ['docs/architecture.md', 'docs/architecture.zh-CN.md'],
+  ['docs/usage.md', 'docs/usage.zh-CN.md'],
+  ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md'],
+  ['docs/DETAIL.md', 'docs/DETAIL.zh-CN.md'],
+]
+
+/**
+ * Language from the superseded single-remediation design. The budget is now
+ * eight verification requests and seven steer messages per turn; docs must not
+ * keep describing the older cap. These are intentionally specific phrases so
+ * legitimate prose such as "one steering message per round" is not flagged.
+ */
+export const STALE_BUDGET_PATTERNS = [
+  /at most two verification requests/i,
+  /max 2 verification/i,
+  /max 2 reviews?/i,
+  /at most two reviews/i,
+  /one chance/i,
+  /only once/i,
+  /one remediation chance/i,
+  /one steering opportunity/i,
+  /at most one recheck/i,
+  /two[- ]reviews?/i,
+  /two verification requests/i,
+  /仅一次/,
+  /最多两次/,
+  /一次补救机会/,
+  /唯一一次/,
+  /一次机会/,
+  /两次验收/,
+  /复验一次/,
+  /只补救一次/,
+]
+
+const STALE_BUDGET_FILES = [
+  ...DOC_FILES,
+  'CHANGELOG.md',
+  'CHANGELOG.zh-CN.md',
+  'locale/en.json',
+  'locale/zh.json',
+]
+
+export const EN_INTRO =
+  "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
+export const ZH_INTRO =
+  'DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次补救后都会在预算内复验。'
+export const EN_TAGLINE = 'A stronger, more dependable Agent Loop.'
+export const ZH_TAGLINE = '为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。'
+export const EN_DESCRIPTION =
+  'Independent completion checks for DeepSeek Harness, with gap feedback and rechecks within a per-turn budget of up to eight verification rounds.'
+export const ZH_DESCRIPTION =
+  '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，在每轮最多八次验收的预算内反馈缺口并复验。'
+
+const README_CONTRACT = {
+  'README.md': {
+    other: 'README.zh-CN.md',
+    intro: EN_INTRO,
+    tagline: EN_TAGLINE,
+    foreignTagline: ZH_TAGLINE,
+    headings: [
+      'Overview',
+      'Installation',
+      'How the loop changes',
+      'What the check looks like',
+      'Configuration',
+      'Turn it off',
+      'Cost and privacy',
+      'FAQ',
+      'Documentation',
+    ],
+    alt: 'FortisLoop emblem',
+    switchLink: '[简体中文](README.zh-CN.md)',
+    costNote: 'Cost note:',
+    disableLink: '[turn it off](#disable)',
+    prompt: 'Fix the cart so shipping is not charged when the quantity is 0.',
+  },
+  'README.zh-CN.md': {
+    other: 'README.md',
+    intro: ZH_INTRO,
+    tagline: ZH_TAGLINE,
+    foreignTagline: EN_TAGLINE,
+    headings: [
+      '简介',
+      '安装方式',
+      '安装前后发生了什么',
+      '一次验收的样子',
+      '配置',
+      '关闭方式',
+      '费用与隐私',
+      '常见问题',
+      '文档导航',
+    ],
+    alt: 'FortisLoop 标志',
+    switchLink: '[English](README.md)',
+    costNote: '费用提示',
+    disableLink: '[关闭它](#disable)',
+    prompt: '修复购物车中数量为 0 时仍计算运费的问题。',
+  },
+}
+
+const FIGURE_LABELS = {
+  'README.md': {
+    first: [
+      'User task',
+      'Main Agent decides',
+      'Calls a tool?',
+      'Run the tool and return its result',
+      'Ready to finish',
+      'Turn ends',
+    ],
+    second: [
+      'Independent check',
+      'Check passed',
+      'Feedback on the gap · repeat within budget',
+      'Explain and end',
+      'Unverified · let through',
+      'Evidence is sufficient',
+      'First actionable gap',
+      'Blocked or recheck not passed',
+      'Check could not complete',
+    ],
+    foreign: '用户任务',
+  },
+  'README.zh-CN.md': {
+    first: ['用户任务', '主 Agent 决策', '调用工具？', '执行工具并返回结果', '准备结束', '本轮结束'],
+    second: [
+      '独立验收',
+      '验收通过',
+      '反馈缺口 · 预算内继续',
+      '说明原因并结束',
+      '未验证 · 放行',
+      '证据充分',
+      '首次发现可补缺口',
+      '受阻或复验未过',
+      '验收异常',
+    ],
+    foreign: 'User task',
+  },
+}
+
+function issue(issues, message) {
+  issues.push(message)
+}
+
+function readText(root, rel) {
+  return fs
+    .readFileSync(path.join(root, rel), 'utf8')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+}
+
+function exists(root, rel) {
+  return fs.existsSync(path.join(root, rel))
+}
+
+/** Lines outside backtick/tilde code fences. */
+export function linesOutsideFences(markdown) {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const result = []
+  let fence = null
+  for (const line of lines) {
+    if (fence === null) {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+      if (open !== null) {
+        fence = { char: open[1][0], length: open[1].length }
+        continue
+      }
+      result.push(line)
+      continue
+    }
+    const close = new RegExp(`^ {0,3}\\${fence.char}{${fence.length},}[ \\t]*$`)
+    if (close.test(line)) fence = null
+  }
+  return result
+}
+
+/** Fenced code blocks with their info string and body. */
+export function extractFencedBlocks(markdown) {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const blocks = []
+  let fence = null
+  let buffer = []
+  for (const line of lines) {
+    if (fence === null) {
+      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+      if (open === null) continue
+      fence = { char: open[1][0], length: open[1].length }
+      buffer = []
+      blocks.push({ info: open[2].trim(), body: buffer })
+      continue
+    }
+    const close = new RegExp(`^ {0,3}\\${fence.char}{${fence.length},}[ \\t]*$`)
+    if (close.test(line)) {
+      fence = null
+      continue
+    }
+    buffer.push(line)
+  }
+  return blocks.map((block) => ({ info: block.info, body: block.body.join('\n').trim() }))
+}
+
+/** ATX headings at one level, with inline HTML removed. */
+export function headings(markdown, level = 2) {
+  const result = []
+  for (const line of linesOutsideFences(markdown)) {
+    const match = new RegExp(`^ {0,3}#{${level}}(?:[ \\t]+|$)(.*)$`).exec(line)
+    if (match === null) continue
+    const text = match[1]
+      .replace(/#+[ \t]*$/, '')
+      .replace(/<[^>]+>/g, '')
+      .trim()
+    result.push(text)
+  }
+  return result
+}
+
+export function githubSlug(text) {
+  return text
+    .replace(/<[^>]+>/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-')
+}
+
+/** Explicit `<a id>` anchors plus GitHub-style heading slugs. */
+export function collectAnchors(markdown) {
+  const source = linesOutsideFences(markdown).join('\n')
+  const anchors = new Set()
+  for (const match of source.matchAll(/<a\s+[^>]*?\bid\s*=\s*["']([^"']+)["'][^>]*>/gi)) anchors.add(match[1])
+  for (let level = 1; level <= 6; level += 1) {
+    for (const heading of headings(markdown, level)) anchors.add(githubSlug(heading))
+  }
+  return anchors
+}
+
+function stripInlineCode(markdown) {
+  return markdown.replace(/`+[^`\n]*`+/g, '')
+}
+
+/**
+ * Collect Markdown and inline-HTML link/image destinations. Emphasis, badges
+ * (a linked image), tables and ordinary links all reduce to `](...)` or HTML
+ * src/href attributes.
+ */
+export function extractLinkDestinations(markdown) {
+  const source = stripInlineCode(linesOutsideFences(markdown).join('\n'))
+  const destinations = []
+  const markdownLink = /\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g
+  for (const match of source.matchAll(markdownLink)) {
+    const destination = (match[1] ?? match[2] ?? '').trim()
+    if (destination.length > 0) destinations.push({ kind: 'markdown', destination })
+  }
+  const htmlLink = /<(?:img|a|source|area)\b[^>]*?\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi
+  for (const match of source.matchAll(htmlLink)) {
+    const destination = (match[1] ?? match[2] ?? '').trim()
+    if (destination.length > 0) destinations.push({ kind: 'html', destination })
+  }
+  return destinations
+}
+
+/** All http(s) URLs outside fenced and inline code, for the no-invented-remote audit. */
+export function remoteUrls(markdown) {
+  const source = stripInlineCode(linesOutsideFences(markdown).join('\n'))
+  return [...new Set(source.match(/https?:\/\/[^\s<>"')]+/g) ?? [])]
+}
+
+/** Return the stale single-remediation phrases still present in a text. */
+export function findStaleBudgetPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_BUDGET_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) => String(pattern))
+}
+
+/** Scan docs, both changelogs, and locale metadata for superseded budget prose. */
+export function validateStaleBudgetWording(root, files = STALE_BUDGET_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleBudgetPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains superseded single-remediation wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
+/** Check every relative Markdown/HTML destination and fragment in the given files. */
+export function validateRelativeLinks(root, files = DOC_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) {
+      issue(issues, `${file} is missing`)
+      continue
+    }
+    const fromDir = path.dirname(path.join(root, file))
+    for (const { destination } of extractLinkDestinations(readText(root, file))) {
+      if (/^(?:https?:|mailto:|data:|tel:)/i.test(destination) || destination.startsWith('//')) continue
+      if (destination.startsWith('#')) {
+        const anchor = decodeURIComponent(destination.slice(1))
+        if (!collectAnchors(readText(root, file)).has(anchor)) {
+          issue(issues, `${file}: in-page anchor #${anchor} does not exist`)
+        }
+        continue
+      }
+      const hashIndex = destination.indexOf('#')
+      const rawTarget = (hashIndex === -1 ? destination : destination.slice(0, hashIndex)).split('?')[0]
+      const rawAnchor = hashIndex === -1 ? null : destination.slice(hashIndex + 1)
+      const target = path.resolve(fromDir, decodeURIComponent(rawTarget))
+      const relativeTarget = path.relative(root, target)
+      if (relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+        issue(issues, `${file}: link ${destination} escapes the repository`)
+        continue
+      }
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        issue(issues, `${file}: link ${destination} does not resolve to a file inside the repository`)
+        continue
+      }
+      if (rawAnchor !== null && fs.statSync(target).isFile()) {
+        const anchor = decodeURIComponent(rawAnchor)
+        if (!collectAnchors(fs.readFileSync(target, 'utf8')).has(anchor)) {
+          issue(issues, `${file}: anchor #${anchor} does not exist in ${rawTarget}`)
+        }
+      }
+    }
+  }
+  return issues
+}
+
+/** Structural and content checks for one README (language-dependent). */
+export function validateReadme(root, file) {
+  const issues = []
+  const contract = README_CONTRACT[file]
+  if (contract === undefined) return [`${file}: no README contract is defined`]
+  const text = readText(root, file)
+  const h1 = headings(text, 1)
+  if (h1.length !== 1 || h1[0] !== 'DSH-FortisLoop') {
+    issue(issues, `${file}: expected exactly one H1 "DSH-FortisLoop", found ${JSON.stringify(h1)}`)
+  }
+  const h2 = headings(text, 2)
+  if (JSON.stringify(h2) !== JSON.stringify(contract.headings)) {
+    issue(
+      issues,
+      `${file}: H2 sequence must be ${JSON.stringify(contract.headings)}, found ${JSON.stringify(h2)}`,
+    )
+  }
+
+  const overviewIndex = text.indexOf(`## ${contract.headings[0]}`)
+  const installationIndex = text.indexOf(`## ${contract.headings[1]}`)
+  const loopIndex = text.indexOf(`## ${contract.headings[2]}`)
+  const titleArea = overviewIndex === -1 ? '' : text.slice(0, overviewIndex)
+  const introIndex = text.indexOf(contract.intro)
+  if (introIndex === -1) issue(issues, `${file}: the fixed overview paragraph is missing or edited`)
+  const logoIndex = titleArea.indexOf('src="assets/fortisloop.svg"')
+  const h1Index = titleArea.indexOf('# DSH-FortisLoop')
+  const taglineIndex = titleArea.indexOf(contract.tagline)
+  const switchIndex = titleArea.indexOf(contract.switchLink)
+  const badgeIndex = titleArea.indexOf('https://img.shields.io/badge/')
+  if (logoIndex === -1) issue(issues, `${file}: the title area must reference assets/fortisloop.svg`)
+  if (h1Index === -1) issue(issues, `${file}: H1 is missing from the title area`)
+  if (taglineIndex === -1)
+    issue(issues, `${file}: the language's main tagline is missing from the title area`)
+  if (titleArea.includes(contract.foreignTagline))
+    issue(issues, `${file}: title area includes the other language's tagline`)
+  if (switchIndex === -1) issue(issues, `${file}: language switch link is missing from the title area`)
+  if (badgeIndex === -1) issue(issues, `${file}: truthful badges are missing from the title area`)
+  const order = [
+    logoIndex,
+    h1Index,
+    taglineIndex,
+    switchIndex,
+    badgeIndex,
+    overviewIndex,
+    introIndex,
+    installationIndex,
+    loopIndex,
+  ]
+  for (let i = 1; i < order.length; i += 1) {
+    if (order[i - 1] === -1 || order[i] === -1 || order[i - 1] >= order[i]) {
+      issue(
+        issues,
+        `${file}: opening order must be logo, H1, tagline, language switch, badges, Overview, fixed intro, Installation, How the loop changes`,
+      )
+      break
+    }
+  }
+  const logoTag = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/i.exec(titleArea)?.[0] ?? ''
+  if (!new RegExp(`\\balt="${contract.alt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(logoTag)) {
+    issue(issues, `${file}: logo alt text must be localized and start with ${JSON.stringify(contract.alt)}`)
+  }
+
+  const blocks = extractMermaidBlocks(text)
+  if (blocks.length !== 2) issue(issues, `${file}: expected exactly 2 mermaid blocks, found ${blocks.length}`)
+  if (blocks.length === 2) {
+    const labels = FIGURE_LABELS[file]
+    const [first, second] = blocks
+    if (/\bflowchart\s+TD\b/.test(first) === false)
+      issue(issues, `${file}: figure 1 must be a top-down flowchart`)
+    if (/\bflowchart\s+TD\b/.test(second) === false)
+      issue(issues, `${file}: figure 2 must be a top-down flowchart`)
+    for (const label of labels.first)
+      if (!first.includes(label))
+        issue(issues, `${file}: figure 1 is missing node label ${JSON.stringify(label)}`)
+    for (const label of labels.second)
+      if (!second.includes(label))
+        issue(issues, `${file}: figure 2 is missing node label ${JSON.stringify(label)}`)
+    if (first.includes(labels.foreign) || second.includes(labels.foreign)) {
+      issue(issues, `${file}: diagram labels must use this page's language only`)
+    }
+    for (const token of [
+      'classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63',
+      'classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447',
+      'class A,B,C,D,E base',
+    ]) {
+      if (!first.includes(token)) issue(issues, `${file}: figure 1 is missing ${JSON.stringify(token)}`)
+      if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
+    }
+    for (const token of [
+      'classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46',
+      'classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C',
+      'class V,F review',
+      'class R retry',
+      'class S,U endNode',
+      'R --> B',
+    ]) {
+      if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
+    }
+    if (
+      first.includes('#E2F9F1') ||
+      first.includes('#FFF5E3') ||
+      first.includes('classDef review') ||
+      first.includes('classDef retry')
+    ) {
+      issue(issues, `${file}: figure 1 must not contain review/remediation styling`)
+    }
+    if (second.split('#FFF5E3').length - 1 !== 1)
+      issue(issues, `${file}: amber #FFF5E3 must mark only the single remediation loop`)
+    if (!text.includes(contract.prompt))
+      issue(issues, `${file}: the labelled cart example is missing its prompt`)
+  }
+
+  const remote = remoteUrls(text)
+  if (remote.length !== 3)
+    issue(issues, `${file}: expected exactly 3 remote images (the static badges), found ${remote.length}`)
+  for (const url of remote) {
+    if (!url.startsWith('https://img.shields.io/badge/'))
+      issue(issues, `${file}: unexpected remote URL ${url}`)
+    if (/actions|workflow|CI-/i.test(url))
+      issue(issues, `${file}: CI or workflow badges are not allowed: ${url}`)
+  }
+  for (const marker of [
+    'License-MIT-2366A0',
+    'DSH-0.3.0--rc.5-0A9782',
+    'Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0',
+  ]) {
+    if (!remote.some((url) => url.includes(marker)))
+      issue(issues, `${file}: truthful badge ${marker} is missing`)
+  }
+
+  for (const phrase of [
+    '0.3.0-rc.5',
+    '^24.22.3 || >=26.13.1',
+    '11.28.5',
+    '0.1.0',
+    'dsh-fortisloop-0.1.0.tgz',
+    'pnpm install --frozen-lockfile',
+    'pnpm build',
+    'pnpm pack',
+    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0.tgz',
+    '`enabled`',
+    '`timeoutMs`',
+    '`true`',
+    '`15000`',
+    '600000',
+    'assets/fortisloop.svg',
+    'docs/DETAIL',
+    'docs/usage',
+    'docs/architecture',
+    'CONTRIBUTING',
+    'CHANGELOG',
+  ]) {
+    if (!text.includes(phrase)) issue(issues, `${file}: expected fact ${JSON.stringify(phrase)} is missing`)
+  }
+  if (!text.includes(contract.costNote)) issue(issues, `${file}: the one-line cost note is missing`)
+  if (!text.includes(contract.disableLink)) issue(issues, `${file}: the in-page disable link is missing`)
+  if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
+  if (/\bnpm\s+install\b/.test(text)) issue(issues, `${file}: must not imply a published npm install`)
+  return issues
+}
+
+function pairHeadings(root, english, chinese, issues, { compareText = false } = {}) {
+  const en = readText(root, english)
+  const zh = readText(root, chinese)
+  for (const level of [1, 2, 3, 4]) {
+    const enHeadings = headings(en, level)
+    const zhHeadings = headings(zh, level)
+    if (enHeadings.length !== zhHeadings.length) {
+      issue(
+        issues,
+        `${english} / ${chinese}: H${level} heading count differs (${enHeadings.length} vs ${zhHeadings.length})`,
+      )
+    } else if (compareText && enHeadings.some((heading, index) => heading !== zhHeadings[index])) {
+      issue(issues, `${english} / ${chinese}: H${level} heading text must match for this pair`)
+    }
+  }
+}
+
+/** Heading counts, top language switch, and synchronized facts for the doc pairs. */
+export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
+  const issues = []
+  for (const [english, chinese] of pairs) {
+    if (!exists(root, english) || !exists(root, chinese)) {
+      issue(issues, `missing bilingual pair member: ${english} / ${chinese}`)
+      continue
+    }
+    pairHeadings(root, english, chinese, issues)
+    if (!english.startsWith('README') && !english.startsWith('docs/DETAIL')) {
+      const enHead = readText(root, english).slice(0, 900)
+      const zhHead = readText(root, chinese).slice(0, 900)
+      const enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
+      const zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
+      if (!enHead.includes(`(${enTarget})`))
+        issue(issues, `${english}: top language switch does not link ${enTarget}`)
+      if (!zhHead.includes(`(${zhTarget})`))
+        issue(issues, `${chinese}: top language switch does not link ${zhTarget}`)
+    }
+  }
+  const [readmeEn, readmeZh] = BILINGUAL_PAIRS[0]
+  if (exists(root, readmeEn) && exists(root, readmeZh)) {
+    const enText = readText(root, readmeEn)
+    const zhText = readText(root, readmeZh)
+    for (const info of ['powershell', 'yaml']) {
+      const enBlocks = extractFencedBlocks(enText).filter((block) => block.info === info)
+      const zhBlocks = extractFencedBlocks(zhText).filter((block) => block.info === info)
+      if (JSON.stringify(enBlocks) !== JSON.stringify(zhBlocks)) {
+        issue(issues, `README pair: ${info} code blocks must be identical in both languages`)
+      }
+    }
+  }
+  const enContributing = readText(root, 'CONTRIBUTING.md')
+  const zhContributing = readText(root, 'CONTRIBUTING.zh-CN.md')
+  for (const token of [
+    'pnpm verify',
+    'pnpm release:verify',
+    'pnpm release:preview',
+    'pnpm release:publish',
+    'pnpm test:docs',
+    'pnpm docs:render',
+    'pnpm test:host',
+    'pnpm test:coverage',
+    'pnpm pack:check',
+    'pnpm test:release',
+    'PUPPETEER_EXECUTABLE_PATH',
+    '--require-tag',
+    '--out-dir',
+    '--verify-tag',
+    '--prerelease',
+    'DSH-FortisLoop v0.1.0',
+    'dsh-fortisloop-0.1.0.tgz',
+    'dsh-fortisloop-0.1.0.tgz.sha256',
+    'dist/release',
+    '.tmp/release-preview',
+    'CHANGELOG.zh-CN.md',
+    '## [Unreleased]',
+    '## [X.Y.Z]',
+    '## English',
+    '## 简体中文',
+    'dist/index.js',
+    'dist/core/**',
+  ]) {
+    if (!enContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
+    if (!zhContributing.includes(token))
+      issue(issues, `CONTRIBUTING.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const stale of ['`files` includes `dist`', '`files` 包含 `dist`']) {
+    if (enContributing.includes(stale) || zhContributing.includes(stale)) {
+      issue(issues, `CONTRIBUTING pair still says the whole dist directory is shipped: ${stale}`)
+    }
+  }
+  const enUsage = readText(root, 'docs/usage.md')
+  const zhUsage = readText(root, 'docs/usage.zh-CN.md')
+  for (const token of [
+    'enabled',
+    'timeoutMs',
+    '15000',
+    '600000',
+    '0.3.0-rc.5',
+    'api/fortisloop.status',
+    '200',
+    'detail',
+    'FortisLoop',
+    'tests=verified',
+    'code=',
+    'remediating',
+    'not-passed',
+    'blocked',
+    'unverified',
+  ]) {
+    if (!enUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
+    if (!zhUsage.includes(token)) issue(issues, `docs/usage.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  const enArchitecture = readText(root, 'docs/architecture.md')
+  const zhArchitecture = readText(root, 'docs/architecture.zh-CN.md')
+  for (const token of [
+    '31,488',
+    '80',
+    '16,000',
+    '1,024',
+    'temperature',
+    'maxTokens',
+    'fortisloop-review',
+    'data-boundaries',
+  ]) {
+    if (!enArchitecture.includes(token))
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+    if (!zhArchitecture.includes(token))
+      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const token of ['200', 'detail', 'remediating', 'not-passed', 'blocked', 'data-boundaries']) {
+    if (!enArchitecture.includes(token))
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+    if (!zhArchitecture.includes(token))
+      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  return issues
+}
+
+/** SVG, locale metadata, and package manifest checks tied to the delivered brand/docs. */
+export function validateMetadataAndAssets(root) {
+  const issues = []
+  for (const svg of ['assets/fortisloop.svg', 'icon.svg']) {
+    if (!exists(root, svg)) {
+      issue(issues, `${svg} is missing`)
+      continue
+    }
+    const bytes = fs.statSync(path.join(root, svg)).size
+    const text = fs.readFileSync(path.join(root, svg), 'utf8')
+    try {
+      validateSvg(text, svg)
+    } catch (error) {
+      issue(issues, `${svg}: ${error.message}`)
+    }
+    if (bytes > 256 * 1024) issue(issues, `${svg} exceeds the 256 KiB icon limit (${bytes} bytes)`)
+    for (const color of ['#2366A0', '#0A9782'])
+      if (!text.includes(color)) issue(issues, `${svg} is missing brand color ${color}`)
+    if (!/viewBox="0 0 36 36"/.test(text) || !/width="36"/.test(text) || !/height="36"/.test(text)) {
+      issue(issues, `${svg} must use the 36x36 icon canvas`)
+    }
+    if (/<(?:text|script|style|image|foreignObject)\b/i.test(text)) {
+      issue(issues, `${svg} must not embed text, scripts, styles, or images`)
+    }
+    if (/\b(?:href|src)\s*=\s*["'](?:https?:|data:|\/\/)/i.test(text) || /url\(\s*["']?https?:/i.test(text)) {
+      issue(issues, `${svg} must not reference remote resources`)
+    }
+  }
+  for (const lang of ['en', 'zh']) {
+    if (!exists(root, `locale/${lang}.json`)) {
+      issue(issues, `locale/${lang}.json is missing`)
+      continue
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(readText(root, `locale/${lang}.json`))
+    } catch (error) {
+      issue(issues, `locale/${lang}.json is not valid JSON: ${error.message}`)
+      continue
+    }
+    const meta = parsed?.meta
+    if (meta?.title !== 'DSH-FortisLoop')
+      issue(issues, `locale/${lang}.json meta.title must be DSH-FortisLoop`)
+    const description = lang === 'en' ? EN_DESCRIPTION : ZH_DESCRIPTION
+    if (meta?.description !== description)
+      issue(issues, `locale/${lang}.json meta.description must be the fixed task-book copy`)
+    const detail = lang === 'en' ? 'docs/DETAIL.md' : 'docs/DETAIL.zh-CN.md'
+    if (meta?.detail !== detail) issue(issues, `locale/${lang}.json meta.detail must be ${detail}`)
+    if (!exists(root, detail)) issue(issues, `${detail} named by locale/${lang}.json is missing`)
+    if (
+      meta?.detail !== undefined &&
+      (!fs.statSync(path.join(root, detail)).isFile() ||
+        fs.statSync(path.join(root, detail)).size > 1024 * 1024)
+    ) {
+      issue(issues, `${detail} must be a regular file under 1 MiB`)
+    }
+  }
+  for (const detail of ['docs/DETAIL.md', 'docs/DETAIL.zh-CN.md']) {
+    if (!exists(root, detail)) continue
+    const text = readText(root, detail)
+    if (text.length < 200 || text.length > 10_000)
+      issue(issues, `${detail} must stay a concise plugin detail page`)
+    if (/!\[|<img\b/.test(text)) issue(issues, `${detail} must be text-only (no feature image is packaged)`)
+    if (!text.includes('0.3.0-rc.5')) issue(issues, `${detail} must state the supported DSH version`)
+  }
+  if (exists(root, 'package.json')) {
+    const pkg = JSON.parse(readText(root, 'package.json'))
+    if (pkg.name !== 'dsh-fortisloop') issue(issues, 'package.json name must be dsh-fortisloop')
+    if (pkg.version !== '0.1.0') issue(issues, 'package.json version should be the unreleased 0.1.0')
+    if (pkg.engines?.node !== '^24.22.3 || >=26.13.1')
+      issue(issues, 'package.json engines.node must be ^24.22.3 || >=26.13.1')
+    if (pkg.engines?.dsh !== '0.3.0-rc.5') issue(issues, 'package.json engines.dsh must pin 0.3.0-rc.5')
+    if (pkg.packageManager !== 'pnpm@11.28.5')
+      issue(issues, 'package.json packageManager must be pnpm@11.28.5')
+    if (pkg.license !== 'MIT') issue(issues, 'package.json license must be MIT')
+    if (pkg.exports?.['./icon'] !== './icon.svg')
+      issue(issues, 'package.json ./icon export must point to ./icon.svg')
+    if (pkg.exports?.['./locale/*.json'] !== './locale/*.json')
+      issue(issues, 'package.json locale export is missing')
+    if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml')
+      issue(issues, 'package.json dsh.bundle.patch must be ./cordis.patch.yml')
+    for (const required of [
+      'dist/index.js',
+      'dist/core/**',
+      'client/client.js',
+      'cordis.patch.yml',
+      'locale/*.json',
+      'docs/DETAIL.md',
+      'docs/DETAIL.zh-CN.md',
+      'assets/fortisloop.svg',
+      'icon.svg',
+      'README.md',
+      'README.zh-CN.md',
+      'CHANGELOG.md',
+      'CHANGELOG.zh-CN.md',
+      'LICENSE',
+    ]) {
+      if (!Array.isArray(pkg.files) || !pkg.files.includes(required))
+        issue(issues, `package.json files is missing ${required}`)
+    }
+    if (Array.isArray(pkg.files) && pkg.files.includes('dist')) {
+      issue(issues, 'package.json files must not ship the whole dist directory')
+    }
+  } else {
+    issue(issues, 'package.json is missing')
+  }
+  for (const changelog of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+    if (!exists(root, changelog)) issue(issues, `${changelog} is missing`)
+  }
+  return issues
+}
+
+/** Run every documentation check. Returns an array of human-readable issues. */
+export function validateDocs(root) {
+  const issues = []
+  for (const file of DOC_FILES) if (!exists(root, file)) issue(issues, `${file} is missing`)
+  for (const file of ['assets/fortisloop.svg', 'icon.svg', 'locale/en.json', 'locale/zh.json']) {
+    if (!exists(root, file)) issue(issues, `${file} is missing`)
+  }
+  for (const readme of ['README.md', 'README.zh-CN.md']) {
+    if (exists(root, readme)) issues.push(...validateReadme(root, readme))
+  }
+  issues.push(...validateBilingualPairs(root))
+  issues.push(...validateRelativeLinks(root))
+  issues.push(...validateMetadataAndAssets(root))
+  issues.push(...validateStaleBudgetWording(root))
+  return issues
+}
+
+function printHelp() {
+  process.stdout.write(
+    [
+      'Usage: node scripts/validate-docs.mjs',
+      '',
+      'Checks the README contract, bilingual pairs, relative links and anchors, locale metadata,',
+      'package manifest facts, and the bundled SVGs. It does not render Mermaid; run',
+      'node scripts/render-diagrams.mjs (pnpm docs:render) for that.',
+      '',
+    ].join('\n'),
+  )
+}
+
+async function main() {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    printHelp()
+    return
+  }
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const issues = validateDocs(root)
+  if (issues.length > 0) {
+    for (const problem of issues) process.stderr.write(`docs: ${problem}\n`)
+    process.stderr.write(`docs: FAILED with ${issues.length} issue(s)\n`)
+    process.exitCode = 1
+    return
+  }
+  process.stdout.write(
+    `docs: OK — ${DOC_FILES.length} bilingual documents, relative links and anchors, metadata, and brand assets validated\n`,
+  )
+}
+
+const invokedAsScript =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+if (invokedAsScript) {
+  await main().catch((error) => {
+    process.stderr.write(`docs: ${error.message}\n`)
+    process.exitCode = 1
+  })
+}

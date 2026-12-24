@@ -1,0 +1,160 @@
+# 为 DSH-FortisLoop 做贡献
+
+[English](CONTRIBUTING.md) | 简体中文
+
+DSH-FortisLoop 为 DeepSeek Harness Agent Loop 增加一次独立完成度核对。贡献应保持这个范围：默认循环、模型设置、工具权限、审批、沙箱与 `/goal` 都不改动；插件不增加另一个 Agent 或 `AgentFactory`、自动规划、记忆、模型路由、子 Agent 编排、仪表盘或额外服务。受检的 Host 版本只有 DSH `0.3.0-rc.5`。
+
+仓库中所有面向用户与贡献者的文档都维护英文与简体中文两个版本。代码与文档不一致时，请在同一项改动中修正不一致，不要把文档落下。
+
+## 开发环境
+
+仓库在 Windows 上使用 Node.js `24.22.3` 与 pnpm `11.28.5` 验证。声明的范围为 Node.js `^24.22.3 || >=26.13.1`、pnpm `11.28.5` 与 DSH `0.3.0-rc.5`（见 `engines` 与 `packageManager`）。CI 工作流面向 `ubuntu-latest`，使用 Node.js 24.22.3 与 pnpm 11.28.5；本仓库的本地文档工作不声称已经运行过远端 Actions。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+仓库根目录的常用入口：
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm format:check` / `pnpm lint` / `pnpm typecheck` | Biome 格式与 lint，然后在严格设置下运行 `tsc --noEmit`。 |
+| `pnpm build` | 把 Host 构建输出到 `dist/`（`tsc -p tsconfig.build.json`）。`dist/` 只保留 tsc 输出。 |
+| `pnpm test:unit` | 通过 Vitest 运行 `tests/unit`、`tests/integration`、`tests/release` 与 `tests/docs`。 |
+| `pnpm test:coverage` | 单元、集成与发布测试，带 V8 覆盖率阈值。 |
+| `pnpm test:host` | 先构建，再按 `vitest.host.config.ts` 运行真实 DSH 宿主套件。 |
+| `pnpm test:docs` | 文档结构、双语、链接、资产与校验辅助测试。 |
+| `pnpm docs:render` | 通过 mermaid-cli 实际渲染 README 中的每张 Mermaid 图，并校验 PNG 输出。 |
+| `pnpm test:release` | 发布说明提取、标签校验、发布与工作流测试。 |
+| `pnpm pack:check` | 在操作系统临时目录打包，并校验包内文件清单与元数据。 |
+| `pnpm verify` | 一条命令的本地门槛；见下文。 |
+| `pnpm release:verify [tag]`、`pnpm release:preview [tag]`、`pnpm release:publish …` | 离线发布校验与预览；仅 CI 发布。见[发布流程](#release)。 |
+
+`pnpm verify` 当前按顺序运行：
+
+```text
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
+  && pnpm test:coverage && pnpm test:docs && pnpm test:host
+  && pnpm docs:render && pnpm pack:check && pnpm release:verify
+```
+
+这是文档化的单命令门槛。`docs:render` 需要可用的 Chrome 或 Edge 可执行文件（自动检测；可用 `PUPPETEER_EXECUTABLE_PATH` 覆盖）；`ubuntu-latest` CI 使用系统 Chrome。`pack:check` 与 `release:verify` 需要已构建的 `dist/`、`docs/DETAIL.md`、`docs/DETAIL.zh-CN.md`、`assets/fortisloop.svg`、`icon.svg` 以及两份更新日志。`dist/` 只保留 tsc 输出。`files` 只打包 `dist/index.js` 与 `dist/core/**`，而不是整个目录；`verify-pack.mjs` 会拒绝意外进入包内的文件。不要把草稿、预览或 `dist/release*` 输出放进 `dist/`：Release 工作流先打包再往该处写预览，本地预览应放到 `.tmp/`。
+
+格式使用 Biome：两个空格、单引号、TypeScript/JavaScript 不写分号、行宽 110。只格式化自己改动的文件，例如 `pnpm exec biome format --write tests/docs scripts/render-diagrams.mjs`。不要运行会重写无关工作的全局格式化工具。`.editorconfig` 与 `.gitattributes` 保持 LF 行尾和 UTF-8；Markdown 文件不能带 BOM。
+
+### 仓库地图
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/index.ts` | 薄 Host 适配层：监听器、一次 `ctx.llm.stream` 请求、`agent.steer()`、可选状态 Fetch 路由与状态日志格式。 |
+| `src/core/` | 与 Host 无关的配置、控制器、证据快照、提示、严格结论解析、测试门槛、引导渲染、脱敏与文本辅助。 |
+| `client/client.js` | 注册在 `conversation.composer.dock` 的 Web 状态条；挂载期间约每 2 秒轮询状态路由。 |
+| `cordis.patch.yml` | 插入 `fortisloop` 行，`name` 为 `dsh-fortisloop`，`config: {}`。 |
+| `locale/en.json`、`locale/zh.json` | Plugin Manager 展示元数据：标题、固定描述、本地化 `meta.detail`。 |
+| `assets/fortisloop.svg`、`icon.svg` | 原创双语 Logo 与包图标。两者都是手写 SVG，不含文字、字体、脚本或远程引用。 |
+| `docs/` | 架构、使用指南、插件详情页以及被忽略的预览目录。 |
+| `scripts/` | Mermaid 渲染器、文档校验器、打包校验器、发布 CLI 与库。 |
+| `tests/` | 单元、集成、宿主、发布、文档测试与共享辅助。 |
+| `.github/workflows/` | 针对 pull request 与 `main` 推送的 CI；标签驱动的 Release 工作流。 |
+
+Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改已安装的 DSH 源码，也不要添加第二个 AgentFactory。
+
+## <a id="tests-and-checks"></a>测试与检查
+
+默认测试套件不需要真实模型、API 密钥或在线推理。宿主测试使用官方 DSH Agent Loop testkit、脚本化的假 `LlmAdapter` 与本地测试工具；它们从打包后的 tarball 导入生产插件。发布测试使用注入的假 `gh` 运行器。不要把模型提供方、GitHub 或 npm 放进默认路径。
+
+| 分层 | 位置 | 验证什么 |
+| --- | --- | --- |
+| 单元 | `tests/unit/` | 配置默认值与校验、证据归类与测试门槛、严格结论解析与门槛覆盖、流/错误处理、控制器预算、取消与去重、脱敏、文本边界、引导文案。 |
+| 集成 | `tests/integration/` | 与 Host 无关的核心决策流程（首次通过、缺证补救、复验通过/失败、受阻、纯分析、过期/矛盾证据、伪造引用、超时、取消与销毁），使用可控时钟与请求计数。 |
+| 宿主 | `tests/host/` | 通过 `@deepseek-ai/dsh-agent-loop-testkit` 的真实 DSH 运行时：默认配置、购物车轮次、预算内的补救循环（最多八次验收与七条引导）、同轮继续、可见状态、无递归、首次通过只验收一次，以及显式关闭后的原始行为。导入的是已构建的 tarball，而不只是 `src/`。 |
+| 发布 | `tests/release/` | 更新日志提取（精确版本、CRLF、代码围栏、中文、缺失/重复小节）、发布说明组合、标签与包版本校验、使用假 `gh` 的幂等/冲突发布、工作流结构、打包校验。 |
+| 文档 | `tests/docs/` | 双语配对与内容同步、README 开篇顺序、恰好两个 Mermaid 块且标签随语言、Logo 引用与 SVG 合法性、相对链接、品牌/版本/徽章规则，以及渲染器的提取/校验辅助。 |
+| 发布说明覆盖率 | `pnpm test:coverage` | 对 `src/core/**/*.ts`（不含 `src/core/types.ts`）与 `scripts/release-lib.mjs` 应用至少 90% 的行与分支阈值。文档测试与宿主测试分别运行，不在覆盖率目标集合内。 |
+
+`pnpm test:docs` 是快速的结构测试。`pnpm docs:render` 是实际渲染门槛，也是 `pnpm verify` 与两个工作流的组成部分：它从每份 README 提取两个 `mermaid` 围栏块，使用 `@mermaid-js/mermaid-cli` 通过无头 Chrome/Edge 逐个渲染，断言 PNG 非空且签名与尺寸有效，并清理临时文件。浏览器优先取 `PUPPETEER_EXECUTABLE_PATH`，然后检测 Windows Edge/Chrome、macOS 与 Linux 的常见路径，例如 `/usr/bin/google-chrome`。机器上没有这些浏览器时，`pnpm docs:render` 会明确失败；`pnpm test:docs` 仍可运行。可选预览写入被忽略的 `docs/previews/`（或通过 CLI 参数指定任意目录）；不要提交生成的 PNG。
+
+`pnpm test:host` 会先构建。`pnpm pack:check` 在 `pnpm build` 之后打包；它会拒绝 `dist/` 下出现预览目录、发布目录等意外文件。`pnpm release:verify` 要求两份更新日志都包含所请求的版本小节。只改文档时，快速循环是 `pnpm test:docs && pnpm docs:render`，交接前再运行 `pnpm verify`。
+
+## 测试分层
+
+- **单元**测试守住核心契约：严格四字段结论、真实证据 ID、每轮最多 8 次验收请求与 7 条引导、预算内反复反馈缺口、第八次 `revise` 以 `not-passed` 结束、`pass`/`blocked`/未验证为终态、最新被识别修改之前的旧测试不算通过、受限且脱敏的证据。使用可控时钟与假流；超时测试不要真的等待。
+- **集成**测试用假件通过控制器走决策与生命周期流程：并发会话、重复停止事件、用户打断与新消息、轮次结束、会话销毁、卸载清理、预算耗尽、纯分析、受阻与未验证代码。汇报时与真实宿主层分开。
+- **宿主**测试是真实 DeepSeek Harness 集成：官方 testkit 挂载生产 Agent Loop 与服务；插件来自打包后的 tarball；脚本化假模型和本地工具替代在线推理。它们必须端到端运行购物车流程，覆盖反复缺口反馈与预算边界（包括到达上限时的 not-passed）、同轮继续、可见状态、无递归，以及关闭后的原始行为。不要把这类测试称为“真实模型提供方”或“远端”运行。
+- **发布**测试让发布保持失败即关闭：校验失败绝不调用 `gh`；已存在且内容完全一致的完整 Release 会跳过；草稿、残缺 Release、额外资产、错误的说明/标题/预发布标志或校验和不匹配都算冲突，绝不覆盖。发布说明只从匹配版本的小节逐字提取。所有 GitHub 行为都在本地用假运行器验证。
+- **文档**测试保护 README 与本指南中的契约：双语配对、固定的开篇文案与标语、Logo、每份 README 恰好两张语言对应的 Mermaid 流程图、参数与命令、八次验收/七条引导的预算与旧的单轮补救说法的缺席、资产命名、版本声明，以及不虚构远端 URL 或 CI 徽章。`pnpm docs:render` 提供实际渲染证据；仅通过结构测试不算渲染成功。
+
+覆盖率阈值针对核心决策与发布提取模块，不针对文档或全部脚本。不要降低阈值，也不要用凑数的断言达标；为新分支补真实断言。`tests/.tmp` 与 `coverage/` 是生成物并被忽略。
+
+## 文档同步
+
+双语配对为：
+
+- [README.md](README.md) ↔ [README.zh-CN.md](README.zh-CN.md)
+- [docs/architecture.md](docs/architecture.md) ↔ [docs/architecture.zh-CN.md](docs/architecture.zh-CN.md)
+- [docs/usage.md](docs/usage.md) ↔ [docs/usage.zh-CN.md](docs/usage.zh-CN.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) ↔ [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)
+- [docs/DETAIL.md](docs/DETAIL.md) ↔ [docs/DETAIL.zh-CN.md](docs/DETAIL.zh-CN.md)
+- [CHANGELOG.md](CHANGELOG.md) ↔ [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)（由发布负责人维护；修改前先协调）
+
+每一对文件顶部都有指向另一份文件的语言切换，并以英文作为首选页面。两种语言要保持相同的标题数量与顺序、命令、配置默认值（`enabled: true`、`timeoutMs: 15000`、整数 1..600000）、版本固定（Node `^24.22.3 || >=26.13.1`、pnpm `11.28.5`、DSH `0.3.0-rc.5`）、示例与限制。不要翻译产品标识：`DSH-FortisLoop` 是全名与一级标题；`FortisLoop` 是品牌简称；`dsh-fortisloop` 是小写的包名/安装名/锁文件/工作流名称；发布标题是 `DSH-FortisLoop vX.Y.Z`；资产是 `dsh-fortisloop-X.Y.Z.tgz` 与 `dsh-fortisloop-X.Y.Z.tgz.sha256`。英文主标语为 “A stronger, more dependable Agent Loop.”，中文主标语为 “为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。”。开篇简介段落与 locale 元数据描述要在两种语言中同步；它们现在描述每轮最多八次验收和七条缺口引导的预算，取代任务书原来的单轮补救措辞。
+
+测试会执行的 README 规则：
+
+1. 前三部分依次为简介、安装、安装前后发生了什么；简介之前没有目录或横幅。
+2. 简介开头紧凑排列 `assets/fortisloop.svg` 小 Logo（对应语言的替代文本）、一级标题、本语言主标语、语言切换与少量真实徽章。MIT 许可、DSH 版本与 Node 范围的少量静态 shields.io 徽章是唯一的远程图片；没有 CI 徽章，也没有虚构的 GitHub/npm URL。
+3. 安装部分给出已验证的环境、可复现的本地构建与安装路径、重启说明、如何确认生效、费用提示，以及关闭方式的页内链接。插件尚未发布到 npm，v0.1.0 未发布；不要写仓库安装来源。
+4. “安装前后发生了什么”先用一句话点题，再依次给出恰好两个独立的 `mermaid` 块：默认 DSH 循环与加载插件后的循环。README 中不存在其他 Mermaid 块。保留节点、形状、方向、翻译后的标签与图注，以及配色：`#EFF6FF` 基础节点、`#E2F9F1` 验环节点、只有补救节点使用琥珀色 `#FFF5E3`、终态节点 `#F5F8FB`。两张图使用相同布局、字体处理与连线风格；缺口反馈始终回到同一个主 Agent。图注要如实说明预算内的循环（一次初始验收加上最多七次复验，共八次验收），以及未验证即放行。不要暗示缺口只会反馈一轮。
+5. 图后依次是明确标注为示意的购物车前后对照、精简配置表、关闭、费用与隐私、FAQ、双语文档导航。示例必须说明是示意，不能暗示默认 DSH 总会漏测。
+6. 命令与路径要能在已验证的 PowerShell 环境复制运行，同时给出 POSIX 的 tarball 写法；不要虚构 GitHub 仓库 URL 或已发布包的说法。Headless 日志示例与界面文案必须匹配 `src/index.ts` 与 `client/client.js`：状态为 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked`、`unverified`；通过时 `tests=verified|not-required`；未验证时 `code=…`；正在补救、未通过、受阻时带 JSON 加引号、200 字符上限、脱敏的 `detail`。
+
+文档改动还要检查每个相对 Markdown 链接可解析、被引用的锚点存在、Logo 与图标仍是合法 SVG，并且 SVG 资产没有引入远程图片。`pnpm test:docs` 会校验这些；新的不变式应增加针对性的测试，而不是临时列路径。`docs/DETAIL*.md` 是 `meta.detail` 指向的插件页详情文档；保持精简、纯文本，并控制在 1 MiB 内（实际很小）。`files` 已包含两份详情文档、两份 README、两份更新日志、locale 文件、图标、Logo 与许可。若新增需要打包的文档或资产，请与维护者协调更新 `package.json` 的 `files` 并扩展 `scripts/verify-pack.mjs` 的测试。
+
+改完文档后先运行 `pnpm test:docs`，再运行 `pnpm docs:render`。如果改动了图，请在完整尺寸与小尺寸、浅色与深色背景下检查渲染出的 PNG；预览文件放在 `docs/previews/`（被忽略）或 `.tmp/`，不要提交。README 里的 Mermaid 源码是唯一事实来源。不要给品牌 SVG 加字体、嵌入文字、脚本、样式表、依赖外部资源的滤镜或远程图片。
+
+## <a id="release"></a>发布流程
+
+发布只由标签驱动。推送普通提交或只改版本文件不会发布。`Release` 工作流（`.github/workflows/release.yml`）只在 `push.tags: ['v*']` 时触发；`CI` 在 pull request 与推送到 `main` 时运行，并忽略标签。
+
+只有 `v` 加完整 SemVer `X.Y.Z`（可带预发布后缀）的标签才有效，例如 `v0.1.0` 或 `v0.2.0-rc.1`。构建元数据会被拒绝。`package.json` 的 `version` 必须等于去掉 `v` 的标签版本；发布标题为 `DSH-FortisLoop vX.Y.Z`，`.prerelease` 由 `semver.prerelease()` 自动决定。
+
+`CHANGELOG.md` 与 `CHANGELOG.zh-CN.md` 使用相同的机器可读二级标题：`## [Unreleased]` 与 `## [X.Y.Z]`，可选 `## [X.Y.Z] - YYYY-MM-DD`。版本按完整字符串精确匹配（`0.1.0` 不等于 `0.1.0-rc.1`，`0.1.00` 无效）。请求的小节必须非空、在两份文件中各出现一次，并正确跳过代码围栏；下一个同级标题或文件末尾结束该小节。页脚引用链接定义会被去掉。`[Unreleased]` 永远不会进入发布说明。说明固定组合为 `## English`、英文正文、`## 简体中文`、中文正文。任何一侧缺失或为空、重复小节或版本不一致都会立即失败——脚本绝不生成半份发布说明。当前 `## [0.1.0]` 标题有意不写日期，因为 v0.1.0 尚未发布。维护者发布时若添加日期，必须使用真实日期，并在提交被标记的提交前把相同日期写进两份文件。
+
+### 首次发布步骤（v0.1.0）
+
+仓库已为 v0.1.0 准备好，但本检出尚未创建 Git 远端、标签、GitHub Release、npm 发布或远端 Actions 运行。只有在维护者决定发布之后才执行远端步骤。
+
+1. **准备版本与两份更新日志。** 本次首发确认 `package.json` 的 `version` 为 `0.1.0`（其他版本则修改它）。把本次发布的真实条目在两份 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md` 中移到对应版本标题下；`[Unreleased]` 留给不属于本次发布的变更，不要进入提取说明。同时更新文档中声明发布状态或版本的地方（两种语言）。依赖元数据若有变化，用 `pnpm install --lockfile-only` 刷新锁文件（普通版本更新通常不影响它）。不要编造发布日期；没有真实日期前让标题保持无日期。
+2. **本地安装并检查。** 在仓库根目录、Node 24.22.3 与 pnpm 11.28.5 下：先 `pnpm install --frozen-lockfile`，再 `pnpm verify`。它覆盖格式、lint、类型检查、构建、覆盖率、文档测试、宿主测试、实际 Mermaid 渲染、打包校验与发布元数据校验。渲染步骤需要 Chrome/Edge；检测失败时设置 `PUPPETEER_EXECUTABLE_PATH`。
+3. **离线预览并检查。** 运行 `pnpm release:verify v0.1.0` 与 `pnpm release:preview v0.1.0 --out-dir .tmp/release-preview`。检查打印输出与 `release-notes.md`：标签、包版本、预发布标志、标题、两个资产名，以及完整的中英文说明。`.tmp/release-preview` 被忽略。不要把本地预览或发布输出指向 `dist/`：`files` 只打包 `dist/index.js` 与 `dist/core/**`，但检出中仍应让 `dist/` 只保留 tsc 输出。Release 工作流使用干净的运行器，并在把预览写入 `dist/release` 之前完成打包，所以后续步骤不会污染 tarball。
+4. **提交并为已检查的树打标签。** 检查 `git status` 与 `git diff`，提交发布改动，并在该提交上创建本地标签：`git tag v0.1.0`。`pnpm release:verify v0.1.0 --require-tag` 必须报告 OK，并证明本地标签指向 `HEAD`。把提交推送到主分支，并只推送标签：`git push origin v0.1.0`（如果提交尚未在远端）。这些远端命令有意不由文档或本地检查执行。附注标签会被解引用到其提交，因此同样可用。
+5. **跟踪 Release 工作流。** 推送标签会为该标签启动 `.github/workflows/release.yml`。它检出被标记的提交（`fetch-depth: 0`），准备 Node 24.22.3 与 pnpm 11.28.5，用冻结锁文件安装，并在该标签提交上重新运行格式、lint、类型检查、构建、覆盖率、文档测试、宿主测试、打包校验与 Mermaid 渲染。随后打包到 `dist/release`，运行 `pnpm release:preview "$TAG" --out-dir dist/release`，用 `node scripts/release.mjs checksum --tag "$TAG" --release-dir dist/release` 写出 SHA-256 文件，再调用 `pnpm release:publish --tag "$TAG" --notes-file dist/release/release-notes.md --release-dir dist/release`。只有发布任务拥有 `contents: write`，并使用内置的 `github.token`；其他任务不能写入。`gh release create <tag> --verify-tag --title "DSH-FortisLoop <tag>" --notes-file <path> [--prerelease] <tgz> <sha256>` 接收参数数组，不会把更新日志文本拼进 shell。
+6. **核对结果。** Actions 运行中的 Release 任务应为绿色。在 GitHub Release 页面确认：不是草稿；标题为 `DSH-FortisLoop v0.1.0`；稳定版本不加预发布标志（`vX.Y.Z-rc.N` 要加）；双语说明与预览一致；恰好附加 `dsh-fortisloop-0.1.0.tgz` 与 `dsh-fortisloop-0.1.0.tgz.sha256`。`gh release view v0.1.0` 应显示相同内容；需要独立校验哈希时可以下载 tarball 与校验文件。仓库不存在 npm 发布工作流；发布资产是 GitHub Release 上的 tarball 与校验文件。
+
+后续发布重复同样序列，把 `X.Y.Z` 与标签 `vX.Y.Z` 换成新版本。预发布如 `0.2.0-rc.1` 使用标签 `v0.2.0-rc.1`，要求相同的 `package.json` 版本，并自动带 `--prerelease`。不要复用已有 Release 的标签或版本。
+
+### 发布命令参考
+
+| 命令 | 行为 |
+| --- | --- |
+| `pnpm release:verify [vX.Y.Z]` | 对标签语法、包版本与两份更新日志做严格离线校验。标签默认取 `v<package.json version>`。默认不调用 git 或 gh；`pnpm release:verify v0.1.0 --require-tag` 还要求本地标签指向 HEAD。 |
+| `pnpm release:preview [vX.Y.Z] [--out-dir <dir>]` | 离线预览：打印标签、版本、预发布标志、标题、资产清单与完整双语说明。`--out-dir` 写出 `release-notes.md` 与 `release-plan.json`。绝不发布，也不调用 `gh`。 |
+| `pnpm test:release` | 使用假 `gh`/git 运行器的发布库与工作流测试。 |
+| `pnpm pack:check` | 在 `pnpm build` 之后，于操作系统临时目录打包，并校验文件、exports、engines、图标大小，以及不含源码/测试/草稿文件。不在仓库留下 tarball。`node scripts/verify-pack.mjs --tarball <path>` 校验已有 tarball；文件名必须是 `dsh-fortisloop-<version>.tgz`。 |
+| `node scripts/release.mjs checksum [tarball] --tag <tag> --release-dir <dir>` | 写出 `<64 位小写十六进制>  <文件名>\n` 到 `<tarball>.sha256`；Release 工作流使用它。 |
+| `pnpm release:publish --tag <tag> --notes-file <path> --release-dir <dir>` | **仅 CI。** 在 `CI=true` 之外会拒绝。在任何 `gh` 调用之前重新校验 HEAD 处的标签、说明、tarball 名称与校验和；随后创建 Release，或安全跳过完全一致的已有 Release。 |
+
+`release:publish` 也接受 `--asset` 与 `--checksum` 路径。工作流传入 `--release-dir` 与 `--notes-file`。不要在工作站发布，即使设置 `CI=true` 也不行。
+
+### 失败恢复
+
+- **本地或发布前校验失败。** 没有任何内容发送到 GitHub。修正报告的问题（无效标签、包与标签不一致、缺失或空的更新日志小节、双语说明不一致、资产名错误、校验和不匹配、标签不在 HEAD），重跑离线 verify/preview 后再继续。发布前的失败绝不调用 `gh`。
+- **Release 工作流在发布前的检查失败。** 没有创建 Release。在新提交中修复；如果已推送标签指向错误提交且该标签还没有 Release，要有意删除该标签、移到修正后的提交并重新推送。与其他维护者协调；不要改写已有 Release 的标签。已有 Release 后，发布修正的新版本才是安全路径。
+- **已存在完全一致的完整 Release。** 重跑工作流会跳过发布并成功退出。标题、草稿状态、预发布标志、说明、恰好两个资产，以及下载后的 tarball 哈希都必须匹配。这是唯一会自动重跑成功的情形。
+- **存在草稿、残缺、冲突或损坏的 Release。** 脚本以明确冲突退出，不做任何修改——不覆盖、不编辑、不删除。用 `gh release view <tag>` 检查（必要时下载资产），然后选择恢复方式：在 GitHub 界面或 `gh release delete <tag> --yes` 中有意删除损坏的 Release（只删 Release；除非也打算移动标签，否则不要删标签），或发布新版本。删除损坏 Release 后，重新运行该标签失败的 Release 工作流。绝不要手改生成的 `.sha256` 或说明来强行匹配。
+- **`gh release create` 中途失败。** 可能留下残缺 Release。重跑会检测到它并报告冲突，而不是覆盖。使用上面的手动检查与有意删除路径，然后重跑工作流。脚本绝不尝试修复或覆盖 Release。
+- **在本地尝试发布命令。** 除非 `CI=true`，否则会拒绝；请保持这个保护。不要设置 `CI=true` 来绕过。
+- **标签存在但不在 HEAD。** `--require-tag` 与发布都会失败。检出被标记的提交；或者仅在尚无 Release、并与维护者协调后修正/重建标签。`release:publish` 绝不会从不同提交发布。
+
+离线发布命令与测试可以在本地安全运行。远端命令、标签、GitHub Release、npm 发布与对 GitHub 的网络调用都有意留给维护者；发布工具的测试注入假运行器，不接触真实远端。

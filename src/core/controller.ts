@@ -1,0 +1,314 @@
+/**
+ * Task-level state machine: review budgets, deduplication, cancellation,
+ * stale-result discard, publication, and bounded steering attempts.
+ *
+ * The controller is host-agnostic. Each turn supplies a `verify` closure and
+ * a `steer` closure; lifecycle signals arrive as plain method calls from the
+ * thin DSH adapter.
+ */
+
+import { buildEvidenceSnapshot, isTruncatedTurn } from './evidence.js'
+import { renderSteerMessage } from './steer.js'
+import type {
+  EventLike,
+  EvidenceSnapshot,
+  FinalToolOutcome,
+  LogEntry,
+  PublicStatus,
+  ReviewPhase,
+  TestSummary,
+  UnverifiedCode,
+  VerifyResult,
+} from './types.js'
+import { testSummaryForPass, verdictDetail } from './verdict.js'
+import type { ResolvedConfig } from './config.js'
+
+/** Total independent verification requests for one task; the initial review counts as round 1. */
+export const MAX_REVIEWS_PER_TASK = 8
+/** Every revise except the last of the eight review rounds can send one gap steer. */
+export const MAX_STEERS_PER_TASK = MAX_REVIEWS_PER_TASK - 1
+const IN_PROGRESS: readonly ReviewPhase[] = ['reviewing', 'remediating']
+
+export interface TurnStoppingInput {
+  sessionId: string
+  turn: number
+  boundarySeq: number
+  events: readonly EventLike[]
+  signal: AbortSignal
+  /** False for subagents, side conversations, and other non-main sessions. */
+  eligible: boolean
+  outcomes?: ReadonlyMap<string, FinalToolOutcome> | undefined
+  verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, timeoutMs: number) => Promise<VerifyResult>
+  steer: (text: string) => void
+  /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
+  isCurrent?: (() => boolean) | undefined
+}
+
+export interface ControllerDeps {
+  config: ResolvedConfig
+  log?: ((entry: LogEntry) => void) | undefined
+}
+
+interface TaskState {
+  turn: number
+  phase: ReviewPhase
+  reviewCount: number
+  steerCount: number
+  lastBoundarySeq: number
+  inFlight: boolean
+  invalidated: boolean
+  abort: AbortController
+}
+
+/**
+ * State is isolated by session and turn. Statuses are kept as the single
+ * latest public record per session and are cleared when a new turn starts or
+ * a non-terminal turn ends.
+ */
+export class FortisLoopController {
+  private readonly tasks = new Map<string, Map<number, TaskState>>()
+  private readonly statuses = new Map<string, PublicStatus>()
+  private disposed = false
+
+  constructor(private readonly deps: ControllerDeps) {}
+
+  /** Latest short status for one session, if any. */
+  statusFor(sessionId: string): PublicStatus | null {
+    const status = this.statuses.get(sessionId)
+    return status === undefined ? null : { ...status }
+  }
+
+  /**
+   * Handle one awaited `agent/turn-stopping` notification. The returned
+   * promise is the same promise the host awaits; duplicates and terminal
+   * states return immediately without issuing another request.
+   */
+  async handleTurnStopping(input: TurnStoppingInput): Promise<void> {
+    if (this.disposed || !this.deps.config.enabled || !input.eligible) return
+    if (input.signal.aborted) return
+    if (isTruncatedTurn(input.events, input.turn)) return
+
+    let snapshot: EvidenceSnapshot | null
+    try {
+      snapshot = buildEvidenceSnapshot(input.events, input.turn, input.outcomes)
+    } catch {
+      return
+    }
+    if (snapshot === null) return
+
+    let sessionTasks = this.tasks.get(input.sessionId)
+    if (sessionTasks === undefined) {
+      sessionTasks = new Map()
+      this.tasks.set(input.sessionId, sessionTasks)
+    }
+    let state = sessionTasks.get(input.turn)
+    if (state === undefined) {
+      state = {
+        turn: input.turn,
+        phase: 'reviewing',
+        reviewCount: 0,
+        steerCount: 0,
+        lastBoundarySeq: input.boundarySeq,
+        inFlight: false,
+        invalidated: false,
+        abort: new AbortController(),
+      }
+      sessionTasks.set(input.turn, state)
+    } else {
+      // A terminal state never reviews again. The same stop boundary is a
+      // duplicate; a legitimate re-review only follows a newer step boundary.
+      if (state.phase !== 'remediating' || state.inFlight) return
+      if (input.boundarySeq <= state.lastBoundarySeq) return
+      if (state.reviewCount >= MAX_REVIEWS_PER_TASK) return
+      state.lastBoundarySeq = input.boundarySeq
+    }
+
+    if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
+    state.invalidated = false
+    state.inFlight = true
+    state.phase = 'reviewing'
+    state.reviewCount += 1
+    this.publishStatus(input.sessionId, 'reviewing', input.turn)
+
+    const verifySignal = AbortSignal.any([input.signal, state.abort.signal])
+    let result: VerifyResult
+    try {
+      result = await input.verify(snapshot, verifySignal, this.deps.config.timeoutMs)
+    } catch {
+      result =
+        verifySignal.aborted || state.invalidated
+          ? { kind: 'cancelled' }
+          : { kind: 'unverified', code: 'request-failed' }
+    }
+
+    // The task may have been replaced, cleared, or disposed while we awaited.
+    if (this.disposed) return
+    if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
+    state.inFlight = false
+
+    if (state.invalidated || input.signal.aborted || state.abort.signal.aborted) {
+      this.suspendTask(input.sessionId, state)
+      return
+    }
+    if (input.isCurrent !== undefined && !input.isCurrent()) {
+      this.suspendTask(input.sessionId, state)
+      return
+    }
+    if (result.kind === 'cancelled') {
+      this.suspendTask(input.sessionId, state)
+      return
+    }
+
+    if (result.kind === 'unverified') {
+      this.finishUnverified(input.sessionId, state, result.code)
+      return
+    }
+
+    const { verdict } = result
+    if (verdict.verdict === 'pass') {
+      state.phase = 'passed'
+      this.publishStatus(input.sessionId, 'passed', state.turn, {
+        tests: testSummaryForPass(snapshot),
+      })
+      return
+    }
+    if (verdict.verdict === 'blocked') {
+      state.phase = 'blocked'
+      this.publishStatus(input.sessionId, 'blocked', state.turn, { detail: verdictDetail(verdict) })
+      return
+    }
+
+    // A revise is actionable only while both the review and steering budgets remain.
+    if (state.reviewCount >= MAX_REVIEWS_PER_TASK || state.steerCount >= MAX_STEERS_PER_TASK) {
+      state.phase = 'not-passed'
+      this.publishStatus(input.sessionId, 'not-passed', state.turn, { detail: verdictDetail(verdict) })
+      return
+    }
+
+    try {
+      input.steer(renderSteerMessage(verdict, snapshot.language))
+    } catch {
+      this.finishUnverified(input.sessionId, state, 'steer-failed')
+      return
+    }
+    state.steerCount += 1
+    state.phase = 'remediating'
+    this.publishStatus(input.sessionId, 'remediating', state.turn, { detail: verdictDetail(verdict) })
+  }
+
+  private finishUnverified(sessionId: string, state: TaskState, code: UnverifiedCode): void {
+    state.phase = 'unverified'
+    this.publishStatus(sessionId, 'unverified', state.turn, { code })
+  }
+
+  /**
+   * A stale or invalidated review drops its result and in-progress status but
+   * keeps the task's consumed budget counters. The next stop boundary in the
+   * same task continues with the remaining 8-review / 7-steer budget instead
+   * of receiving a fresh one.
+   */
+  private suspendTask(sessionId: string, state: TaskState): void {
+    state.inFlight = false
+    state.invalidated = false
+    state.phase = 'remediating'
+    // The previous controller was aborted (by user input, the turn signal, or
+    // disposal); a fresh one lets a later stop in a still-live task be checked.
+    state.abort = new AbortController()
+    const status = this.statuses.get(sessionId)
+    if (status !== undefined && status.turn === state.turn && IN_PROGRESS.includes(status.state)) {
+      this.statuses.delete(sessionId)
+    }
+  }
+
+  private publishStatus(
+    sessionId: string,
+    state: ReviewPhase,
+    turn: number,
+    extras: { tests?: TestSummary; code?: UnverifiedCode; detail?: string } = {},
+  ): void {
+    const status: PublicStatus = {
+      state,
+      turn,
+      ...(extras.tests === undefined ? {} : { tests: extras.tests }),
+      ...(extras.detail === undefined ? {} : { detail: extras.detail }),
+    }
+    this.statuses.set(sessionId, status)
+    this.deps.log?.({
+      event: 'status',
+      sessionId,
+      turn,
+      state,
+      ...(extras.tests === undefined ? {} : { tests: extras.tests }),
+      ...(extras.code === undefined ? {} : { code: extras.code }),
+      ...(extras.detail === undefined ? {} : { detail: extras.detail }),
+    })
+  }
+
+  private clearInProgressStatus(sessionId: string, turn: number): void {
+    const status = this.statuses.get(sessionId)
+    if (status !== undefined && status.turn === turn && IN_PROGRESS.includes(status.state)) {
+      this.statuses.delete(sessionId)
+    }
+  }
+
+  /** Clear the previous turn's badge; abort and drop any stale task from older turns. */
+  handleTurnStart(sessionId: string, turn: number): void {
+    if (this.disposed) return
+    this.statuses.delete(sessionId)
+    const sessionTasks = this.tasks.get(sessionId)
+    if (sessionTasks === undefined) return
+    for (const [taskTurn, task] of sessionTasks) {
+      if (taskTurn >= turn) continue
+      task.invalidated = true
+      task.abort.abort(new Error('fortisloop: turn ended'))
+      sessionTasks.delete(taskTurn)
+    }
+    if (sessionTasks.size === 0) this.tasks.delete(sessionId)
+  }
+
+  /** Drop one completed/aborted turn's budget state and remove an unfinished badge. */
+  handleTurnEnd(sessionId: string, turn: number): void {
+    const sessionTasks = this.tasks.get(sessionId)
+    const task = sessionTasks?.get(turn)
+    if (task !== undefined) {
+      if (task.inFlight) {
+        task.invalidated = true
+        task.abort.abort(new Error('fortisloop: turn ended'))
+      }
+      sessionTasks?.delete(turn)
+      if (sessionTasks?.size === 0) this.tasks.delete(sessionId)
+    }
+    this.clearInProgressStatus(sessionId, turn)
+  }
+
+  /** A real user message invalidated in-flight work; discard its stale result. */
+  handleUserInput(sessionId: string): void {
+    const sessionTasks = this.tasks.get(sessionId)
+    if (sessionTasks === undefined) return
+    for (const task of sessionTasks.values()) {
+      if (!task.inFlight || task.invalidated) continue
+      task.invalidated = true
+      task.abort.abort(new Error('fortisloop: user input changed'))
+    }
+  }
+
+  /** The agent/session was disposed; nothing from its in-flight work may apply. */
+  handleSessionDisposed(sessionId: string): void {
+    const sessionTasks = this.tasks.get(sessionId)
+    if (sessionTasks !== undefined) {
+      for (const task of sessionTasks.values()) {
+        task.invalidated = true
+        task.abort.abort(new Error('fortisloop: session disposed'))
+      }
+      this.tasks.delete(sessionId)
+    }
+    this.statuses.delete(sessionId)
+  }
+
+  /** Plugin unload: cancel every in-flight request, clear all task and status state. */
+  dispose(): void {
+    this.disposed = true
+    for (const sessionId of [...this.tasks.keys()]) this.handleSessionDisposed(sessionId)
+    this.statuses.clear()
+  }
+}

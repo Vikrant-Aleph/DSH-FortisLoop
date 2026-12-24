@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
+jobs:
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Format check
+        run: pnpm format:check
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+      - name: Unit, integration, release, and docs tests with coverage
+        run: pnpm test:coverage
+      - name: Docs checks
+        run: pnpm test:docs
+      - name: Host integration tests
+        run: pnpm test:host
+      - name: Verify packed plugin
+        run: pnpm pack:check
+      - name: Render Mermaid diagrams
+        run: pnpm docs:render
+      - name: Check GitHub CLI
+        run: gh --version
+      - name: Pack release tarball into the release directory
+        run: pnpm pack --pack-destination dist/release
+      - name: Generate release notes and plan offline
+        env:
+          TAG: ${{ github.ref_name }}
+        run: pnpm release:preview "$TAG" --out-dir dist/release
+      - name: Write SHA-256 checksum for the release tarball
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release.mjs checksum --tag "$TAG" --release-dir dist/release
+      - name: Fetch the pushed tag for local HEAD verification
+        run: git fetch --force --tags origin
+      - name: Publish GitHub Release
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm release:publish --tag "$TAG" --notes-file dist/release/release-notes.md --release-dir dist/release

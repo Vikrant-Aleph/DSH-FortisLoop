@@ -1,0 +1,62 @@
+declare module '*/validate-docs.mjs' {
+  export const DOC_FILES: string[]
+  export const BILINGUAL_PAIRS: string[][]
+  export const EN_INTRO: string
+  export const ZH_INTRO: string
+  export const EN_TAGLINE: string
+  export const ZH_TAGLINE: string
+  export const EN_DESCRIPTION: string
+  export const ZH_DESCRIPTION: string
+  export const STALE_BUDGET_PATTERNS: RegExp[]
+  export function linesOutsideFences(markdown: string): string[]
+  export function extractFencedBlocks(markdown: string): { info: string; body: string }[]
+  export function headings(markdown: string, level?: number): string[]
+  export function githubSlug(text: string): string
+  export function collectAnchors(markdown: string): Set<string>
+  export function extractLinkDestinations(markdown: string): { kind: string; destination: string }[]
+  export function remoteUrls(markdown: string): string[]
+  export function findStaleBudgetPhrases(text: string): string[]
+  export function validateStaleBudgetWording(root: string, files?: string[]): string[]
+  export function validateRelativeLinks(root: string, files?: string[]): string[]
+  export function validateReadme(root: string, file: string): string[]
+  export function validateBilingualPairs(root: string, pairs?: string[][]): string[]
+  export function validateMetadataAndAssets(root: string): string[]
+  export function validateDocs(root: string): string[]
+}
+
+declare module '*/render-diagrams.mjs' {
+  export const README_FILES: string[]
+  export const DIAGRAMS_PER_README: number
+  export const MERMAID_CLI_RELATIVE_PATH: string
+  export const MIN_PNG_BYTES: number
+  export interface DiagramJob {
+    readmeFile: string
+    index: number
+    source: string
+    previewName: string
+  }
+  export interface RenderedDiagram {
+    readmeFile: string
+    figure: number
+    previewName: string
+    width: number
+    height: number
+    bytes: number
+    outputPath: string | null
+  }
+  export function extractMermaidBlocks(markdown: string): string[]
+  export function browserCandidates(platform?: NodeJS.Platform | string, env?: NodeJS.ProcessEnv): string[]
+  export function detectBrowserExecutable(options?: {
+    env?: NodeJS.ProcessEnv
+    platform?: NodeJS.Platform | string
+    exists?: (candidate: string) => boolean
+  }): string
+  export function artifactName(readmeFile: string, index: number): string
+  export function inspectPngBuffer(
+    buffer: Buffer,
+    label?: string,
+  ): { width: number; height: number; bytes: number }
+  export function validatePngFile(filePath: string): { width: number; height: number; bytes: number }
+  export function readDiagramJobs(root?: string): DiagramJob[]
+  export function renderReadmeDiagrams(options?: Record<string, unknown>): RenderedDiagram[]
+}

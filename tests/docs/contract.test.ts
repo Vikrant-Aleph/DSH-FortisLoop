@@ -1,0 +1,317 @@
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+import {
+  DOC_FILES,
+  EN_DESCRIPTION,
+  EN_INTRO,
+  EN_TAGLINE,
+  ZH_DESCRIPTION,
+  ZH_INTRO,
+  ZH_TAGLINE,
+  extractFencedBlocks,
+  findStaleBudgetPhrases,
+  headings,
+  remoteUrls,
+  validateBilingualPairs,
+  validateDocs,
+  validateMetadataAndAssets,
+  validateReadme,
+  validateRelativeLinks,
+  validateStaleBudgetWording,
+} from '../../scripts/validate-docs.mjs'
+import { extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n?/g, '\n')
+const readJson = (rel: string): Record<string, unknown> =>
+  JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8')) as Record<string, unknown>
+
+const READMES = ['README.md', 'README.zh-CN.md']
+
+/** Copy the documentation contract inputs to an isolated directory for mutation tests. */
+function copyDocs(target: string): void {
+  fs.mkdirSync(path.join(target, 'docs'), { recursive: true })
+  fs.mkdirSync(path.join(target, 'assets'), { recursive: true })
+  fs.mkdirSync(path.join(target, 'locale'), { recursive: true })
+  for (const name of fs.readdirSync(path.join(root, 'docs'))) {
+    if (name.endsWith('.md')) fs.copyFileSync(path.join(root, 'docs', name), path.join(target, 'docs', name))
+  }
+  for (const name of fs.readdirSync(path.join(root, 'assets'))) {
+    fs.copyFileSync(path.join(root, 'assets', name), path.join(target, 'assets', name))
+  }
+  for (const name of fs.readdirSync(path.join(root, 'locale'))) {
+    fs.copyFileSync(path.join(root, 'locale', name), path.join(target, 'locale', name))
+  }
+  for (const name of [
+    'README.md',
+    'README.zh-CN.md',
+    'CONTRIBUTING.md',
+    'CONTRIBUTING.zh-CN.md',
+    'CHANGELOG.md',
+    'CHANGELOG.zh-CN.md',
+    'package.json',
+    'icon.svg',
+  ]) {
+    fs.copyFileSync(path.join(root, name), path.join(target, name))
+  }
+}
+
+describe('documentation contract', () => {
+  it('passes every structural, bilingual, link, metadata, and asset check', () => {
+    expect(validateDocs(root)).toEqual([])
+    expect(validateDocs(root)).toHaveLength(0)
+  })
+
+  it('keeps the fixed opening order and exact overview copy in both READMEs', () => {
+    for (const readme of READMES) {
+      expect(validateReadme(root, readme)).toEqual([])
+      expect(headings(read(readme), 1)).toEqual(['DSH-FortisLoop'])
+    }
+    expect(headings(read('README.md'), 2).slice(0, 3)).toEqual([
+      'Overview',
+      'Installation',
+      'How the loop changes',
+    ])
+    expect(headings(read('README.zh-CN.md'), 2).slice(0, 3)).toEqual([
+      '简介',
+      '安装方式',
+      '安装前后发生了什么',
+    ])
+    expect(read('README.md')).toContain(EN_INTRO)
+    expect(read('README.zh-CN.md')).toContain(ZH_INTRO)
+    expect(read('README.md')).toContain(EN_TAGLINE)
+    expect(read('README.zh-CN.md')).toContain(ZH_TAGLINE)
+    expect(read('README.md')).not.toContain(ZH_TAGLINE)
+    expect(read('README.zh-CN.md')).not.toContain(EN_TAGLINE)
+  })
+
+  it('keeps exactly two independent Mermaid flowcharts per README and shared structure', () => {
+    const en = extractMermaidBlocks(read('README.md'))
+    const zh = extractMermaidBlocks(read('README.zh-CN.md'))
+    expect(en).toHaveLength(2)
+    expect(zh).toHaveLength(2)
+    for (const blocks of [en, zh]) {
+      const first = blocks[0] ?? ''
+      const second = blocks[1] ?? ''
+      expect(first).toContain('flowchart TD')
+      expect(second).toContain('flowchart TD')
+      expect(first).toContain('classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63')
+      expect(first).toContain('classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447')
+      expect(first).not.toContain('#E2F9F1')
+      expect(first).not.toContain('#FFF5E3')
+      expect(second).toContain('classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46')
+      expect(second).toContain('classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C')
+      expect(second.split('#FFF5E3')).toHaveLength(2)
+      expect(second).toContain('R --> B')
+      // Invisible rank links keep the four outcomes narrow without changing visible nodes or edges.
+      expect(second).toContain('F ~~~ S')
+      expect(second).toContain('R ~~~ U')
+      expect(second.indexOf('F ~~~ S')).toBeGreaterThan(second.indexOf('R --> B'))
+    }
+    for (const label of ['User task', 'Calls a tool?', 'Turn ends']) expect(en[0]).toContain(label)
+    for (const label of ['用户任务', '调用工具？', '本轮结束']) expect(zh[0]).toContain(label)
+    expect(en[1]).not.toContain('用户任务')
+    expect(zh[1]).not.toContain('User task')
+  })
+
+  it('references the local logo in both README title areas with localized alternative text', () => {
+    const en = read('README.md')
+    const zh = read('README.zh-CN.md')
+    const enLogo = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/.exec(en)?.[0] ?? ''
+    const zhLogo = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/.exec(zh)?.[0] ?? ''
+    expect(enLogo).toMatch(/\balt="FortisLoop emblem: /)
+    expect(zhLogo).toMatch(/\balt="FortisLoop 标志：/)
+    for (const readme of [en, zh]) {
+      expect(readme.indexOf('assets/fortisloop.svg')).toBeLessThan(readme.indexOf('# DSH-FortisLoop'))
+    }
+  })
+
+  it('uses only truthful static shields.io badges and no CI badge or invented remote URL', () => {
+    for (const readme of READMES) {
+      const urls = remoteUrls(read(readme))
+      expect(urls).toHaveLength(3)
+      for (const url of urls) {
+        expect(url.startsWith('https://img.shields.io/badge/')).toBe(true)
+        expect(url).not.toMatch(/actions|workflow|CI-/i)
+        expect(url).not.toContain('github.com')
+      }
+      const joined = urls.join('\n')
+      expect(joined).toContain('License-MIT-2366A0')
+      expect(joined).toContain('DSH-0.3.0--rc.5-0A9782')
+      expect(joined).toContain('Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0')
+    }
+    for (const readme of READMES) expect(read(readme)).not.toMatch(/\bnpm\s+install\b/)
+  })
+
+  it('removes superseded single-remediation wording and states the eight-review/seven-steer cap', () => {
+    const scanned = [...DOC_FILES, 'CHANGELOG.md', 'CHANGELOG.zh-CN.md', 'locale/en.json', 'locale/zh.json']
+    for (const file of scanned) expect(findStaleBudgetPhrases(read(file)), file).toEqual([])
+    expect(validateStaleBudgetWording(root)).toEqual([])
+    const caps: Record<string, string[]> = {
+      'README.md': ['eight verification requests and seven steering messages', 'not-passed'],
+      'README.zh-CN.md': ['每轮最多八次验收请求和七条引导消息', 'not-passed'],
+      'docs/architecture.md': [
+        'at most 8 verification requests and 7 steering messages per turn',
+        'not-passed',
+      ],
+      'docs/architecture.zh-CN.md': ['最多 8 次验收请求和 7 条引导消息', 'not-passed'],
+      'docs/usage.md': ['eight verification requests and seven steering messages', 'not-passed'],
+      'docs/usage.zh-CN.md': ['八次验收请求和七条引导消息', 'not-passed'],
+      'docs/DETAIL.md': ['eight verification requests and seven steering messages', 'not-passed'],
+      'docs/DETAIL.zh-CN.md': ['八次验收请求和七条引导消息', '未通过'],
+      'CONTRIBUTING.md': ['max 8 verification requests and 7 steers per turn'],
+      'CONTRIBUTING.zh-CN.md': ['最多 8 次验收请求与 7 条引导'],
+      'locale/en.json': ['eight verification rounds'],
+      'locale/zh.json': ['最多八次验收'],
+    }
+    for (const [file, tokens] of Object.entries(caps)) {
+      for (const token of tokens) expect(read(file), `${file} should contain ${token}`).toContain(token)
+    }
+    expect(read('README.md')).toMatch(/blocked.*unverified.*terminal|blocked.*unverified/i)
+    expect(
+      findStaleBudgetPhrases('old copy said one chance and at most two verification requests'),
+    ).not.toEqual([])
+    expect(findStaleBudgetPhrases('旧文案写仅一次、最多两次和一次补救机会')).not.toEqual([])
+    expect(findStaleBudgetPhrases('eight verification requests and seven steering messages')).toEqual([])
+  })
+
+  it('fixes brand names, taglines, version pins, config defaults, and release asset naming', () => {
+    const pkg = readJson('package.json')
+    expect(pkg.name).toBe('dsh-fortisloop')
+    expect(pkg.version).toBe('0.1.0')
+    expect(pkg.engines).toEqual({ node: '^24.22.3 || >=26.13.1', dsh: '0.3.0-rc.5' })
+    expect(pkg.packageManager).toBe('pnpm@11.28.5')
+    expect(read('README.md').startsWith('<p align="left">')).toBe(true)
+    for (const readme of READMES) {
+      const text = read(readme)
+      expect(text).toContain('DSH-FortisLoop')
+      expect(text).toContain('dsh-fortisloop-0.1.0.tgz')
+      expect(text).toContain('dsh-fortisloop')
+      expect(text).toContain('0.3.0-rc.5')
+      expect(text).toContain('^24.22.3 || >=26.13.1')
+      expect(text).toContain('11.28.5')
+      expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
+      expect(text).toContain('`timeoutMs`')
+      expect(text).toContain('`15000`')
+      expect(text).toMatch(/1[–.]+600000/)
+      expect(text).toMatch(/has not been released|尚未发布|not yet published/)
+    }
+    for (const contributing of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
+      const text = read(contributing)
+      expect(text).toContain('DSH-FortisLoop v0.1.0')
+      expect(text).toContain('dsh-fortisloop-0.1.0.tgz')
+      expect(text).toContain('dsh-fortisloop-0.1.0.tgz.sha256')
+      expect(text).toContain('pnpm verify')
+      expect(text).toContain('--require-tag')
+      expect(text).toContain('--out-dir')
+      expect(text).toContain('dist/index.js')
+      expect(text).toContain('dist/core/**')
+      expect(text).not.toContain('`files` includes `dist`')
+      expect(text).not.toContain('`files` 包含 `dist`')
+    }
+    expect(read('README.md')).toContain('English | [简体中文](README.zh-CN.md)')
+    expect(read('README.zh-CN.md')).toContain('[English](README.md) | 简体中文')
+  })
+
+  it('keeps the bilingual pairs in sync and identical command/config examples', () => {
+    expect(validateBilingualPairs(root)).toEqual([])
+    for (const info of ['powershell', 'yaml']) {
+      const en = extractFencedBlocks(read('README.md')).filter((block) => block.info === info)
+      const zh = extractFencedBlocks(read('README.zh-CN.md')).filter((block) => block.info === info)
+      expect(en.length).toBeGreaterThan(0)
+      expect(zh).toEqual(en)
+    }
+    expect(read('README.md')).not.toContain('## 简介')
+    expect(read('README.zh-CN.md')).not.toContain('## Overview')
+    expect(headings(read('README.md'), 2)).toHaveLength(headings(read('README.zh-CN.md'), 2).length)
+    expect(headings(read('docs/architecture.md'), 2)).toHaveLength(
+      headings(read('docs/architecture.zh-CN.md'), 2).length,
+    )
+    expect(read('docs/usage.md')).toContain('enabled')
+    expect(read('docs/usage.zh-CN.md')).toContain('enabled')
+  })
+
+  it('resolves all relative links and anchors and rejects a missing relative target', () => {
+    expect(validateRelativeLinks(root)).toEqual([])
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-link-test-'))
+    try {
+      fs.writeFileSync(
+        path.join(temp, 'README.md'),
+        '[Broken](docs/missing.md) and [anchor](#nowhere)\n',
+        'utf8',
+      )
+      const issues = validateRelativeLinks(temp, ['README.md'])
+      expect(issues.some((problem) => problem.includes('does not resolve'))).toBe(true)
+      expect(issues.some((problem) => problem.includes('anchor #nowhere'))).toBe(true)
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps locale metadata, plugin detail files, package files, and original SVGs valid', () => {
+    expect(validateMetadataAndAssets(root)).toEqual([])
+    const en = readJson('locale/en.json') as { meta: Record<string, string> }
+    const zh = readJson('locale/zh.json') as { meta: Record<string, string> }
+    expect(en.meta.title).toBe('DSH-FortisLoop')
+    expect(en.meta.description).toBe(EN_DESCRIPTION)
+    expect(en.meta.detail).toBe('docs/DETAIL.md')
+    expect(zh.meta.title).toBe('DSH-FortisLoop')
+    expect(zh.meta.description).toBe(ZH_DESCRIPTION)
+    expect(zh.meta.detail).toBe('docs/DETAIL.zh-CN.md')
+    expect(fs.existsSync(path.join(root, 'docs/DETAIL.md'))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'docs/DETAIL.zh-CN.md'))).toBe(true)
+    for (const rel of ['assets/fortisloop.svg', 'icon.svg']) {
+      expect(fs.statSync(path.join(root, rel)).size).toBeLessThanOrEqual(256 * 1024)
+      const svg = read(rel)
+      expect(svg).toContain('#2366A0')
+      expect(svg).toContain('#0A9782')
+      expect(svg).not.toMatch(/<(?:text|script|style|image|foreignObject)\b/i)
+      expect(svg).not.toMatch(/(?:href|src)\s*=\s*["']https?:/i)
+    }
+    const pkg = readJson('package.json')
+    expect((pkg.exports as Record<string, string>)['./icon']).toBe('./icon.svg')
+    expect(pkg.license).toBe('MIT')
+  })
+
+  it('fails closed when a README loses a Mermaid diagram or its fixed overview paragraph', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-docs-test-'))
+    try {
+      copyDocs(temp)
+      let readme = read('README.md')
+      readme = readme
+        .replace('```mermaid', '```text')
+        .replace(EN_INTRO, EN_INTRO.replace('checks the evidence', 'checks some evidence'))
+      fs.writeFileSync(path.join(temp, 'README.md'), readme, 'utf8')
+      const issues = validateDocs(temp)
+      expect(
+        issues.some(
+          (problem) => problem.includes('README.md') && problem.includes('exactly 2 mermaid blocks'),
+        ),
+      ).toBe(true)
+      expect(
+        issues.some(
+          (problem) => problem.includes('README.md') && problem.includes('fixed overview paragraph'),
+        ),
+      ).toBe(true)
+      expect(issues).not.toEqual([])
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('exposes the validator as a passing CLI entry point', () => {
+    const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'validate-docs.mjs')], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('docs: OK')
+    expect(result.stderr).toBe('')
+  })
+})
