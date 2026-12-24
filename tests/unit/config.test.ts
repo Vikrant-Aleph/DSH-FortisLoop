@@ -10,10 +10,10 @@ import {
 describe('resolveConfig', () => {
   it('defaults to enabled for undefined, null, empty and unrelated keys', () => {
     for (const raw of [undefined, null, {}, { unrelated: true }]) {
-      expect(resolveConfig(raw)).toEqual({ enabled: true, timeoutMs: 15_000 })
+      expect(resolveConfig(raw)).toEqual({ enabled: true, timeoutMs: 120_000 })
     }
     expect(DEFAULT_ENABLED).toBe(true)
-    expect(DEFAULT_TIMEOUT_MS).toBe(15_000)
+    expect(DEFAULT_TIMEOUT_MS).toBe(120_000)
   })
 
   it('keeps enabled true when only timeoutMs is given', () => {

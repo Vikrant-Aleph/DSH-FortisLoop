@@ -17,6 +17,7 @@ import {
   extractFencedBlocks,
   findStaleBudgetPhrases,
   findStaleStatusPhrases,
+  findStaleVerifierPhrases,
   headings,
   remoteUrls,
   validateBilingualPairs,
@@ -26,6 +27,7 @@ import {
   validateRelativeLinks,
   validateStaleBudgetWording,
   validateStaleStatusWording,
+  validateStaleVerifierWording,
 } from '../../scripts/validate-docs.mjs'
 import { extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
 
@@ -156,19 +158,25 @@ describe('documentation contract', () => {
     for (const file of scanned) expect(findStaleBudgetPhrases(read(file)), file).toEqual([])
     expect(validateStaleBudgetWording(root)).toEqual([])
     const caps: Record<string, string[]> = {
-      'README.md': ['eight verification requests and seven steering messages', 'not-passed'],
-      'README.zh-CN.md': ['每轮最多八次验收请求和七条引导消息', 'not-passed'],
+      'README.md': ['eight verifier runs', 'seven steering messages', 'not-passed'],
+      'README.zh-CN.md': ['八次验收子 Agent 运行', '七条引导消息', 'not-passed'],
       'docs/architecture.md': [
-        'at most 8 verification requests and 7 steering messages per turn',
+        'at most 8 verifier subagent runs (verification rounds) and 7 steering messages per turn',
         'not-passed',
       ],
-      'docs/architecture.zh-CN.md': ['最多 8 次验收请求和 7 条引导消息', 'not-passed'],
-      'docs/usage.md': ['eight verification requests and seven steering messages', 'not-passed'],
-      'docs/usage.zh-CN.md': ['八次验收请求和七条引导消息', 'not-passed'],
-      'docs/DETAIL.md': ['eight verification requests and seven steering messages', 'not-passed'],
-      'docs/DETAIL.zh-CN.md': ['八次验收请求和七条引导消息', '未通过'],
-      'CONTRIBUTING.md': ['max 8 verification requests and 7 steers per turn'],
-      'CONTRIBUTING.zh-CN.md': ['最多 8 次验收请求与 7 条引导'],
+      'docs/architecture.zh-CN.md': ['最多 8 次验收子 Agent 运行（验收轮次）和 7 条引导消息', 'not-passed'],
+      'docs/usage.md': [
+        'eight verifier runs (verification rounds) and send seven steering messages',
+        'not-passed',
+      ],
+      'docs/usage.zh-CN.md': ['八次验收子 Agent 运行（验收轮次）并发送七条引导消息', 'not-passed'],
+      'docs/DETAIL.md': [
+        'eight verifier runs (verification rounds) and seven steering messages',
+        'not passed',
+      ],
+      'docs/DETAIL.zh-CN.md': ['八次验收子 Agent 运行（验收轮次）和七条引导消息', '未通过'],
+      'CONTRIBUTING.md': ['max 8 verifier runs (verification rounds) and 7 steers per turn'],
+      'CONTRIBUTING.zh-CN.md': ['每轮最多 8 次验收子 Agent 运行（验收轮次）与 7 条引导'],
       'locale/en.json': ['eight verification rounds'],
       'locale/zh.json': ['最多八次验收'],
     }
@@ -200,7 +208,7 @@ describe('documentation contract', () => {
       expect(text).toContain('11.28.5')
       expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
       expect(text).toContain('`timeoutMs`')
-      expect(text).toContain('`15000`')
+      expect(text).toContain('`120000`')
       expect(text).toMatch(/1[–.]+600000/)
       expect(text).toMatch(/has not been released|尚未发布|not yet published/)
     }
@@ -221,16 +229,30 @@ describe('documentation contract', () => {
     expect(read('README.zh-CN.md')).toContain('[English](README.md) | 简体中文')
   })
 
-  it('documents the in-reply status row, exact-turn route, retention, and 修复 UI wording', () => {
+  it('documents the verifier subagent, hybrid status history, route, retention, activities, and 修复 UI wording', () => {
     const scanned = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
-    for (const file of scanned) expect(findStaleStatusPhrases(read(file)), file).toEqual([])
+    for (const file of scanned) {
+      expect(findStaleStatusPhrases(read(file)), file).toEqual([])
+      expect(findStaleVerifierPhrases(read(file)), file).toEqual([])
+    }
     expect(validateStaleStatusWording(root)).toEqual([])
+    expect(validateStaleVerifierWording(root)).toEqual([])
     expect(
-      findStaleStatusPhrases('old below the composer status strip; 正在补救; 状态条; polled every 2 seconds'),
+      findStaleStatusPhrases(
+        'no turnTail; terminal-only; fetched once when that reply renders; below the composer; 正在补救; 状态条; polled every 2 seconds',
+      ),
     ).not.toEqual([])
     expect(
       findStaleStatusPhrases(
-        'a muted in-reply row, fetched once for the completed turn; 正在修复 · 已请求补充证据',
+        'a live node polls every 800 ms and the closed turn uses conversation.chat.turnTail; 正在修复 · 已请求补充证据',
+      ),
+    ).toEqual([])
+    expect(
+      findStaleVerifierPhrases('ctx.llm.stream with temperature 0 and maxTokens 1024; 15 seconds; 15000'),
+    ).not.toEqual([])
+    expect(
+      findStaleVerifierPhrases(
+        'subagents spawn startActivation VERIFIER_AGENT_PROMPT; timeoutMs 120000; 120 seconds',
       ),
     ).toEqual([])
 
@@ -238,12 +260,16 @@ describe('documentation contract', () => {
     const zhReadme = read('README.zh-CN.md')
     expect(enReadme).toContain('Where is the FortisLoop status shown?')
     expect(zhReadme).toContain('在哪里看到 FortisLoop 状态？')
-    expect(enReadme).toContain('completed assistant reply')
-    expect(zhReadme).toContain('已完成的助手回复')
-    expect(enReadme).not.toContain('Why is there no status strip?')
-    expect(zhReadme).not.toContain('为什么没有看到状态条？')
+    expect(enReadme).toContain('conversation.chat.turnTail')
+    expect(zhReadme).toContain('conversation.chat.turnTail')
+    expect(enReadme).toContain('visibility')
+    expect(zhReadme).toContain('visibility')
+    expect(enReadme).toContain('800 ms')
+    expect(zhReadme).toContain('800 ms')
     expect(enReadme).toContain('latest 32 turns')
     expect(zhReadme).toContain('最近 32 个轮次')
+    expect(enReadme).not.toContain('Why is there no status strip?')
+    expect(zhReadme).not.toContain('为什么没有看到状态条？')
 
     for (const file of [
       'docs/architecture.md',
@@ -252,22 +278,55 @@ describe('documentation contract', () => {
       'docs/usage.zh-CN.md',
     ]) {
       const text = read(file)
+      expect(text, file).toContain('subagents')
+      expect(text, file).toContain('spawn')
+      expect(text, file).toContain('startActivation')
+      expect(text, file).toContain('120000')
+      expect(text, file).toContain('800 ms')
+      expect(text, file).toContain('conversation.chat.node')
       expect(text, file).toContain('conversation.chat.turnTail')
       expect(text, file).toContain('MAX_RETAINED_STATUSES_PER_SESSION = 32')
+      expect(text, file).toContain('MAX_STATUS_ACTIVITIES = 64')
       expect(text, file).toContain('api/fortisloop.status?sessionId=<id>&turn=<n>')
+      expect(text, file).toContain('activities')
+      expect(text, file).toContain('hidden')
+      expect(text, file).toContain('visibility')
       expect(text, file).toContain('正在修复 · 已请求补充证据')
       expect(text, file).not.toContain('正在补救')
     }
     for (const file of ['docs/architecture.md', 'docs/architecture.zh-CN.md']) {
-      expect(read(file), file).toContain('@deepseek-ai/dsh-client-ui-chat')
-      expect(read(file), file).toContain('dsh.client.inject')
-      expect(read(file), file).toContain('fortisloop-status')
+      const text = read(file)
+      expect(text, file).toContain('VERIFIER_AGENT_PROMPT')
+      expect(text, file).toContain('@deepseek-ai/dsh-client-ui-chat')
+      expect(text, file).toContain('dsh.client.inject')
+      expect(text, file).toContain('fortisloop-status')
+      expect(text, file).toContain('session/event')
+      expect(text, file).toContain('snapshotEvents()')
     }
-    expect(read('docs/architecture.md')).toContain('highest-turn')
+    expect(read('docs/architecture.md')).toContain('highest turn')
+    expect(read('docs/usage.md')).toContain("getProvider('spawn')")
+    expect(read('docs/usage.zh-CN.md')).toContain("getProvider('spawn')")
+    for (const file of ['docs/DETAIL.md', 'docs/DETAIL.zh-CN.md']) {
+      const text = read(file)
+      expect(text, file).toContain('subagents')
+      expect(text, file).toContain('spawn')
+      expect(text, file).toContain('120000')
+      expect(text, file).toContain('conversation.chat.turnTail')
+      expect(text, file).toContain('visibility')
+      expect(text, file).toContain('hidden')
+    }
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
-      expect(read(file), file).toContain('conversation.chat.turnTail')
-      expect(read(file), file).toContain('@deepseek-ai/dsh-client-ui-chat')
-      expect(read(file), file).toContain('fortisloop-status')
+      const text = read(file)
+      expect(text, file).toContain('conversation.chat.node')
+      expect(text, file).toContain('conversation.chat.turnTail')
+      expect(text, file).toContain('@deepseek-ai/dsh-client-ui-chat')
+      expect(text, file).toContain('fortisloop-status')
+      expect(text, file).toContain('visibility')
+      expect(text, file).toContain('hidden')
+      expect(text, file).toContain('120000')
+      expect(text, file).toContain('subagents')
+      expect(text, file).toContain('spawn')
+      expect(text, file).toContain('snapshotEvents()')
     }
     for (const file of ['docs/usage.zh-CN.md', 'docs/architecture.zh-CN.md', 'docs/DETAIL.zh-CN.md']) {
       expect(read(file), file).toContain('修复')

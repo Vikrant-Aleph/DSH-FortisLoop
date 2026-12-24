@@ -119,6 +119,7 @@ describe('core decision flow with real evidence, verifier parser, and controller
       state: 'remediating',
       turn: 1,
       detail: '在最新修改之后运行相关测试，并在答复中报告通过结果。',
+      activities: [],
     })
     expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'remediating'])
 

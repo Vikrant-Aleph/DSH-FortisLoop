@@ -88,6 +88,8 @@
     "@deepseek-ai/dsh-session-persistence": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-projection": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-store": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-subagent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-subagent-spawn-in-process": "0.3.0-rc.5",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.5",
     "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.5",
     "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.5",

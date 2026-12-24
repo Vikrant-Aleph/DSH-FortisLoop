@@ -9,6 +9,7 @@ declare module '*/validate-docs.mjs' {
   export const ZH_DESCRIPTION: string
   export const STALE_BUDGET_PATTERNS: RegExp[]
   export const STALE_STATUS_PATTERNS: RegExp[]
+  export const STALE_VERIFIER_PATTERNS: RegExp[]
   export function linesOutsideFences(markdown: string): string[]
   export function extractFencedBlocks(markdown: string): { info: string; body: string }[]
   export function headings(markdown: string, level?: number): string[]
@@ -20,6 +21,8 @@ declare module '*/validate-docs.mjs' {
   export function validateStaleBudgetWording(root: string, files?: string[]): string[]
   export function findStaleStatusPhrases(text: string): string[]
   export function validateStaleStatusWording(root: string, files?: string[]): string[]
+  export function findStaleVerifierPhrases(text: string): string[]
+  export function validateStaleVerifierWording(root: string, files?: string[]): string[]
   export function validateRelativeLinks(root: string, files?: string[]): string[]
   export function validateReadme(root: string, file: string): string[]
   export function validateBilingualPairs(root: string, pairs?: string[][]): string[]

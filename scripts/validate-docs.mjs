@@ -72,10 +72,11 @@ const STALE_BUDGET_FILES = [
 ]
 
 /**
- * UI wording from the superseded below-composer polling strip. The current
- * surface is a single in-reply row fetched once per completed turn, and the
- * Chinese UI says 修复 rather than 补救. CHANGELOG files are release-owned and
- * are intentionally not scanned here.
+ * UI wording from the superseded footer-only design. The current surface is
+ * hybrid: a live custom Chat node polls every 800 ms while a turn is open; at
+ * turn/end that node is hidden and the built-in turnTail entry renders the
+ * retained history once. The Chinese UI says 修复 rather than 补救. CHANGELOG
+ * files are release-owned and are intentionally not scanned here.
  */
 export const STALE_STATUS_PATTERNS = [
   /conversation\.composer\.dock/i,
@@ -87,20 +88,51 @@ export const STALE_STATUS_PATTERNS = [
   /状态条/,
   /every 2 seconds/i,
   /每 2 秒/,
-  /\bpolls?\b/i,
-  /\bpolling\b/i,
-  /\bpolled\b/i,
-  /轮询/,
   /正在补救/,
   /补救/,
-  /clears? (?:on|when) a new turn starts?/i,
-  /new turn starts?[^.\n]{0,24}clear/i,
-  /新轮次(?:开始|开始时)[^。\n]{0,12}清除/,
+  /no\s+`?turnTail`?/i,
+  /不存在\s*`?turnTail`?/,
+  /没有\s*`?turnTail`?/,
+  /no (?:separate )?footer/i,
+  /没有页脚/,
+  /fetched once when that reply renders/i,
+  /reads? once when (?:the|that) (?:row|reply) (?:mounts|renders)/i,
+  /does not refresh repeatedly/i,
+  /terminal[- ]only/i,
+  /completed[- ]turn row/i,
+  /not shown live/i,
+  /no live (?:node|row|status|refresh)/i,
+  /仅显示终态/,
+  /不实时显示/,
+  /只在.*回复渲染时获取一次/,
+  /不持续刷新/,
+  /不会持续刷新/,
+  /只在轮次结束后/,
   /Why is there no status strip\?/i,
   /为什么没有看到状态条？/,
 ]
 
 const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
+
+/**
+ * Old verifier wiring: a direct tool-less LLM stream on the parent session.
+ * The current Host path starts a fresh verifier subagent through the optional
+ * `subagents` service (`spawn` provider) and has no hidden fallback.
+ */
+export const STALE_VERIFIER_PATTERNS = [
+  /ctx\.llm\.stream/i,
+  /\btemperature\s*[:=]?\s*0\b/i,
+  /\bmaxTokens\b/,
+  /\b(?:1,024|1024)\b/,
+  /\b16,000\b/,
+  /purpose\s*[:=]\s*['"]?fortisloop-review/i,
+  /\bno tools\b/i,
+  /tool-less (?:model )?(?:request|reviewer)/i,
+  /\b15 seconds?\b/i,
+  /15 秒/,
+  /\b15000\b/,
+  /20 seconds for each verification request/i,
+]
 
 export const EN_INTRO =
   "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
@@ -136,7 +168,13 @@ const README_CONTRACT = {
     disableLink: '[turn it off](#disable)',
     prompt: 'Fix the cart so shipping is not charged when the quantity is 0.',
     statusQuestion: 'Where is the FortisLoop status shown?',
-    statusRowTokens: ['completed assistant reply', 'terminal outcome', 'latest 32 turns', 'in-reply'],
+    statusRowTokens: [
+      'conversation.chat.turnTail',
+      'completed-turn tail',
+      'aria-expanded',
+      '800 ms',
+      'latest 32 turns',
+    ],
   },
   'README.zh-CN.md': {
     other: 'README.md',
@@ -160,7 +198,13 @@ const README_CONTRACT = {
     disableLink: '[关闭它](#disable)',
     prompt: '修复购物车中数量为 0 时仍计算运费的问题。',
     statusQuestion: '在哪里看到 FortisLoop 状态？',
-    statusRowTokens: ['已完成的助手回复', '终态结果', '最近 32 个轮次', '回复内状态行'],
+    statusRowTokens: [
+      'conversation.chat.turnTail',
+      '已完成轮次尾部',
+      'aria-expanded',
+      '800 ms',
+      '最近 32 个轮次',
+    ],
   },
 }
 
@@ -369,6 +413,27 @@ export function validateStaleStatusWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
+/** Return the superseded direct-LLM verifier phrases still present in a text. */
+export function findStaleVerifierPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_VERIFIER_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
+    String(pattern),
+  )
+}
+
+/** Scan user docs and locale metadata for old verifier or timeout wording. */
+export function validateStaleVerifierWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleVerifierPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains superseded verifier wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
 /** Check every relative Markdown/HTML destination and fragment in the given files. */
 export function validateRelativeLinks(root, files = DOC_FILES) {
   const issues = []
@@ -554,7 +619,7 @@ export function validateReadme(root, file) {
     '`enabled`',
     '`timeoutMs`',
     '`true`',
-    '`15000`',
+    '`120000`',
     '600000',
     'assets/fortisloop.svg',
     'docs/DETAIL',
@@ -659,6 +724,19 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'dist/index.js',
     'dist/core/**',
     'conversation.chat.turnTail',
+    'conversation.chat.node',
+    'uiConversation',
+    'visibility',
+    'hidden',
+    '120000',
+    'subagents',
+    'spawn',
+    'startActivation',
+    '@deepseek-ai/dsh-subagent',
+    '@deepseek-ai/dsh-subagent-spawn-in-process',
+    'subagent/catalog',
+    'dispose()',
+    'withoutSubagents',
     '@deepseek-ai/dsh-client-ui-chat',
     'fortisloop-status',
   ]) {
@@ -676,13 +754,28 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   for (const token of [
     'enabled',
     'timeoutMs',
-    '15000',
+    '120000',
     '600000',
     '0.3.0-rc.5',
     'api/fortisloop.status',
     'api/fortisloop.status?sessionId=<id>&turn=<n>',
+    'conversation.chat.node',
     'conversation.chat.turnTail',
+    'uiConversation',
     'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+    'MAX_STATUS_ACTIVITIES = 64',
+    'activities',
+    '800 ms',
+    'session/event',
+    'snapshotEvents()',
+    "getProvider('spawn')",
+    'startActivation',
+    'subagents',
+    'spawn',
+    'thinking',
+    'commands',
+    'subagent/catalog',
+    'dispose()',
     '正在修复 · 已请求补充证据',
     '200',
     'detail',
@@ -702,17 +795,30 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   for (const token of [
     '31,488',
     '80',
-    '16,000',
-    '1,024',
-    'temperature',
-    'maxTokens',
     'fortisloop-review',
     'data-boundaries',
+    'conversation.chat.node',
     'conversation.chat.turnTail',
+    'uiConversation',
     'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+    'MAX_STATUS_ACTIVITIES = 64',
     'api/fortisloop.status?sessionId=<id>&turn=<n>',
     '@deepseek-ai/dsh-client-ui-chat',
     'dsh.client.inject',
+    'VERIFIER_AGENT_PROMPT',
+    'startActivation',
+    'subagents',
+    'spawn',
+    'activities',
+    'history',
+    '800 ms',
+    '120000',
+    'snapshotEvents()',
+    'session/event',
+    'hidden',
+    'visibility',
+    'subagent/catalog',
+    'dispose()',
     '正在修复 · 已请求补充证据',
   ]) {
     if (!enArchitecture.includes(token))
@@ -859,6 +965,7 @@ export function validateDocs(root) {
   issues.push(...validateMetadataAndAssets(root))
   issues.push(...validateStaleBudgetWording(root))
   issues.push(...validateStaleStatusWording(root))
+  issues.push(...validateStaleVerifierWording(root))
   return issues
 }
 

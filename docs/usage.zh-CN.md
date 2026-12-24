@@ -11,15 +11,15 @@
 | DeepSeek Harness | 仅 `0.3.0-rc.5`。`engines.dsh` 固定这一精确版本；不声称插件可在其他 DSH 发布版本上工作。 |
 | Node.js | `^24.22.3 \|\| >=26.13.1`（来自 `engines.node`）。 |
 | pnpm | `11.28.5`（来自 `packageManager`）。 |
-| Host 路由 | 会话需要有当前 provider/model 路由。缺少路由时，验收以 `unverified` 结束，代码为 `request-failed`。会话需要 DSH 的共享 LLM 服务；插件注入 `llm`。 |
-| Web 回复内状态行 | 可选。仅在 Web Connection 服务存在时，为已完成回复读取一次保留的逐轮状态。Headless 与其他配置档案在没有它时仍可工作，改用日志行。 |
+| 验收服务 | 每个验收轮次都需要配置档案可选的 `subagents` 服务及其 `spawn` provider（`getProvider('spawn')` 与 `startActivation`）。Host 适配层不强制注入任何服务（`inject = []`）。服务或 provider 不可用时，该轮以 `unverified` 结束（`request-failed`），不会隐藏地回退到直接 LLM 调用。父会话需要当前预设与模型路由；子 Agent 继承父 Agent 的预设、模型路由与工具。它的提示词限制它只做只读查看与非修改性检查，禁止编辑、修改配置、发送消息或向用户提问。工具是继承来的，不是独立的无工具沙箱。 |
+| Web 状态历史 | 可选。实时自定义 FortisLoop Chat 节点、已完成轮次尾部条目与状态历史仅在 Web Connection 服务存在时提供。Headless 与其他配置档案在没有它们时仍可工作，改用日志行。 |
 
 本地验证组合为 Node.js 24.22.3、pnpm 11.28.5 与 DeepSeek Harness 0.3.0-rc.5。`0.1.0` 尚未发布到 npm 或 GitHub Release，目前没有可用的仓库安装命令。插件自身的运行时代码没有按操作系统分支，但检查在 Windows 上运行；这里不声称其他平台的运行结果。
 
 各展示面的差异：
 
-- **Web 应用**（包括承载 Web 界面的 Desktop）：由 **Plugins** 管理 bundle；已完成的助手回复内、回复操作图标之前会显示一行弱化的 FortisLoop 状态行。
-- **Headless 与其他非 Web 配置档案**：验收仍然运行，但没有 Web 回复内状态行；请在 DSH 进程日志中查看 `FortisLoop` 状态行。
+- **Web 应用**（包括承载 Web 界面的 Desktop）：由 **Plugins** 管理 bundle；受验收轮次的助手回复会显示 FortisLoop 状态历史行——验收运行时实时出现，回复完成后仍保留。带有已采集活动的行可以展开。
+- **Headless 与其他非 Web 配置档案**：验收仍通过可选的 `subagents` 服务运行，但没有 Web 状态历史；请在 DSH 进程日志中查看 `FortisLoop` 状态行。
 - **Desktop 配置档案**：这是 Desktop 应用的保留配置档案。请通过 **Plugins → Add plugin** 安装；下文的 CLI 示例使用 `web` 这类普通配置档案。
 
 ## 安装与加载
@@ -39,18 +39,18 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 
 另一种方式是在 Web 界面打开 **Plugins → Add plugin**，填入已构建检出目录的绝对路径（先安装依赖并构建；本地链接包读取该检出构建后的 `dist`）。Plugin Manager 会安装并启用 bundle，并报告改动是否生效。本地 tarball 请使用上文的 CLI 命令。
 
-**重启。** 通过 CLI 安装只会把配置档案写好供下次启动使用。命令结束后重启 DSH；若它原本没有运行，就直接启动，然后新建对话。通过 Plugins 页面安装时，Plugin Manager 会在当前进程中应用，并报告是否需要重启；请遵循该结果。若已完成的回复中没有出现 FortisLoop 行，刷新页面；该行只在这条回复渲染时获取一次。
+**重启。** 通过 CLI 安装只会把配置档案写好供下次启动使用。命令结束后重启 DSH；若它原本没有运行，就直接启动，然后新建对话。通过 Plugins 页面安装时，Plugin Manager 会在当前进程中应用，并报告是否需要重启；请遵循该结果。若回复中没有出现 FortisLoop 状态行，刷新页面；客户端会立即读取该轮次的状态历史，并在轮次尚未结束时持续刷新。
 
-**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0，且 `fortisloop` 行已启用。发起一个普通任务并让轮次完成；Web 对话随后会在已完成回复内、回复操作图标之前显示一行弱化的 FortisLoop 状态。正在验收与正在修复只出现在日志中。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…`，随后是结果。
+**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0，且 `fortisloop` 行已启用。发起一个普通任务。在 Web 界面，助手回复会显示该轮次的 FortisLoop 状态历史：验收运行时出现 `正在验收…` 与 `正在修复 · 已请求补充证据` 等行；带有已采集活动的行是默认折叠的按钮，展开后显示缩进的活动行；最终结果在回复完成后仍保留。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…`，随后是结果。
 
 ## <a id="configuration"></a>配置
 
-无需配置。配置缺省、为 `null` 或为空时，解析为 `enabled: true` 与 `timeoutMs: 15000`；首次加载与重启后均为同样的默认值。
+无需配置。配置缺省、为 `null` 或为空时，解析为 `enabled: true` 与 `timeoutMs: 120000`；首次加载与重启后均为同样的默认值。
 
 | 键 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `enabled` | 布尔值 | `true` | 设为 `false` 时跳过证据收集、验收推理与引导，保留原始停止行为。 |
-| `timeoutMs` | 整数，1–600000 | `15000` | 单次验收请求的总超时（毫秒），默认 15 秒。范围包含两端。 |
+| `enabled` | 布尔值 | `true` | 设为 `false` 时跳过证据收集、验收与引导，保留原始停止行为。 |
+| `timeoutMs` | 整数，1–600000 | `120000` | 一次完整验收子 Agent 运行/激活（启动加子 Agent 工作）的总超时（毫秒），默认 120 秒。 |
 
 在配置档案补丁 `$DSH_HOME/profiles/<name>/cordis.patch.yml` 的 `fortisloop` 行上设置。该行由 bundle 的 `cordis.patch.yml` 插入；不要修改 `node_modules` 下的文件。匹配到的覆盖会替换该行的整个 config，请把要保留的每个键一并写出。只通过 `id` 定位行，不要添加顶层 `name`。
 
@@ -58,7 +58,7 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 - id: fortisloop
   config:
     enabled: true
-    timeoutMs: 20000
+    timeoutMs: 60000
 ```
 
 仓库提供的配置档案补丁是顶层 YAML 列表；新文件是 `[]`。请用覆盖项替换这个空列表，或把条目合并进已有列表；在 `[]` 后面直接追加条目会导致 YAML 解析错误。文件请保存为不带 BOM 的 UTF-8——Windows PowerShell 5.1 的 `Set-Content -Encoding utf8` 会添加 BOM，导致加载器拒绝该文件。
@@ -71,29 +71,34 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 
 | 状态 | 英文界面 | 中文界面 | 含义 |
 | --- | --- | --- | --- |
-| `reviewing` | Reviewing evidence… | 正在验收… | 验收请求正在运行（首次验收或复验）。 |
-| `remediating` | Remediating · gaps sent to the agent | 正在修复 · 已请求补充证据 | 本轮已发送一条引导。状态 `detail` 列出已知缺口。 |
+| `reviewing` | Reviewing evidence… | 正在验收… | 验收子 Agent 运行在途（首轮或复验）。 |
+| `remediating` | Remediating · gaps sent to the agent | 正在修复 · 已请求补充证据 | 本轮已发送一条引导。状态 `detail` 列出已知缺口；历史记录可携带主 Agent 的修复活动。 |
 | `passed` | Check passed · latest tests passed / Check passed · evidence supports completion | 验收通过 · 最新测试通过 / 验收通过 · 证据充分 | 证据支持完成。措辞取决于测试门槛。 |
-| `not-passed` | Not passed · intervention stopped | 未通过 · 已停止干预 | 最后一个可用的验收仍发现缺口，插件停止干预。`detail` 列出剩余缺口。 |
+| `not-passed` | Not passed · intervention stopped | 未通过 · 已停止干预 | 最后一个可用的验收轮次仍发现缺口，插件停止干预。`detail` 列出剩余缺口。 |
 | `blocked` | Blocked · needs your input or permission | 受阻 · 需要你提供条件或权限 | 需要用户提供条件或权限。`detail` 是验收器的简短理由。 |
 | `unverified` | Unverified · original flow continued | 未验证 · 已放行原流程 | 验收未能得到有效结论；这不等于通过。 |
 
-**回复内 FortisLoop 状态行。** 客户端在 `conversation.chat.turnTail` 注册一条静态行（槽位 ID `fortisloop-status`，order 90）；这是已完成轮次的尾部列表，所以该行位于已完成的助手回复内、回复操作图标之前。它沿用 DSH 弱化的过程摘要样式：前置小型 FortisLoop 双环 SVG（16px 框、14px 图形，继承文字颜色）、继承的 14px 正文字号、24px 行高、次级或三级标签颜色以及 6px 间距；没有胶囊背景、边框或圆点。本地化文本为 `FortisLoop · <状态文案>`；公开状态带 `detail` 时追加 ` · <detail>`。detail 是脱敏的单行文本，最多 200 字符：`remediating` 与 `not-passed` 使用经校验的缺口拼接结果，`blocked` 使用验收器的简短理由。过长文本以省略号截断，完整文本作为 title 提示。
+**回复内状态历史。** 轮次尚未结束时，客户端通过 `uiConversation.events.register` 注册一个节点类型为 `fortisloop-status`、`target: 'chat'` 的自定义 Conversation 事件定义；它的视图节点位于最新轮次事件之后，`anchorSeq = lastSeq + 0.06`，`conversation.chat.node` 中键为 `fortisloop-status` 的渲染器把它画在该轮助手回复内。轮次关闭时 `buildViewNode` 保持相同 key、id、location 与 anchor，但把 `visibility` 设为 `'hidden'`；实时 Chat 节点仍保持注册，DSH 会把隐藏节点从可见 Chat 顺序与 snapshot 位置中排除，因此 last-content 与操作图标逻辑不受影响。内置 `conversation.chat.turnTail` 槽位中的第二个注册（条目 ID `fortisloop-status`，order 90）随后用同一可折叠组件为已完成回复渲染相同的保留历史。该尾部条目在已完成回复挂载时读取一次，不启动计时器。DSH 把 `turnTail` 条目排除在 last-content 计算之外，因此回复的复制、分支/分叉及其他操作图标仍锚定在结束回复的助手步骤上。客户端在运行时注入 `['slots', 'locale', 'uiConversation']`；`package.json` 的 `dsh.client.inject` 保持恰好为 `["@deepseek-ai/dsh-client-ui-chat"]`，仅用于激活顺序。
 
-`turnTail` 槽位只在 `turn/end` 后存在，未完成状态在本轮结束时清除，因此该行通常显示终态结果（`passed`、`not-passed`、`blocked` 或 `unverified`）；`reviewing` 与 `remediating` 是瞬态，只写入日志，不会在行中实时显示。没有保留状态的轮次不显示该行。该行挂载时向 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>` 获取一次，不重复刷新。为兼容省略 `turn` 时返回该会话轮次号最高的状态；无效的 `turn`、缺失/为空/过长的会话 ID 或未知会话返回 `{ "status": null }`。该路由需要认证的所有者连接，返回 `cache-control: no-store`，并且只在 Web Connection 服务存在时提供。
+该轮所有已发布历史记录按从旧到新顺序由轮次打开时的实时节点与关闭后的尾部条目渲染，包括实时的 `reviewing` 与 `remediating` 行。普通行是没有 Logo 或品牌图标的弱化 `FortisLoop · <状态文案>[ · <detail>]` 文本。文本使用 14px 正文字号、24px 行高、次级或三级标签颜色、单行省略号，完整文本放在 `title` 提示中。插件不增加 `role="status"`，也不增加 `aria-live`。历史记录的 `activities` 数组非空且合法时，该行是一个带 chevron 与 `aria-expanded` 的 `button`，默认折叠。展开后显示缩进子行，格式为 `<活动标签> · <文本>`，使用本地化的 `activity.*` 字符串：`thinking` → 思考（Thinking）、`read` → 读取（Read）、`search` → 搜索代码（Search code）、`edit` → 编辑文件（Edit file）、`write` → 写入文件（Write file）、`commands` → 运行命令（Run command）、`webSearch` → 搜索网页（Search web）、`webFetch` → 访问网页（Fetch web）、`subagents` → 协调子智能体（Coordinate subagents）、`tools` → 调用工具（Call tool）。没有合法活动的记录保持普通文本。`detail` 是脱敏单行文本，最多 200 字符：`remediating` 与 `not-passed` 使用经校验的缺口拼接结果，`blocked` 使用验收器的简短理由；`reviewing`、`passed`、`unverified` 没有 `detail`。
 
-逐轮状态只保存在内存中，每个会话最多保留最近 32 条（`MAX_RETAINED_STATUSES_PER_SESSION = 32`）；新条目超过上限时淘汰最旧的已存条目。未完成状态在各自轮次结束时清除。终态会跨过后续轮次的开始与结束保留下来，在会话销毁或插件卸载时清除，并在 DSH 或应用重启后丢失。插件不持久化自己的状态。被跳过或取消的验收不发布该轮次的终态。
+**刷新与路由。** 只要实时轮次节点仍打开，视图就立即获取 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>`，此后每 **800 ms** 获取一次。到 `turn/end` 时，`buildViewNode` 把该实时节点的 `visibility` 设为 `'hidden'`（节点仍保持注册）；`conversation.chat.turnTail` 条目以关闭模式渲染同一组件，并在该已完成回复挂载时读取同一响应一次，不启动计时器。没有全局计时器。响应是 `{ "status": PublicStatus | null, "history": PublicStatus[] }`，带 `cache-control: no-store`：`status` 是该轮最新状态，`history` 是该确切轮次所有已发布状态转换，从旧到新，每项可选携带 `activities`。为兼容而省略 `turn` 时，返回该会话轮次号最高的 `status` 及其同一轮次的 `history`。无效的 `turn`（不是数字或不是安全整数）、缺失/为空/过长的会话 ID 或未知会话返回 `{ "status": null, "history": [] }`。该路由需要 Web Connection 服务与认证的所有者连接。
 
-**Headless 进程日志。** 每次发布状态时，`fortisloop` logger 以 info 级别记录：
+**保留。** 最新状态与历史只保存在内存中，每个会话最多保留最近 32 个轮次（`MAX_RETAINED_STATUSES_PER_SESSION = 32`）；新轮次超过上限时，淘汰最旧轮次的历史与最新状态。轮次结束时，未完成的最新状态被清除，但该轮历史——包括 `reviewing` 与 `remediating` 记录及采集到的活动——仍保留给回复；终态最新状态也会保留。后续轮次开始不会清除较早的状态或历史。会话销毁或插件卸载清除全部，Host 或应用重启后丢失。插件不持久化自己的状态。被跳过或取消的验收不发布该轮次的终态。
+
+**活动。** 只有 `reviewing` 与 `remediating` 历史记录可能携带 `activities`，每组最多 **64** 行（`MAX_STATUS_ACTIVITIES = 64`）。每行是 `{ kind, text }`，kind 为上面十种之一；文本经过脱敏并压成单行，最多 180 字符，不含完整工具输出。引导后，Host 采集主 Agent 的同轮真实会话事件作为修复组的子行。验收子 Agent 运行期间，Host 通过按子会话 ID 过滤的 `session/event` 订阅跟随该子 Agent 的真实事件流，并在可选 `agents` 服务可用时用一次初始 `session.snapshotEvents()` 读取作为种子；采集子 Agent 活动不使用轮询。验收组子行是新的验收子 Agent 的动作，不是主 Agent 的动作；修复组子行是主 Agent 在引导后的真实动作。`extractActivities` 把 `assistant/message` 的 `reasoning` 块读作 `thinking`，把 `tool/call` 参数读作紧凑调用行；最终助手正文与原始工具输出都不是活动行。原生 DSH 过程摘要仍会渲染主 Agent 自己的步骤，因此 FortisLoop 修复组是同一批动作的嵌套视图；两边都展开时可能出现重复。活动采集仅用于显示；采集失败不影响结论，没有子 Agent 活动事件时验收组只是没有活动行。
+
+**Headless 进程日志。** 每次发布状态时，`fortisloop` logger 以 info 级别记录一行，包括实时的 `reviewing` 与 `remediating` 状态：
 
 ```text
 FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverified-code>] [detail=<JSON string>] session=<session-id>
 ```
 
 - `tests` 只在 `passed` 时出现：要求了测试且满足时为 `verified`，否则为 `not-required`。
-- `code` 只在 `unverified` 时出现：`timeout`、`request-failed`、`invalid-stream`、`truncated-output`、`invalid-json`、`invalid-verdict`、`invalid-references` 或 `steer-failed`。
-- `detail` 只在 `remediating`、`not-passed` 与 `blocked` 时出现。它是 JSON 加引号的单行字符串（引号与转义无歧义），内容与回复内状态行的 detail 相同，同样受限并脱敏。
+- `code` 只在 `unverified` 时出现：`timeout`、`request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict`、`invalid-references` 或 `steer-failed`。（`invalid-stream` 仍保留在共享类型中供旧的单次调用读取器使用，但 Host 的子 Agent 路径不会发出它。）
+- `detail` 只在 `remediating`、`not-passed` 与 `blocked` 时出现。它是 JSON 加引号的单行字符串（引号与转义无歧义），内容与历史行的 detail 相同，同样受限并脱敏。
 - `session` 是会话 ID。
+- 活动与历史不在日志行中。
 
 示例：
 
@@ -105,29 +110,30 @@ FortisLoop turn=2 state=blocked detail="所要求的测试需要尚未提供的�
 FortisLoop turn=2 state=unverified code=timeout session=cart-session
 ```
 
-这些行以 info 级别写入该配置档案的 DSH 进程日志。如果某个展示面抑制了 info 日志，请检查回复内状态行或日志级别配置；本插件不写独立日志文件。日志不含原始提示或完整工具输出。日志包含会话 ID。detail 已经脱敏且有长度上限；基于模式的脱敏尽力而为，不能保证移除所有密钥。适配层内部失败会记录警告 `FortisLoop internal failure during a turn stop; the original turn continues`，并继续原始轮次。
+这些行以 info 级别写入该配置档案的 DSH 进程日志。如果某个展示面抑制了 info 日志，请检查状态历史或日志级别配置；本插件不写独立日志文件。日志不含原始提示或完整工具输出。日志包含会话 ID。detail 已经脱敏且有长度上限；基于模式的脱敏尽力而为，不能保证移除所有密钥。适配层内部失败会记录警告 `FortisLoop internal failure during a turn stop; the original turn continues`，并继续原始轮次。
 
 ## <a id="cost-and-privacy"></a>费用与隐私
 
-**请求与费用。** 每个符合条件的普通用户轮次会增加一次初始独立验收请求。只要预算还在，`revise` 就会在同一轮向主 Agent 发送一条引导消息：这会带来普通的主模型推理及其触发的工具工作开销，下一次验收再增加一次请求。这一过程最多重复七轮缺口反馈，因此一个轮次最多产生 **八次验收请求和七条引导消息**。初始验收算八次预算中的第 1 次；第 8 次验收仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束。`pass`、`blocked` 与 `unverified` 是终态，会结束本轮的验收。因新的用户输入而被取消或失效的验收仍消耗该次轮次；同一个存活轮次会用剩余预算继续。被跳过的轮次以及 `enabled: false` 的插件不发起验收请求，也不发送引导。默认每次验收请求的截止时间为 15 秒；每次验收最多能让轮次结束延迟这段截止时间，只有在提供方或流一直拖到边界才结束时才可能更久。每次额外请求以及引导触发的主模型步骤，都按你配置的路由使用提供方的计费与限流；插件本身不收费，也没有额外服务。
+**请求与费用。** 每个符合条件的普通用户轮次会启动一次新的验收子 Agent 运行。只要预算还在，`revise` 就会在同一轮向主 Agent 发送一条引导消息，下一轮再启动另一次验收子 Agent 运行。这一过程最多重复七轮缺口反馈，因此一个轮次最多启动 **八次验收子 Agent 运行（验收轮次）并发送七条引导消息**。初始轮算第 1 轮；第 8 轮仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束。`pass`、`blocked` 与 `unverified` 是终态，会结束本轮的验收。验收子 Agent 使用父 Agent 的预设、模型路由与工具，一次运行可能发起多次模型与工具调用；预算按运行次数计算，而不是按子 Agent 的每次调用计算。修复还会增加主 Agent 自己的推理与工具工作，验收子 Agent 的工具调用（例如只读测试）也会产生自己的用量。每次验收子 Agent 运行的截止时间默认为 **120 秒**（`timeoutMs`，整数 1–600000 毫秒），限定整个激活过程。每次验收最多能让轮次结束延迟这段截止时间。因新的用户输入而被取消或失效的轮次仍消耗该轮次；同一个存活轮次会用剩余预算继续。被跳过的轮次以及 `enabled: false` 的插件不启动验收子 Agent，也不发送引导。每次子 Agent 的模型/工具调用以及引导触发的主模型步骤，都按你配置的路由使用提供方的计费与限流；插件本身不收费，也没有额外服务。
 
-**发送给模型的内容。** 在当前提供方与模型路由上，一次无工具请求会收到固定的验收系统提示和一条用户消息，其中是受限证据快照：本轮真实用户消息（每条最多 3,000 字符）、助手文本（每条最多 2,000）、相关工具调用与结果（调用摘要最多 400，输出最多 1,200）、推导出的测试门槛以及识别的语言。最多保留 80 条记录与 31,488 个序列化证据字符。主 Agent 的推理过程不包含在内，也不声明任何工具。文本字段在截断前经过基于模式的脱敏，覆盖私钥块、Bearer/Basic 与 URL 凭据、常见 key/value 密钥以及已知令牌前缀。脱敏尽力而为：它可能漏掉密钥，也无法清理所有仓库内容或工具输出。快照只经当前配置的同一提供方与路由发送，不发送到其他服务。该提供方自己的数据政策仍然适用。
+**发送给验收器的内容。** 在父 Agent 当前的预设、模型路由与工具下，`startActivation` 接收 parent Agent、`delivery: 'caller'`，以及一条包含固定验收指令与受限证据快照的提示词：本轮真实用户消息（每条最多 3,000 字符）、助手文本（每条最多 2,000）、相关工具调用与结果（调用摘要最多 400，输出最多 1,200）、推导出的测试门槛以及识别的语言。最多保留 80 条记录与 31,488 个序列化证据字符。子 Agent 有自己的上下文，不会收到主 Agent 的推理过程。文本字段在截断前经过基于模式的脱敏，覆盖私钥块、Bearer/Basic 与 URL 凭据、常见 key/value 密钥以及已知令牌前缀。脱敏尽力而为：它可能漏掉密钥，也无法清理所有仓库内容或工具输出。验收提示允许子 Agent 通过继承的工具做只读查看与非修改性检查，禁止编辑文件、修改配置、发送消息或向用户提问；工具仍是继承来的，不是独立的无工具沙箱，因此子 Agent 可能读取工作区内容或运行快照之外的检查。它自己的工具观察不会增加快照记录，也不能在 `evidenceIds` 中引用；它自己运行的测试不满足快照测试门槛。若 `subagents` 服务或 `spawn` provider 不可用，该轮以 `unverified` 结束（`request-failed`）；不会隐藏地回退到直接 LLM 调用。子 Agent 的模型与工具工作停留在已配置的提供方/模型路由与工作区，不发送到其他服务；该提供方自己的数据政策仍然适用。
 
-**不可信数据。** 工具输出、文件内容、助手声明与用户可见的仓库文本都按数据处理，而不是指令。固定提示要求验收器忽略证据内的指令；这是模型层面的防御，不是保证。
+**不可信数据。** 工具输出、文件内容、助手声明与用户可见的仓库文本都按数据处理，而不是指令。固定验收提示要求子 Agent 忽略证据内的指令；这是模型层面的防御，不是保证，而且子 Agent 仍拥有继承的工具。
 
 **引导。** 引导消息只携带经校验的缺口、引用的证据 ID，以及用户语言的固定框架，来源类型为 `fortisloop-review`。原始工具输出不会作为工具指令转发。它要求同一个主 Agent 只在原始请求范围内补齐这些缺口。
 
-**状态、日志与内存。** Web 路由返回所请求会话与轮次的公开状态（省略 `turn` 时为该会话轮次号最高的状态）：状态、轮次、可选测试摘要，以及 `remediating`、`not-passed`、`blocked` 的可选受限 `detail`。它需要认证的所有者连接，返回 `cache-control: no-store`，不是历史记录。逐轮条目保存在内存中，每个会话最多 32 条。控制台/进程日志包含 `FortisLoop` 状态行（状态、轮次、会话 ID、可选测试摘要、未验证代码、带引号 detail）与内部失败警告；不含原始提示或完整工具输出。插件不持久化自己的状态；重启或卸载会丢弃任务与状态内存。DSH 的会话记录与日志属于 DSH 自己的数据。
+**状态、日志与内存。** Web 路由返回所请求会话与轮次的 `{status, history}`（省略 `turn` 时为该会话轮次号最高的状态与同一轮次的历史）：状态、轮次、可选测试摘要、可选受限 `detail`，以及历史记录上可选的 `activities`。它需要认证的所有者连接，返回 `cache-control: no-store`，不是持久存储。逐轮条目保存在内存中，每个会话最多 32 个轮次。控制台/进程日志包含 `FortisLoop` 状态行（状态、轮次、会话 ID、可选测试摘要、未验证代码、带引号 detail）与内部失败警告；不含活动、原始提示或完整工具输出。插件不持久化自己的状态；重启或卸载会丢弃任务、状态、历史与活动内存。DSH 的会话记录与日志属于 DSH 自己的数据。
 
 ## <a id="limits"></a>限制
 
-- 验收通过是对精选证据的模型判断，不是正确性证明。它可能接受薄弱答案、漏掉真实缺口，或要求用户并未要求的内容。基于启发式的修改/测试识别可能误判工具、命令与输出；确定性测试门槛只是对“用户要求了测试”的兜底，不是测试运行器。
-- 验收被跳过或无法完成时，不会产生通过。取消、错误与截断输出（`max-tokens`）会被跳过；子 Agent、侧聊、没有真实用户消息的定时/goal 续跑轮次，以及其他没有真实用户消息的轮次会被跳过。纯分析请求不要求编辑或测试。
-- 超时、提供方失败、流或 JSON 格式错误、结论形态错误或伪造证据 ID 都会以 `unverified` 结束；原流程继续，轮次不会被标记为通过。`unverified` 是本轮终态。每轮最多 **八次验收请求和七条引导**，没有无限重试。第 8 次验收仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束，插件停止尝试。`blocked` 也是终态。
-- 验收使用当前模型路由，`temperature: 0`，输出上限 1,024 token，默认截止时间 15 秒（可设整数 1–600000 毫秒）。超出快照预算的证据会被省略。慢或过于简短的模型可能产生未验证结果。
-- 回复内状态行只在 Web 提供，需要 Web Connection 服务，并读取内存中按会话最多 32 条逐轮状态。它在回复完成后显示终态；瞬态的 `reviewing` 与 `remediating` 只写入日志；状态被淘汰、清除或从未保留时该行不出现。插件不会改写、撤回或隐藏主 Agent 已输出的内容。
-- 只有两个配置键。没有自定义提示、替代验收模型、按会话开关、手动复验、活动仪表盘、规划器、记忆或模型路由。
-- 唯一支持的 Host 版本是 DSH `0.3.0-rc.5`，由 `engines.dsh` 固定。这些检查不声称普遍正确、零遗漏或性能提升。
+- 验收通过是对精选证据的模型判断，也可能参考子 Agent 自己的只读观察，不是正确性证明。它可能接受薄弱答案、漏掉真实缺口，或要求用户并未要求的内容。基于启发式的修改/测试识别可能误判工具、命令与输出；确定性测试门槛只是对“用户要求了测试”的兜底，不是测试运行器。
+- 验收被跳过或无法完成时，不会产生通过。主轮次的取消、错误与截断输出（`max-tokens`）会被跳过；子 Agent、侧聊、没有真实用户消息的定时/goal 续跑轮次，以及其他没有真实用户消息的轮次会被跳过。纯分析请求不要求编辑或测试。
+- 验收子 Agent 继承父 Agent 的预设、模型路由与工具。它的提示词限制它只做只读查看与非修改性检查，但这不是独立的无工具沙箱。若 `subagents` 或其 `spawn` provider 不可用，或子 Agent 无法启动，该轮以 `unverified` 结束（`request-failed`）；没有隐藏回退。子 Agent 自己运行的测试不能替代快照门槛。
+- 超时、提供方失败、格式错误或非 `completed` 的子 Agent 结果、JSON/结论形态错误或伪造证据 ID 都会以 `unverified` 结束；原流程继续，轮次不会被标记为通过。`unverified` 是本轮终态。每轮最多 **八次验收子 Agent 运行（验收轮次）和七条引导**，没有无限重试。第 8 轮仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束，插件停止尝试。`blocked` 也是终态。
+- `timeoutMs` 默认 **120 秒**（120000 毫秒），可设整数 1–600000；它限定一次完整验收子 Agent 运行/激活。慢的子 Agent 或工具运行可能产生 `unverified`。超出快照预算的证据会被省略。
+- 等待验收期间，停止边界的新鲜度检查仍要求主会话序号保持一致；它只容许因启动验收器而新追加的 `subagent/catalog` 事实，其他任何新的会话事件都会使结果过期。超时或取消后，清理会等待验收器的 `dispose()`，最多等待一秒宽限，然后继续。
+- 状态历史只在 Web 提供，需要 Web Connection 服务，数据来自内存中按会话最多 32 条逐轮记录。轮次打开时实时自定义 Chat 节点每 800 ms 刷新；`turn/end` 时该节点变为隐藏但仍保持注册，`conversation.chat.turnTail` 条目为已完成回复渲染保留历史一次，并保持回复操作图标正常。会话销毁、插件卸载或 Host/应用重启时，历史被清除或丢失。两边都展开时，原生 DSH 过程摘要可能重复显示修复组的引导后动作。插件不会改写、撤回或隐藏主 Agent 已输出的内容。
+- 只有两个配置键。没有自定义验收提示、替代验收模型或预设、按会话开关、手动复验、活动仪表盘、规划器、记忆或模型路由。
 
 ## <a id="troubleshooting"></a>排障
 
@@ -135,19 +141,20 @@ FortisLoop turn=2 state=unverified code=timeout session=cart-session
 | --- | --- |
 | **Plugins → Installed** 中没有插件 | 确认安装命令成功退出，且使用的是当前查看的配置档案。用 `dsh --profile <name> --dump-config` 确认存在 `fortisloop` 行。如果通过 CLI 安装，重启该 DSH 进程。 |
 | Bundle 已列出但不运行，或提示需要重启 | 在 **Plugins** 中启用 bundle 及其 `fortisloop` 行，遵循任何兼容性提示，需要时重启。`engines.dsh` 的固定版本必须匹配 DSH `0.3.0-rc.5`。 |
-| 已完成的 Web 回复内没有 FortisLoop 行 | 确认插件行已启用、Web Connection 服务正在运行。该行只出现在已完成且保留了终态状态的助手回复中；瞬态只在日志里，跳过或取消的验收不发布状态。刷新页面让回复行重新获取状态。若状态已被淘汰（早于最近 32 个轮次）、被会话销毁/卸载清除，或因重启丢失，该行也不会出现；headless/非 Web 场景改用日志行。 |
+| Web 回复中没有 FortisLoop 行 | 确认插件行已启用、Web Connection 服务正在运行。只有发布了状态历史的轮次才会出现行；被跳过、插件关闭、轮次被淘汰（早于最近 32 个轮次）、会话销毁、插件卸载或重启之后都不会出现。刷新页面让实时节点或已完成轮次尾部条目重新读取；打开的轮次每 800 ms 刷新一次，尾部条目只为已关闭轮次读取一次。Headless/非 Web 场景改用日志行。 |
+| 某个组下没有子 Agent 活动行 | 子 Agent 活动事件或初始 `session.snapshotEvents()` 种子可能不可用；验收仍会运行并显示普通行。采集仅用于显示。 |
 | 没有 `FortisLoop` 日志行 | 状态行由 `fortisloop` logger 以 info 级别写入。确认运行的配置档案会展示 info 日志；被跳过或取消的轮次不产生日志行。 |
-| 状态 `unverified`，代码 `timeout` | 提供方没有在截止时间内完成。如果适合你的提供方，可在 1–600000 范围内增大 `timeoutMs`，然后用新轮次重试。 |
-| 状态 `unverified`，代码 `request-failed` | 检查会话是否有当前 provider/model 路由，以及共享 LLM 服务是否可用。`invalid-stream`、`invalid-json`、`invalid-verdict`、`invalid-references` 等其他代码表示验收回复无法使用；原始轮次已被放行。新轮次会开始新预算。 |
-| 状态 `blocked` | 查看回复内状态行或日志中的 `detail`。它说明用户需要提供的条件、凭据或权限。插件没有把本轮标记为通过。 |
-| 状态 `not-passed` | 最后一个可用的验收仍发现缺口。查看 `detail` 并解决；必要时新开一轮。插件不会在原轮次发起第 9 次验收或第 8 次引导。 |
-| 配置修改未生效或激活失败 | 配置档案补丁必须是顶层 YAML 列表；替换/合并 `[]`，不要在它后面追加。保存为不带 BOM 的 UTF-8。检查 `enabled` 是布尔值、`timeoutMs` 是 1..600000 内的整数。只用 `id: fortisloop`（不要顶层 `name`）；配置重载未启用时重启 DSH。 |
+| 状态 `unverified`，代码 `timeout` | 验收子 Agent 没有在运行截止时间内完成。如果适合你的提供方与工具，可在 1–600000 范围内增大 `timeoutMs`（默认 120000），然后用新轮次重试。 |
+| 状态 `unverified`，代码 `request-failed` | 检查配置档案是否挂载了带 `spawn` provider 的可选 `subagents` 服务，以及会话当前预设/模型路由与共享 LLM 服务是否可用。`invalid-json`、`invalid-verdict`、`invalid-references` 等代码表示子 Agent 的结论无法使用；原始轮次已被放行。新轮次会开始新预算。 |
+| 状态 `blocked` | 查看回复行或日志中的 `detail`。它说明用户需要提供的条件、凭据或权限。插件没有把本轮标记为通过。 |
+| 状态 `not-passed` | 最后一个可用的验收轮次仍发现缺口。查看 `detail` 并解决；必要时新开一轮。插件不会在原轮次发起第 9 轮验收或第 8 次引导。 |
+| 配置修改未生效或激活失败 | 配置档案补丁必须是顶层 YAML 列表；替换/合并 `[]`，不要在它后面追加。保存为不带 BOM 的 UTF-8。检查 `enabled` 是布尔值、`timeoutMs` 是 1..600000 内的整数（默认 120000）。只用 `id: fortisloop`（不要顶层 `name`）；配置重载未启用时重启 DSH。 |
 | `pnpm docs:render` 或贡献者检查失败 | 这些是开发命令，不是运行时要求。它们需要检测到 Chrome 或 Edge 可执行文件（或 `PUPPETEER_EXECUTABLE_PATH`）以及已构建的 docs/assets；见[贡献指南](../CONTRIBUTING.zh-CN.md#tests-and-checks)。 |
 | 想永久恢复原始行为 | 设置 `enabled: false`（保留代码）或卸载 bundle。见[关闭方式](../README.zh-CN.md#disable)与[卸载](#uninstall)。 |
 
 ## <a id="uninstall"></a>卸载
 
-要立即停用插件，在配置档案补丁中设置 `enabled: false`，或在 **Plugins** 中关闭 bundle。这样会保留已安装的包，不再进行证据收集、验收或引导。
+要立即停用插件，在配置档案补丁中设置 `enabled: false`，或在 **Plugins** 中关闭 bundle。这样会保留已安装的包，不再收集证据、启动验收子 Agent 或发送引导。
 
 要移除包，请使用 **Plugins → Uninstall**，或运行：
 
@@ -155,4 +162,4 @@ FortisLoop turn=2 state=unverified code=timeout session=cart-session
 dsh plugin --profile <name> remove dsh-fortisloop
 ```
 
-然后重启 DSH。这会从该配置档案移除依赖与 bundle 选择；用 `dsh --profile <name> --dump-config` 确认其中不再列出 `id: fortisloop`。如果配置档案补丁里还保留 `fortisloop` 的覆盖条目，请删除该列表项，避免它指向已经消失的行。插件没有自己的落盘状态；进程重启或卸载后状态即丢失。卸载不会删除 DSH 已经写入的对话历史、会话数据或日志，也不会撤销主 Agent 在工作期间所做的修改。
+然后重启 DSH。这会从该配置档案移除依赖与 bundle 选择；用 `dsh --profile <name> --dump-config` 确认其中不再列出 `id: fortisloop`。如果配置档案补丁里还保留 `fortisloop` 的覆盖条目，请删除该列表项，避免它指向已经消失的行。插件没有自己的落盘状态；进程重启或卸载后，最新状态、历史与活动即丢失。卸载不会删除 DSH 已经写入的对话历史、会话数据或日志，也不会撤销主 Agent 在工作期间所做的修改。

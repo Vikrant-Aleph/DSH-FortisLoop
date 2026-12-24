@@ -10,12 +10,14 @@
 import { buildEvidenceSnapshot, isTruncatedTurn } from './evidence.js'
 import { renderSteerMessage } from './steer.js'
 import type {
+  ActivityReporter,
   EventLike,
   EvidenceSnapshot,
   FinalToolOutcome,
   LogEntry,
   PublicStatus,
   ReviewPhase,
+  StatusActivity,
   TestSummary,
   UnverifiedCode,
   VerifyResult,
@@ -29,6 +31,8 @@ export const MAX_REVIEWS_PER_TASK = 8
 export const MAX_STEERS_PER_TASK = MAX_REVIEWS_PER_TASK - 1
 /** In-memory history bound for per-turn reply rows in one session. */
 export const MAX_RETAINED_STATUSES_PER_SESSION = 32
+/** Most concrete activity rows shown under one reviewing/remediating group. */
+export const MAX_STATUS_ACTIVITIES = 64
 const IN_PROGRESS: readonly ReviewPhase[] = ['reviewing', 'remediating']
 
 export interface TurnStoppingInput {
@@ -40,8 +44,13 @@ export interface TurnStoppingInput {
   /** False for subagents, side conversations, and other non-main sessions. */
   eligible: boolean
   outcomes?: ReadonlyMap<string, FinalToolOutcome> | undefined
-  verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, timeoutMs: number) => Promise<VerifyResult>
-  steer: (text: string) => void
+  verify: (
+    snapshot: EvidenceSnapshot,
+    signal: AbortSignal,
+    timeoutMs: number,
+    report: ActivityReporter,
+  ) => Promise<VerifyResult>
+  steer: (text: string, report: ActivityReporter) => void
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
   isCurrent?: (() => boolean) | undefined
 }
@@ -64,12 +73,14 @@ interface TaskState {
 
 /**
  * State is isolated by session and turn. A bounded history of per-turn public
- * statuses is retained per session for the in-reply rows; in-progress statuses
- * clear at turn end, and all statuses clear on session disposal or unload.
+ * status transitions is retained per session for the in-reply rows. Latest
+ * in-progress statuses clear at turn end, while the published transitions stay
+ * in their turn's history; all state clears on session disposal or unload.
  */
 export class FortisLoopController {
   private readonly tasks = new Map<string, Map<number, TaskState>>()
   private readonly statuses = new Map<string, Map<number, PublicStatus>>()
+  private readonly histories = new Map<string, Map<number, PublicStatus[]>>()
   private disposed = false
 
   constructor(private readonly deps: ControllerDeps) {}
@@ -87,6 +98,27 @@ export class FortisLoopController {
       if (latest === undefined || status.turn > latest.turn) latest = status
     }
     return latest === undefined ? null : { ...latest }
+  }
+
+  /**
+   * Every published status transition for one turn, oldest first. When `turn`
+   * is omitted, return the highest-turn history so the route keeps a compatible
+   * "latest turn" fallback.
+   */
+  historyFor(sessionId: string, turn?: number): PublicStatus[] {
+    const sessionHistories = this.histories.get(sessionId)
+    if (sessionHistories === undefined) return []
+    let selected: readonly PublicStatus[] | undefined
+    if (turn !== undefined) {
+      selected = sessionHistories.get(turn)
+    } else {
+      let latestTurn: number | undefined
+      for (const candidate of sessionHistories.keys()) {
+        if (latestTurn === undefined || candidate > latestTurn) latestTurn = candidate
+      }
+      selected = latestTurn === undefined ? undefined : sessionHistories.get(latestTurn)
+    }
+    return selected === undefined ? [] : selected.map((status) => ({ ...status }))
   }
 
   /**
@@ -139,12 +171,16 @@ export class FortisLoopController {
     state.inFlight = true
     state.phase = 'reviewing'
     state.reviewCount += 1
-    this.publishStatus(input.sessionId, 'reviewing', input.turn)
+    const activities: StatusActivity[] = []
+    const report = (activity: StatusActivity): void => {
+      if (activities.length < MAX_STATUS_ACTIVITIES) activities.push({ ...activity })
+    }
+    this.publishStatus(input.sessionId, 'reviewing', input.turn, {}, activities)
 
     const verifySignal = AbortSignal.any([input.signal, state.abort.signal])
     let result: VerifyResult
     try {
-      result = await input.verify(snapshot, verifySignal, this.deps.config.timeoutMs)
+      result = await input.verify(snapshot, verifySignal, this.deps.config.timeoutMs, report)
     } catch {
       result =
         verifySignal.aborted || state.invalidated
@@ -196,15 +232,25 @@ export class FortisLoopController {
       return
     }
 
+    const repairActivities: StatusActivity[] = []
+    const reportRepair = (activity: StatusActivity): void => {
+      if (repairActivities.length < MAX_STATUS_ACTIVITIES) repairActivities.push({ ...activity })
+    }
     try {
-      input.steer(renderSteerMessage(verdict, snapshot.language))
+      input.steer(renderSteerMessage(verdict, snapshot.language), reportRepair)
     } catch {
       this.finishUnverified(input.sessionId, state, 'steer-failed')
       return
     }
     state.steerCount += 1
     state.phase = 'remediating'
-    this.publishStatus(input.sessionId, 'remediating', state.turn, { detail: verdictDetail(verdict) })
+    this.publishStatus(
+      input.sessionId,
+      'remediating',
+      state.turn,
+      { detail: verdictDetail(verdict) },
+      repairActivities,
+    )
   }
 
   private finishUnverified(sessionId: string, state: TaskState, code: UnverifiedCode): void {
@@ -233,12 +279,14 @@ export class FortisLoopController {
     state: ReviewPhase,
     turn: number,
     extras: { tests?: TestSummary; code?: UnverifiedCode; detail?: string } = {},
+    activities?: readonly StatusActivity[],
   ): void {
     const status: PublicStatus = {
       state,
       turn,
       ...(extras.tests === undefined ? {} : { tests: extras.tests }),
       ...(extras.detail === undefined ? {} : { detail: extras.detail }),
+      ...(activities === undefined ? {} : { activities }),
     }
     let sessionStatuses = this.statuses.get(sessionId)
     if (sessionStatuses === undefined) {
@@ -246,9 +294,18 @@ export class FortisLoopController {
       this.statuses.set(sessionId, sessionStatuses)
     }
     sessionStatuses.set(turn, status)
-    while (sessionStatuses.size > MAX_RETAINED_STATUSES_PER_SESSION) {
-      const oldest = sessionStatuses.keys().next().value
+    let sessionHistories = this.histories.get(sessionId)
+    if (sessionHistories === undefined) {
+      sessionHistories = new Map()
+      this.histories.set(sessionId, sessionHistories)
+    }
+    const history = sessionHistories.get(turn)
+    if (history === undefined) sessionHistories.set(turn, [{ ...status }])
+    else history.push({ ...status })
+    while (sessionHistories.size > MAX_RETAINED_STATUSES_PER_SESSION) {
+      const oldest = sessionHistories.keys().next().value
       if (oldest === undefined) break
+      sessionHistories.delete(oldest)
       sessionStatuses.delete(oldest)
     }
     this.deps.log?.({
@@ -322,6 +379,7 @@ export class FortisLoopController {
       this.tasks.delete(sessionId)
     }
     this.statuses.delete(sessionId)
+    this.histories.delete(sessionId)
   }
 
   /** Plugin unload: cancel every in-flight request, clear all task and status state. */
@@ -329,5 +387,6 @@ export class FortisLoopController {
     this.disposed = true
     for (const sessionId of [...this.tasks.keys()]) this.handleSessionDisposed(sessionId)
     this.statuses.clear()
+    this.histories.clear()
   }
 }

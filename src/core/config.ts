@@ -1,7 +1,7 @@
 /** Defaults and defensive normalisation for the plugin's two configuration fields. */
 
 export const DEFAULT_ENABLED = true
-export const DEFAULT_TIMEOUT_MS = 15_000
+export const DEFAULT_TIMEOUT_MS = 120_000
 export const MIN_TIMEOUT_MS = 1
 export const MAX_TIMEOUT_MS = 600_000
 

@@ -13,15 +13,15 @@
 
 ### 新增
 
-- 在正常的、由真实用户发起的主 Agent 轮次即将结束时执行独立验收：沿当前路由发起一次无工具的 LLM 请求，使用独立指令和经过长度限制、脱敏的证据快照。
+- 在正常的、由真实用户发起的主 Agent 轮次即将结束时，独立验收交由一个全新的独立进程内子 Agent 执行：它通过可选的 `subagents` 服务及其 `spawn` provider 启动，拥有独立上下文、以主 Agent 为父级、向调用方交付结果，使用只读的验收 Agent 提示词并继承工具，输入是经过长度限制、脱敏的证据快照。原先单次无工具的 LLM 请求（temperature 0、maxTokens 1024）不再是 Host 验收器。没有回退路径：缺少子 Agent 服务或 provider 时，验收会以 `unverified`（代码 `request-failed`）结束，而原始轮次继续。
 - 严格校验四字段结论（`verdict`、`reason`、`evidenceIds`、`missing`），并核对引用编号确实来自本轮已有证据。
 - 确定性的测试证据门槛：用户要求测试时，只有最新一次被识别为修改的操作之后通过的测试记录才能支持 `pass`；过期、失败或相互矛盾的测试证据不能作为通过依据。
 - 在结论为 `revise` 时持续修复与复验：主 Agent 会收到一条带来源标记、仅含经校验缺口的引导消息，随后再次接受验收。每个任务最多进行八次验收（首次验收计入其中），最多七次缺口引导；第八次验收仍为 `revise` 时以未通过结束，`blocked` 与 `unverified` 仍是终止结果。
 - 区分通过、修复中、未通过、受阻与未验证等结果。超时、无效响应和请求失败会放行原始流程，不会标记为通过。
 - 接入停止前事件，跳过子 Agent、被截断的轮次、取消以及重复的停止事件；出现新用户输入、轮次结束、会话销毁或插件卸载后丢弃过期结果。
-- Web 界面在已完成的助手回复内以一条弱化的过程摘要样式行展示验收状态：使用 `conversation.chat.turnTail` 槽位（id `fortisloop-status`，order 90），文本格式为 `FortisLoop · <label> [· <detail>]`。修复状态标签为 `正在修复 · 已请求补充证据`，英文对应为 `Remediating · gaps sent to the agent`。默认可见的无头日志行仍会报告简洁的验收结果。
-- Host 在内存中按轮次保存状态，每个会话最多保留最近 32 条。状态路由 `/api/fortisloop.status?sessionId=<id>&turn=<n>` 返回该轮的状态（省略 `turn` 时返回最高轮次）；客户端在每个已完成的轮次行只获取一次状态，不进行轮询，较早的已完成回复行在后续轮次中仍保留各自的状态。会话销毁或插件卸载时状态全部清除，重启后丢失。
-- 配置项 `enabled`（默认 `true`）与 `timeoutMs`（默认 `15000`，范围 `1`–`600000`）。
+- Web 客户端同时注册 `conversation.chat.node`（key `fortisloop-status`）与 `conversation.chat.turnTail`（id `fortisloop-status`，order 90），并在 `FortisLoop` 前不显示品牌图标。轮次打开期间，自定义 Chat 节点渲染实时状态历史，每 800 毫秒轮询一次状态，不附加 live-region 语义。轮次结束时该节点隐藏，同一份完整的内存历史通过内置的 `conversation.chat.turnTail` 列表条目只读取一次，并使用相同的可折叠分组。带活动记录的 `reviewing` 与 `remediating` 行是可折叠按钮，含 chevron、`aria-expanded`，默认折叠，交互方式与 DSH 过程摘要一致；嵌套子行展示这些真实动作，例如思考、读取、运行命令等。修复状态标签仍为 `正在修复 · 已请求补充证据`（英文：`Remediating · gaps sent to the agent`）。由于 `turnTail` 条目不计入 `lastContent`，原生的回复分支、fork 与操作栏保持可用。原生 DSH 过程摘要仍会同时展示主 Agent 的修复动作，默认可见的无头日志行也会报告简洁的验收结果。
+- Host 在内存中保存状态历史，每个会话最多保留最近 32 个轮次；会话销毁或插件卸载时清除，重启后丢失。`GET /api/fortisloop.status?sessionId=<id>&turn=<n>` 返回该轮的 `{status, history}`（省略 `turn` 时选择最高轮次）。每次发布的 `reviewing`、`remediating` 与最终状态转换都保留在历史中。历史条目在 `reviewing` 与 `remediating` 状态下可携带可选的 `activities`：前者记录全新验收子 Agent 的真实动作，后者记录主 Agent 在引导后的真实动作；每组最多 64 行，并压缩为脱敏的单行摘要，每条不超过 180 个字符。
+- 配置项 `enabled`（默认 `true`）与 `timeoutMs`（默认 `120000`，范围 `1`–`600000`）；`timeoutMs` 限定一次验收子 Agent 运行的时长。
 - 发现元数据、包图标与原创双语 Logo。
 - 英文与简体中文的 README、使用、架构和贡献文档，包含两张流程图。
 - CI 校验与由标签触发的 GitHub Release 自动化：严格的 SemVer 标签校验、从本更新日志提取的双语同步发布说明、带 SHA-256 校验的发行资产，以及可安全重跑的发布流程。

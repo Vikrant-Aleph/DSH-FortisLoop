@@ -15,6 +15,27 @@ export type TestOutcome = 'passed' | 'failed' | 'unknown'
 /** The short test summary the in-reply status row and log line may carry. */
 export type TestSummary = 'verified' | 'not-required'
 
+/** Kind of one concrete action shown under a verification or repair group row. */
+export type StatusActivityKind =
+  | 'thinking'
+  | 'read'
+  | 'search'
+  | 'edit'
+  | 'write'
+  | 'commands'
+  | 'webSearch'
+  | 'webFetch'
+  | 'subagents'
+  | 'tools'
+
+/** One bounded, non-sensitive activity summary for an expandable status group. */
+export interface StatusActivity {
+  kind: StatusActivityKind
+  text: string
+}
+
+export type ActivityReporter = (activity: StatusActivity) => void
+
 export type UnverifiedCode =
   | 'timeout'
   | 'request-failed'
@@ -90,6 +111,8 @@ export interface PublicStatus {
   tests?: TestSummary
   /** Bounded, redacted, one-line verdict summary for blocked/revise/not-passed. */
   detail?: string
+  /** Concrete actions collected under an in-progress reviewing/remediating group. */
+  activities?: readonly StatusActivity[]
 }
 
 export type ReviewOutcome =

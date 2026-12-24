@@ -2,7 +2,7 @@
 
 [English](CONTRIBUTING.md) | 简体中文
 
-DSH-FortisLoop 为 DeepSeek Harness Agent Loop 增加一次独立完成度核对。贡献应保持这个范围：默认循环、模型设置、工具权限、审批、沙箱与 `/goal` 都不改动；插件不增加另一个 Agent 或 `AgentFactory`、自动规划、记忆、模型路由、子 Agent 编排、仪表盘或额外服务。受检的 Host 版本只有 DSH `0.3.0-rc.5`。
+DSH-FortisLoop 为 DeepSeek Harness Agent Loop 增加一次独立完成度核对。贡献应保持这个范围：默认循环、模型设置、工具权限、审批、沙箱与 `/goal` 都不改动；插件不增加另一个主 Agent 或 `AgentFactory`、自动规划、记忆、模型路由、通用子 Agent 编排、仪表盘或额外服务。每个验收轮次会通过配置档案可选的 `subagents` 服务及其 `spawn` provider 启动一个新的验收子 Agent；该子 Agent 继承父 Agent 的预设、模型路由与工具，提示词限制它只做只读查看与非修改性检查。受检的 Host 版本只有 DSH `0.3.0-rc.5`。
 
 仓库中所有面向用户与贡献者的文档都维护英文与简体中文两个版本。代码与文档不一致时，请在同一项改动中修正不一致，不要把文档落下。
 
@@ -47,9 +47,9 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/index.ts` | 薄 Host 适配层：监听器、一次 `ctx.llm.stream` 请求、`agent.steer()`、可选状态 Fetch 路由与状态日志格式。 |
-| `src/core/` | 与 Host 无关的配置、控制器、证据快照、提示、严格结论解析、测试门槛、引导渲染、脱敏与文本辅助。 |
-| `client/client.js` | 注册在 `conversation.chat.turnTail` 的 Web 回复内状态行（ID `fortisloop-status`，order 90）；行挂载时为该已完成轮次获取一次状态。`package.json` 的 `dsh.client.inject` 只为激活顺序指定 `@deepseek-ai/dsh-client-ui-chat`。 |
+| `src/index.ts` | 薄 Host 适配层：监听器、通过可选 `subagents`（`spawn` provider）调用 `startActivation` 启动新的验收子 Agent、采集子 Agent 与修复活动、`agent.steer()`、可选状态历史 Fetch 路由与状态日志格式。 |
+| `src/core/` | 与 Host 无关的配置、控制器、证据快照、验收提示、严格结论解析、测试门槛、引导渲染、活动提取、脱敏与文本辅助。 |
+| `client/client.js` | Web 实时自定义 Chat 节点（kind `fortisloop-status`）与带键的 `conversation.chat.node` 渲染器；打开时每 800 ms 读取 `{status, history}`。`turn/end` 时 `buildViewNode` 把 visibility 设为 hidden（节点保持注册），由 `conversation.chat.turnTail` 条目（ID `fortisloop-status`，order 90）为已完成回复读取保留历史一次。两者使用同一可展开组件。运行时注入 `slots`、`locale`、`uiConversation`；`dsh.client.inject` 保持 `["@deepseek-ai/dsh-client-ui-chat"]`。 |
 | `cordis.patch.yml` | 插入 `fortisloop` 行，`name` 为 `dsh-fortisloop`，`config: {}`。 |
 | `locale/en.json`、`locale/zh.json` | Plugin Manager 展示元数据：标题、固定描述、本地化 `meta.detail`。 |
 | `assets/fortisloop.svg`、`icon.svg` | 原创双语 Logo 与包图标。两者都是手写 SVG，不含文字、字体、脚本或远程引用。 |
@@ -62,15 +62,15 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 
 ## <a id="tests-and-checks"></a>测试与检查
 
-默认测试套件不需要真实模型、API 密钥或在线推理。宿主测试使用官方 DSH Agent Loop testkit、脚本化的假 `LlmAdapter` 与本地测试工具；它们从打包后的 tarball 导入生产插件。发布测试使用注入的假 `gh` 运行器。不要把模型提供方、GitHub 或 npm 放进默认路径。
+默认测试套件不需要真实模型、API 密钥或在线推理。宿主测试使用官方 DSH Agent Loop testkit、脚本化的假 `LlmAdapter` 与本地测试工具，并从打包后的 tarball 导入生产插件。六个宿主测试既覆盖通过已安装的 `@deepseek-ai/dsh-subagent` 与 `@deepseek-ai/dsh-subagent-spawn-in-process` devDependencies 运行的真实进程内 `spawn` 激活（子 LLM/工具路径由脚本控制），也覆盖用于脚本化结论的确定性假 `subagents` 服务场景。发布测试使用注入的假 `gh` 运行器。不要把模型提供方、GitHub 或 npm 放进默认路径。
 
 | 分层 | 位置 | 验证什么 |
 | --- | --- | --- |
-| 单元 | `tests/unit/` | 配置默认值与校验、证据归类与测试门槛、严格结论解析与门槛覆盖、流/错误处理、控制器预算、取消与去重、按轮次保留至多 32 条状态与精确轮次查询、脱敏、文本边界、引导文案。 |
+| 单元 | `tests/unit/` | 配置默认值（含 `timeoutMs: 120000`）与校验、证据归类与测试门槛、严格结论解析与门槛覆盖、子 Agent 结果处理、控制器预算、取消与去重、逐轮最新状态与有序历史（每会话至多 32 轮）、活动提取及其 64 行/180 字符上限、脱敏、文本边界、引导文案。 |
 | 集成 | `tests/integration/` | 与 Host 无关的核心决策流程（首次通过、缺证修复、复验通过/失败、受阻、纯分析、过期/矛盾证据、伪造引用、超时、取消与销毁），使用可控时钟与请求计数。 |
-| 宿主 | `tests/host/` | 通过 `@deepseek-ai/dsh-agent-loop-testkit` 的真实 DSH 运行时：默认配置、购物车轮次、预算内的修复循环（最多八次验收与七条引导）、同轮继续、按轮次保留的状态与精确轮次状态路由、无递归、首次通过只验收一次，以及显式关闭后的原始行为。导入的是已构建的 tarball，而不只是 `src/`。 |
+| 宿主 | `tests/host/` | 通过真实 DSH 运行时（`@deepseek-ai/dsh-agent-loop-testkit`，导入构建后的 tarball）运行六个测试。一个测试使用已安装的 `@deepseek-ai/dsh-subagent` 与 `@deepseek-ai/dsh-subagent-spawn-in-process` devDependencies 启动真实进程内 `spawn` 激活，子 LLM/工具路径由脚本控制，验证验收组采集到子 Agent 的 `pwsh` 活动、修复组采集到主 Agent 的 `pnpm test`。其他场景使用确定性的假 `spawn` 子 Agent 服务来脚本化结论，包括用 `withoutSubagents` 证明 `unverified`/`request-failed`。覆盖预算内循环（最多八次验收子 Agent 运行与七条引导）、同轮继续、带采集活动的逐轮状态历史与精确轮次路由、无递归、首次通过只验收一次、显式关闭、新鲜度谓词以及清理等待。 |
 | 发布 | `tests/release/` | 更新日志提取（精确版本、CRLF、代码围栏、中文、缺失/重复小节）、发布说明组合、标签与包版本校验、使用假 `gh` 的幂等/冲突发布、工作流结构、打包校验。 |
-| 文档 | `tests/docs/` | 双语配对与内容同步、README 开篇顺序、恰好两个 Mermaid 块且标签随语言、Logo 引用与 SVG 合法性、相对链接、品牌/版本/徽章规则、回复内状态行事实、旧界面措辞扫描，以及渲染器的提取/校验辅助。 |
+| 文档 | `tests/docs/` | 双语配对与内容同步、README 开篇顺序、恰好两个 Mermaid 块且标签随语言、Logo 引用与 SVG 合法性、相对链接、品牌/版本/徽章规则、验收子 Agent 与状态历史事实、旧验收器/界面措辞扫描，以及渲染器的提取/校验辅助。 |
 | 发布说明覆盖率 | `pnpm test:coverage` | 对 `src/core/**/*.ts`（不含 `src/core/types.ts`）与 `scripts/release-lib.mjs` 应用至少 90% 的行与分支阈值。文档测试与宿主测试分别运行，不在覆盖率目标集合内。 |
 
 `pnpm test:docs` 是快速的结构测试。`pnpm docs:render` 是实际渲染门槛，也是 `pnpm verify` 与两个工作流的组成部分：它从每份 README 提取两个 `mermaid` 围栏块，使用 `@mermaid-js/mermaid-cli` 通过无头 Chrome/Edge 逐个渲染，断言 PNG 非空且签名与尺寸有效，并清理临时文件。浏览器优先取 `PUPPETEER_EXECUTABLE_PATH`，然后检测 Windows Edge/Chrome、macOS 与 Linux 的常见路径，例如 `/usr/bin/google-chrome`。机器上没有这些浏览器时，`pnpm docs:render` 会明确失败；`pnpm test:docs` 仍可运行。可选预览写入被忽略的 `docs/previews/`（或通过 CLI 参数指定任意目录）；不要提交生成的 PNG。
@@ -79,11 +79,11 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 
 ## 测试分层
 
-- **单元**测试守住核心契约：严格四字段结论、真实证据 ID、每轮最多 8 次验收请求与 7 条引导、预算内反复反馈缺口、第八次 `revise` 以 `not-passed` 结束、`pass`/`blocked`/未验证为终态、按轮次保留至多 32 条状态与精确轮次查询、最新被识别修改之前的旧测试不算通过、受限且脱敏的证据。使用可控时钟与假流；超时测试不要真的等待。
+- **单元**测试守住核心契约：严格四字段结论、真实证据 ID、每轮最多 8 次验收子 Agent 运行（验收轮次）与 7 条引导、预算内反复反馈缺口、第八轮 `revise` 以 `not-passed` 结束、`pass`/`blocked`/未验证为终态、逐轮最新状态加有序历史（每会话至多 32 轮）、活动提取及 64 行/180 字符上限、`timeoutMs: 120000` 默认值、最新被识别修改之前的旧测试不算通过、受限且脱敏的证据。使用可控时钟与假子 Agent 结果；超时测试不要真的等待。
 - **集成**测试用假件通过控制器走决策与生命周期流程：并发会话、重复停止事件、用户打断与新消息、轮次结束、会话销毁、卸载清理、预算耗尽、纯分析、受阻与未验证代码。汇报时与真实宿主层分开。
-- **宿主**测试是真实 DeepSeek Harness 集成：官方 testkit 挂载生产 Agent Loop 与服务；插件来自打包后的 tarball；脚本化假模型和本地工具替代在线推理。它们必须端到端运行购物车流程，覆盖反复缺口反馈与预算边界（包括到达上限时的 not-passed）、同轮继续、按轮次保留的状态与精确轮次状态路由、无递归，以及关闭后的原始行为。不要把这类测试称为“真实模型提供方”或“远端”运行。
+- **宿主**测试是真实 DeepSeek Harness 集成：官方 testkit 挂载生产 Agent Loop 与服务；插件来自打包后的 tarball；脚本化假模型/工具与脚本化的子 LLM/工具路径替代在线推理。六项测试既覆盖通过已安装的 `@deepseek-ai/dsh-subagent` 与 `@deepseek-ai/dsh-subagent-spawn-in-process` devDependencies 运行的真实进程内 `spawn` 激活，也覆盖用于脚本化结论的确定性假 `subagents` 服务场景。真实激活测试验证验收组采集到子 Agent 的 `pwsh` 工具活动，修复组采集到主 Agent 的 `pnpm test`。场景覆盖反复缺口反馈与预算边界（包括到达上限时的 `not-passed`）、同轮继续、带采集活动的逐轮状态历史与精确轮次状态路由、无递归、关闭后的原始行为，以及 `withoutSubagents` 返回 `unverified`/`request-failed` 且无回退。它们还校验新鲜度谓词（只容许因启动验收器而新追加的 `subagent/catalog` 事实）以及超时/取消后等待 `dispose()` 最多一秒。不要把这类测试称为“真实模型提供方”或“远端”运行。
 - **发布**测试让发布保持失败即关闭：校验失败绝不调用 `gh`；已存在且内容完全一致的完整 Release 会跳过；草稿、残缺 Release、额外资产、错误的说明/标题/预发布标志或校验和不匹配都算冲突，绝不覆盖。发布说明只从匹配版本的小节逐字提取。所有 GitHub 行为都在本地用假运行器验证。
-- **文档**测试保护 README 与本指南中的契约：双语配对、固定的开篇文案与标语、Logo、每份 README 恰好两张语言对应的 Mermaid 流程图、参数与命令、八次验收/七条引导的预算与旧的单轮说法的缺席、回复内状态行事实、旧界面与周期性刷新措辞的缺席、资产命名、版本声明，以及不虚构远端 URL 或 CI 徽章。`pnpm docs:render` 提供实际渲染证据；仅通过结构测试不算渲染成功。
+- **文档**测试保护 README 与本指南中的契约：双语配对、固定的开篇文案与标语、Logo、每份 README 恰好两张语言对应的 Mermaid 流程图、参数与命令、八轮验收/七条引导的预算与旧的单轮说法的缺席、验收子 Agent 与状态历史事实（含 `timeoutMs: 120000` 默认值与 `{status, history}` 路由）、旧验收器/界面措辞的缺席、资产命名、版本声明，以及不虚构远端 URL 或 CI 徽章。`pnpm docs:render` 提供实际渲染证据；仅通过结构测试不算渲染成功。
 
 覆盖率阈值针对核心决策与发布提取模块，不针对文档或全部脚本。不要降低阈值，也不要用凑数的断言达标；为新分支补真实断言。`tests/.tmp` 与 `coverage/` 是生成物并被忽略。
 
@@ -98,7 +98,7 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 - [docs/DETAIL.md](docs/DETAIL.md) ↔ [docs/DETAIL.zh-CN.md](docs/DETAIL.zh-CN.md)
 - [CHANGELOG.md](CHANGELOG.md) ↔ [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)（由发布负责人维护；修改前先协调）
 
-每一对文件顶部都有指向另一份文件的语言切换，并以英文作为首选页面。两种语言要保持相同的标题数量与顺序、命令、配置默认值（`enabled: true`、`timeoutMs: 15000`、整数 1..600000）、版本固定（Node `^24.22.3 || >=26.13.1`、pnpm `11.28.5`、DSH `0.3.0-rc.5`）、示例与限制。不要翻译产品标识：`DSH-FortisLoop` 是全名与一级标题；`FortisLoop` 是品牌简称；`dsh-fortisloop` 是小写的包名/安装名/锁文件/工作流名称；发布标题是 `DSH-FortisLoop vX.Y.Z`；资产是 `dsh-fortisloop-X.Y.Z.tgz` 与 `dsh-fortisloop-X.Y.Z.tgz.sha256`。英文主标语为 “A stronger, more dependable Agent Loop.”，中文主标语为 “为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。”。开篇简介段落与 locale 元数据描述要在两种语言中同步；它们现在描述每轮最多八次验收和七条缺口引导的预算，取代任务书原来的单轮措辞。
+每一对文件顶部都有指向另一份文件的语言切换，并以英文作为首选页面。两种语言要保持相同的标题数量与顺序、命令、配置默认值（`enabled: true`、`timeoutMs: 120000`、整数 1..600000）、版本固定（Node `^24.22.3 || >=26.13.1`、pnpm `11.28.5`、DSH `0.3.0-rc.5`）、示例与限制。不要翻译产品标识：`DSH-FortisLoop` 是全名与一级标题；`FortisLoop` 是品牌简称；`dsh-fortisloop` 是小写的包名/安装名/锁文件/工作流名称；发布标题是 `DSH-FortisLoop vX.Y.Z`；资产是 `dsh-fortisloop-X.Y.Z.tgz` 与 `dsh-fortisloop-X.Y.Z.tgz.sha256`。英文主标语为 “A stronger, more dependable Agent Loop.”，中文主标语为 “为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。”。开篇简介段落与 locale 元数据描述要在两种语言中同步；它们现在描述每轮最多八次验收和七条缺口引导的预算，取代任务书原来的单轮措辞。
 
 测试会执行的 README 规则：
 
@@ -107,8 +107,8 @@ Host 相关调用保留在适配层，判断保留在 `src/core/`。不要修改
 3. 安装部分给出已验证的环境、可复现的本地构建与安装路径、重启说明、如何确认生效、费用提示，以及关闭方式的页内链接。插件尚未发布到 npm，v0.1.0 未发布；不要写仓库安装来源。
 4. “安装前后发生了什么”先用一句话点题，再依次给出恰好两个独立的 `mermaid` 块：默认 DSH 循环与加载插件后的循环。README 中不存在其他 Mermaid 块。保留节点、形状、方向、翻译后的标签与图注，以及配色：`#EFF6FF` 基础节点、`#E2F9F1` 验环节点、只有修复节点使用琥珀色 `#FFF5E3`、终态节点 `#F5F8FB`。两张图使用相同布局、字体处理与连线风格；缺口反馈始终回到同一个主 Agent。图注要如实说明预算内的循环（一次初始验收加上最多七次复验，共八次验收），以及未验证即放行。不要暗示缺口只会反馈一轮。
 5. 图后依次是明确标注为示意的购物车前后对照、精简配置表、关闭、费用与隐私、FAQ、双语文档导航。示例必须说明是示意，不能暗示默认 DSH 总会漏测。
-6. 命令与路径要能在已验证的 PowerShell 环境复制运行，同时给出 POSIX 的 tarball 写法；不要虚构 GitHub 仓库 URL 或已发布包的说法。Headless 日志示例与界面文案必须匹配 `src/index.ts` 与 `client/client.js`：状态为 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked`、`unverified`；通过时 `tests=verified|not-required`；未验证时 `code=…`；正在修复、未通过、受阻时带 JSON 加引号、200 字符上限、脱敏的 `detail`。中文界面标签为 `正在修复 · 已请求补充证据`（中文用户文档统一用“修复”，英文可保留 `remediating` 状态代码的 remediation 词汇）。
-7. Web 状态要描述为注册在 `conversation.chat.turnTail`（槽位 ID `fortisloop-status`，order 90）的一行弱化回复内状态，位于已完成的助手回复内、回复操作图标之前，并且只在该轮获取一次。该行显示终态结果；`reviewing` 与 `remediating` 是只写入日志的瞬态。逐轮状态按轮次保存在内存中，每个会话最多保留最近 32 条；未完成状态在轮次结束时清除，终态在后续轮次开始后保留，会话销毁或插件卸载时全部清除，重启后丢失。精确轮次路由为 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>`，省略 `turn` 时兼容回退到轮次号最高的状态；无效查询返回 `status: null`，响应需要认证所有者连接并带 `cache-control: no-store`。不要重新引入旧界面描述、胶囊或圆点样式，或周期性刷新措辞。
+6. 命令与路径要能在已验证的 PowerShell 环境复制运行，同时给出 POSIX 的 tarball 写法；不要虚构 GitHub 仓库 URL 或已发布包的说法。Headless 日志示例与界面文案必须匹配 `src/index.ts` 与 `client/client.js`：状态为 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked`、`unverified`；通过时 `tests=verified|not-required`；未验证时 `code=…`；正在修复、未通过、受阻时带 JSON 加引号、200 字符上限、脱敏的 `detail`。中文界面标签为 `正在修复 · 已请求补充证据`（中文用户文档统一用“修复”，英文可保留 `remediating` 状态代码的 remediation 词汇）。`timeoutMs` 默认 `120000`，限定一次完整验收子 Agent 运行。
+7. Web 界面在轮次打开时由自定义 Conversation 节点（kind `fortisloop-status`，`target: 'chat'`）实时渲染状态历史；`turn/end` 时 `buildViewNode` 保持相同 key、id、location 与 anchor 但把 `visibility` 设为 `'hidden'`，隐藏节点保持注册；DSH 会把隐藏节点从可见 Chat 顺序中排除，因此 lastContent 与回复操作栏逻辑不受影响。内置 `conversation.chat.turnTail` 槽位中的第二个注册（ID `fortisloop-status`，order 90）读取一次并为已完成回复渲染相同的历史。自定义节点使用带键的 `conversation.chat.node` 渲染器；运行时注入 `['slots', 'locale', 'uiConversation']`，`dsh.client.inject` 恰好为 `["@deepseek-ai/dsh-client-ui-chat"]`。`turnTail` 被排除在 DSH 的 last-content 计算之外，因此回复操作图标仍保持正常。行按从旧到新显示该轮所有已发布转换，并在完成后保留，包括实时的 `reviewing` 与 `remediating`；普通行是没有图标或 Logo 的弱化文本；带合法非空 `activities` 的行是带 chevron 与 `aria-expanded` 的默认折叠按钮，展开后显示缩进的本地化活动子行；没有 live-region role 或 `aria-live`。轮次打开时立即获取 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>` 并每 800 ms 刷新；已关闭轮次的尾部条目只读取一次且不启动计时器。响应为 `{status, history}`，`turn` 可省略以回退到最高轮次，无效查询返回 `{status: null, history: []}`，需要认证所有者连接并带 `cache-control: no-store`。历史记录可带 `activities`，共十种 kind（`thinking`、`read`、`search`、`edit`、`write`、`commands`、`webSearch`、`webFetch`、`subagents`、`tools`）：脱敏、单行、最多 180 字符，不含完整工具输出，每组最多 64 行。验收组子行是新的验收子 Agent 的动作，不是主 Agent 的动作；修复组子行是主 Agent 引导后的真实动作；原生 DSH 过程摘要也可能显示这些动作，两边都展开时可能重复。Host 通过按子会话 ID 过滤的 `session/event` 订阅跟随验收子 Agent 的真实事件，并在 `agents.get(childId)` 可用时以一次初始 `snapshotEvents()` 读取作为种子；采集子 Agent 活动不使用轮询。历史保存在内存中，每会话最多最近 32 轮；未完成的最新状态在轮次结束时清除而历史保留；后续轮次开始不清除较早历史；会话销毁或插件卸载清除；重启丢失。描述轮次打开与关闭后的混合呈现，不要写旧界面或旧读取行为。
 
 文档改动还要检查每个相对 Markdown 链接可解析、被引用的锚点存在、Logo 与图标仍是合法 SVG，并且 SVG 资产没有引入远程图片。`pnpm test:docs` 会校验这些；新的不变式应增加针对性的测试，而不是临时列路径。`docs/DETAIL*.md` 是 `meta.detail` 指向的插件页详情文档；保持精简、纯文本，并控制在 1 MiB 内（实际很小）。`files` 已包含两份详情文档、两份 README、两份更新日志、locale 文件、图标、Logo 与许可。若新增需要打包的文档或资产，请与维护者协调更新 `package.json` 的 `files` 并扩展 `scripts/verify-pack.mjs` 的测试。
 
