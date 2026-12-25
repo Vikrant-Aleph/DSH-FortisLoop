@@ -246,8 +246,12 @@ function mountClient(
 
 function rootRows(tree: TreeNode | null): TreeNode[] {
   if (tree === null) return []
-  const only = tree.children.length === 1 ? tree.children[0] : undefined
-  return Array.isArray(only) ? (only as TreeNode[]) : (tree.children as TreeNode[])
+  const rows: TreeNode[] = []
+  for (const child of tree.children) {
+    if (Array.isArray(child)) rows.push(...(child as TreeNode[]))
+    else if (child !== null && typeof child === 'object') rows.push(child as TreeNode)
+  }
+  return rows.filter((node) => node.type !== 'style')
 }
 
 function rowLabel(node: TreeNode): string {
@@ -264,6 +268,13 @@ function groupChildren(node: TreeNode): TreeNode[] | null {
   return children.length === 1 && Array.isArray(children[0])
     ? (children[0] as TreeNode[])
     : (children as TreeNode[])
+}
+
+function activityRowText(root: TreeNode): string {
+  const header = root.children[0] as TreeNode
+  const title = (header.children[1] as TreeNode).children[0] as string
+  const summary = (header.children[3] as TreeNode).children[0] as string
+  return `${title} · ${summary}`
 }
 
 function propsFor(
@@ -445,6 +456,10 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(tree?.props['data-fortisloop-turn']).toBe(2)
     expect(tree?.props.role).toBeUndefined()
     expect(tree?.props['aria-live']).toBeUndefined()
+    const injectedStyles = tree?.children[0] as TreeNode
+    expect(injectedStyles.type).toBe('style')
+    expect(String(injectedStyles.children[0])).toContain('.fl-act-row[aria-expanded="true"]')
+    expect(String(injectedStyles.children[0])).toContain('prefers-reduced-motion')
 
     let first = at(rows, 0)
     expect(first.props['data-fortisloop-group']).toBe('true')
@@ -467,12 +482,14 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(button.props['aria-expanded']).toBe(true)
     let children = groupChildren(first)
     expect(children).toHaveLength(2)
-    expect(at(children ?? [], 0).children[0]).toBe('思考 · 先检查测试证据')
     expect(at(children ?? [], 0).props['data-fortisloop-activity']).toBe('thinking')
-    expect(at(children ?? [], 0).props.title).toBe('思考 · 先检查测试证据')
-    expect(at(children ?? [], 1).children[0]).toBe('读取 · tests/cart.test.ts')
-    const childrenStyle = (first.children[1] as TreeNode).props.style as Record<string, string>
-    expect(childrenStyle.paddingLeft).toContain('22px')
+    expect(activityRowText(at(children ?? [], 0))).toBe('思考 · 先检查测试证据')
+    const plainChildHeader = at(children ?? [], 0).children[0] as TreeNode
+    expect(plainChildHeader.type).toBe('div')
+    expect(plainChildHeader.props.className).toBe('fl-act-row')
+    expect(at(children ?? [], 0).children[1]).toBeNull()
+    expect(at(children ?? [], 1).props['data-fortisloop-activity']).toBe('read')
+    expect(activityRowText(at(children ?? [], 1))).toBe('读取 · tests/cart.test.ts')
 
     const repair = at(rows, 1)
     expect(rowLabel(repair)).toBe('FortisLoop · 正在修复 · 已请求补充证据 · 补上缺失的测试')
@@ -480,7 +497,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     tree = harness.render(mounted.component, props)
     rows = rootRows(tree)
     children = groupChildren(at(rows, 1))
-    expect(at(children ?? [], 0).children[0]).toBe('运行命令 · pnpm test')
+    expect(activityRowText(at(children ?? [], 0))).toBe('运行命令 · pnpm test')
     expect(at(rows, 1).props['data-fortisloop-group']).toBe('true')
 
     const final = at(rows, 3)
@@ -513,6 +530,143 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     harness.unmount()
     expect(at(mounted.intervals, 0).cleared).toBe(true)
     expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
+  })
+
+  it('expands each thinking or tool child into the same detail pattern as a native process row', async () => {
+    const detail = 'First line preview\n\nSecond paragraph with the complete redacted reasoning.'
+    const input = 'pnpm test --run'
+    const output = 'Test Files 1 passed (1)\nTests 3 passed (3)'
+    const harness = new HooksHarness()
+    const mounted = mountClient(
+      harness,
+      responseWith([
+        {
+          state: 'reviewing',
+          turn: 1,
+          activities: [
+            { kind: 'thinking', text: 'First line preview', detail },
+            {
+              id: 'tool:call-1',
+              kind: 'commands',
+              text: 'pnpm test --run',
+              input,
+              output,
+              state: 'ok',
+            },
+            {
+              id: 'tool:call-2',
+              kind: 'read',
+              text: 'src/cart.ts',
+              input: '{"path":"src/cart.ts"}',
+              state: 'error',
+            },
+          ],
+        },
+        { state: 'passed', turn: 1, tests: 'verified' },
+      ]),
+    )
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = turnTailProps(1, t, 's')
+    harness.render(mounted.component, props)
+    harness.runEffects()
+    await flush()
+
+    let rows = rootRows(harness.render(mounted.component, props))
+    const expandOuter = (row: TreeNode): TreeNode => {
+      const button = row.children[0] as TreeNode
+      ;(button.props.onClick as () => void)()
+      return button
+    }
+    expandOuter(at(rows, 0))
+    rows = rootRows(harness.render(mounted.component, props))
+    let children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(3)
+
+    // Thinking: native-style title/dot/summary header, icon idle -> chevron on
+    // hover/open, expanded full reasoning in the indented think body.
+    const think = at(children, 0)
+    expect(think.props['data-fortisloop-activity']).toBe('thinking')
+    expect(activityRowText(think)).toBe('思考 · First line preview')
+    const thinkHeader = think.children[0] as TreeNode
+    expect(thinkHeader.type).toBe('button')
+    expect(thinkHeader.props.className).toBe('fl-act-row')
+    expect(thinkHeader.props['aria-expanded']).toBe(false)
+    const thinkLeading = thinkHeader.children[0] as TreeNode
+    expect(thinkLeading.props.className).toBe('fl-act-leading')
+    const icon = thinkLeading.children[0] as TreeNode
+    const chevron = thinkLeading.children[1] as TreeNode
+    expect(icon.props.className).toBe('fl-act-icon')
+    expect((icon.children[0] as TreeNode).type).toBe('svg')
+    expect(chevron.props.className).toBe('fl-act-chevron')
+    expect((chevron.children[0] as TreeNode).type).toBe('svg')
+    expect(think.children[1]).toBeNull()
+    ;(thinkHeader.props.onClick as () => void)()
+
+    rows = rootRows(harness.render(mounted.component, props))
+    children = groupChildren(at(rows, 0)) ?? []
+    expect((at(children, 0).children[0] as TreeNode).props['aria-expanded'] as boolean).toBe(true)
+    const thinkBody = at(children, 0).children[1] as TreeNode
+    expect(thinkBody.props.className).toContain('fl-act-body-think')
+    const thinkText = thinkBody.children[0] as TreeNode
+    expect(thinkText.props.className).toBe('fl-think-body')
+    expect(thinkText.props['data-fortisloop-activity-detail']).toBe('thinking')
+    expect(thinkText.children[0]).toBe(detail)
+
+    // Command: expanded input/output card with localized gutter labels.
+    const command = at(children, 1)
+    const commandHeader = command.children[0] as TreeNode
+    expect(command.props['data-act-state']).toBe('ok')
+    expect(commandHeader.type).toBe('button')
+    expect(activityRowText(command)).toBe('运行命令 · pnpm test --run')
+    expect(command.children[1]).toBeNull()
+    ;(commandHeader.props.onClick as () => void)()
+
+    rows = rootRows(harness.render(mounted.component, props))
+    children = groupChildren(at(rows, 0)) ?? []
+    const commandOpen = at(children, 1)
+    const commandOpenHeader = commandOpen.children[0] as TreeNode
+    expect(commandOpenHeader.props['aria-expanded']).toBe(true)
+    const commandBody = commandOpen.children[1] as TreeNode
+    expect(commandBody.props.className).toContain('fl-act-body-io')
+    const ioCard = commandBody.children[0] as TreeNode
+    expect(ioCard.props.className).toBe('fl-io-card')
+    expect(ioCard.props['data-fortisloop-activity-detail']).toBe('io')
+    expect(ioCard.children).toHaveLength(3)
+    const inputSection = ioCard.children[0] as TreeNode
+    expect(inputSection.props.className).toBe('fl-io-section')
+    expect((inputSection.children[0] as TreeNode).children[0]).toBe('输入')
+    expect((inputSection.children[1] as TreeNode).children[0]).toBe(input)
+    expect((ioCard.children[1] as TreeNode).props.className).toBe('fl-io-divider')
+    const outputSection = ioCard.children[2] as TreeNode
+    expect((outputSection.children[0] as TreeNode).children[0]).toBe('输出')
+    expect((outputSection.children[1] as TreeNode).children[0]).toBe(output)
+
+    // Error read row: inline error state, input-only card (no divider/output).
+    const read = at(children, 2)
+    expect(read.props['data-fortisloop-activity']).toBe('read')
+    expect(read.props['data-act-state']).toBe('error')
+    expect(activityRowText(read)).toBe('读取 · src/cart.ts')
+    const readHeader = read.children[0] as TreeNode
+    expect(readHeader.props['data-act-state']).toBe('error')
+    ;(readHeader.props.onClick as () => void)()
+
+    rows = rootRows(harness.render(mounted.component, props))
+    children = groupChildren(at(rows, 0)) ?? []
+    const readBody = at(children, 2).children[1] as TreeNode
+    const readCard = readBody.children[0] as TreeNode
+    expect(readCard.children).toHaveLength(1)
+    expect(((readCard.children[0] as TreeNode).children[1] as TreeNode).children[0]).toBe(
+      '{"path":"src/cart.ts"}',
+    )
+
+    // Independent collapse: closing the thinking child does not close the command.
+    const thinkOpenHeader = at(children, 0).children[0] as TreeNode
+    ;(thinkOpenHeader.props.onClick as () => void)()
+    rows = rootRows(harness.render(mounted.component, props))
+    children = groupChildren(at(rows, 0)) ?? []
+    expect(at(children, 0).children[1]).toBeNull()
+    expect(at(children, 1).children[1]).not.toBeNull()
+    harness.unmount()
   })
 
   it('reads once for a closed turn without starting a timer', async () => {

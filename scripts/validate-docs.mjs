@@ -134,6 +134,36 @@ export const STALE_VERIFIER_PATTERNS = [
   /20 seconds for each verification request/i,
 ]
 
+/**
+ * Retired flat-summary activity wording. Activity rows are now expandable
+ * disclosures: the summary is capped at 240 characters and the authenticated
+ * owner UI may reveal bounded, redacted reasoning or tool input/output
+ * excerpts. Raw full tool output is still never sent as a whole, but saying
+ * that no tool output is disclosed at all is now wrong.
+ */
+export const STALE_ACTIVITY_PATTERNS = [
+  /at most 180 characters?/i,
+  /180[- ]character/i,
+  /180\s*(?:characters?|字符)/i,
+  /最多\s*180\s*字符/,
+  /compact, redacted, single-line excerpts/i,
+  /redacted, single-line excerpts/i,
+  /never include full tool output/i,
+  /no full tool output/i,
+  /不含完整工具输出/,
+  /raw tool output, prompts, and final assistant prose are not rows/i,
+  /原始工具输出、提示词与最终助手正文都不是活动行/,
+  /activity text is redacted, one-line/i,
+  /活动文本经过脱敏、单行/,
+  /never (?:contain|include) activities,\s*raw prompts/i,
+  /contains? no activities,\s*raw prompts/i,
+  /they contain no activities,\s*raw prompts/i,
+  /activities and history are not in the log line/i,
+  /活动与历史不在日志行中/,
+  /绝不含活动、原始提示/,
+  /不含活动、原始提示/,
+]
+
 export const EN_INTRO =
   "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
 export const ZH_INTRO =
@@ -174,6 +204,12 @@ const README_CONTRACT = {
       'aria-expanded',
       '800 ms',
       'latest 32 turns',
+      'Input',
+      'Output',
+      '240',
+      '8,000',
+      '4,000',
+      "state: 'error'",
     ],
   },
   'README.zh-CN.md': {
@@ -204,6 +240,12 @@ const README_CONTRACT = {
       'aria-expanded',
       '800 ms',
       '最近 32 个轮次',
+      '输入',
+      '输出',
+      '240',
+      '8,000',
+      '4,000',
+      "state: 'error'",
     ],
   },
 }
@@ -429,6 +471,27 @@ export function validateStaleVerifierWording(root, files = STALE_STATUS_FILES) {
     const hits = findStaleVerifierPhrases(readText(root, file))
     if (hits.length > 0) {
       issue(issues, `${file} still contains superseded verifier wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
+/** Return retired flat-summary activity/privacy phrases still present in a text. */
+export function findStaleActivityPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_ACTIVITY_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
+    String(pattern),
+  )
+}
+
+/** Scan user docs and locale metadata for retired activity-disclosure wording. */
+export function validateStaleActivityWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleActivityPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains retired activity-disclosure wording: ${hits.join(', ')}`)
     }
   }
   return issues
@@ -737,6 +800,17 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'subagent/catalog',
     'dispose()',
     'withoutSubagents',
+    '240',
+    '8,000',
+    '4,000',
+    'Input',
+    'Output',
+    'fl-act-*',
+    'tool:<callId>',
+    "state: 'error'",
+    'detail',
+    'input',
+    'output',
     '@deepseek-ai/dsh-client-ui-chat',
     'fortisloop-status',
   ]) {
@@ -776,6 +850,15 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'commands',
     'subagent/catalog',
     'dispose()',
+    '240',
+    '8,000',
+    '4,000',
+    'createActivityCollector',
+    'tool:<callId>',
+    "state: 'error'",
+    'Input',
+    'Output',
+    'fl-act-*',
     '正在修复 · 已请求补充证据',
     '200',
     'detail',
@@ -819,6 +902,15 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'visibility',
     'subagent/catalog',
     'dispose()',
+    '240',
+    '8,000',
+    '4,000',
+    'createActivityCollector',
+    'tool:<callId>',
+    "state: 'error'",
+    'Input',
+    'Output',
+    'fl-act-*',
     '正在修复 · 已请求补充证据',
   ]) {
     if (!enArchitecture.includes(token))
@@ -966,6 +1058,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleBudgetWording(root))
   issues.push(...validateStaleStatusWording(root))
   issues.push(...validateStaleVerifierWording(root))
+  issues.push(...validateStaleActivityWording(root))
   return issues
 }
 

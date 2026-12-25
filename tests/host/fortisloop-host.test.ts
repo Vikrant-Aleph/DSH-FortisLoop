@@ -558,7 +558,21 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(mainHistory).toHaveLength(4)
     expect(mainHistory[0]).toMatchObject({ turn: 1, activities: [] })
     expect(mainHistory[1]).toMatchObject({ turn: 1 })
-    expect(mainHistory[1]?.activities).toContainEqual({ kind: 'commands', text: 'pnpm test' })
+    expect(mainHistory[1]?.activities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'commands',
+          text: 'pnpm test',
+          input: 'pnpm test',
+          state: 'ok',
+        }),
+      ]),
+    )
+    expect(
+      (mainHistory[1]?.activities as { output?: string }[] | undefined)?.some((activity) =>
+        activity.output?.includes('5 passed'),
+      ),
+    ).toBe(true)
     expect(mainHistory[1]?.detail).toContain('请补充最新修改之后运行相关测试')
     expect(mainHistory[2]).toMatchObject({ turn: 1, activities: [] })
     expect(mainHistory[3]).toEqual({ state: 'passed', turn: 1, tests: 'verified' })
@@ -608,12 +622,28 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     ).history
     expect(history.map((entry) => entry.state)).toEqual(['reviewing', 'remediating', 'reviewing', 'passed'])
     for (const index of [0, 2]) {
-      expect(history[index]?.activities).toContainEqual({
-        kind: 'commands',
-        text: 'echo fortisloop-verification-read',
-      })
+      expect(history[index]?.activities).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'commands',
+            text: 'echo fortisloop-verification-read',
+            input: 'echo fortisloop-verification-read',
+            output: 'ok',
+            state: 'ok',
+          }),
+        ]),
+      )
     }
-    expect(history[1]?.activities).toContainEqual({ kind: 'commands', text: 'pnpm test' })
+    expect(history[1]?.activities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'commands',
+          text: 'pnpm test',
+          input: 'pnpm test',
+          state: 'ok',
+        }),
+      ]),
+    )
     expect(history[3]).toMatchObject({ state: 'passed', turn: 1, tests: 'verified' })
   })
 

@@ -594,6 +594,47 @@ describe('FortisLoopController', () => {
     expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing'])
   })
 
+  it('replaces a running tool activity by id with its completed detail', async () => {
+    const h = makeHarness()
+    const verify = async (
+      _snapshot: EvidenceSnapshot,
+      _signal: AbortSignal,
+      _timeoutMs: number,
+      report: ActivityReporter,
+    ): Promise<VerifyResult> => {
+      report({
+        id: 'tool:c1',
+        kind: 'commands',
+        text: 'pnpm test',
+        input: 'pnpm test',
+      })
+      report({
+        id: 'tool:c1',
+        kind: 'commands',
+        text: 'pnpm test',
+        input: 'pnpm test',
+        output: 'Tests 5 passed (5)',
+        state: 'ok',
+      })
+      report({ kind: 'thinking', text: 'reviewing test evidence', detail: 'reviewing test evidence' })
+      return passOutcome
+    }
+    await h.controller.handleTurnStopping(harnessInput(h, testedEvents(), verify))
+    const reviewing = h.controller.historyFor('session-1', 1)[0]
+    expect(reviewing?.state).toBe('reviewing')
+    expect(reviewing?.activities).toEqual([
+      {
+        id: 'tool:c1',
+        kind: 'commands',
+        text: 'pnpm test',
+        input: 'pnpm test',
+        output: 'Tests 5 passed (5)',
+        state: 'ok',
+      },
+      { kind: 'thinking', text: 'reviewing test evidence', detail: 'reviewing test evidence' },
+    ])
+  })
+
   it('discards the result silently for turn cancellation or a cancelled verify result', async () => {
     const h = makeHarness()
     const controller = new AbortController()

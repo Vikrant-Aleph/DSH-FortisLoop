@@ -41,7 +41,7 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 
 **重启。** 通过 CLI 安装只会把配置档案写好供下次启动使用。命令结束后重启 DSH；若它原本没有运行，就直接启动，然后新建对话。通过 Plugins 页面安装时，Plugin Manager 会在当前进程中应用，并报告是否需要重启；请遵循该结果。若回复中没有出现 FortisLoop 状态行，刷新页面；客户端会立即读取该轮次的状态历史，并在轮次尚未结束时持续刷新。
 
-**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0，且 `fortisloop` 行已启用。发起一个普通任务。在 Web 界面，助手回复会显示该轮次的 FortisLoop 状态历史：验收运行时出现 `正在验收…` 与 `正在修复 · 已请求补充证据` 等行；带有已采集活动的行是默认折叠的按钮，展开后显示缩进的活动行；最终结果在回复完成后仍保留。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…`，随后是结果。
+**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0，且 `fortisloop` 行已启用。发起一个普通任务。在 Web 界面，助手回复会显示该轮次的 FortisLoop 状态历史：验收运行时出现 `正在验收…` 与 `正在修复 · 已请求补充证据` 等行；带有已采集活动的行是默认折叠的按钮，展开后显示缩进的活动行；可展开的子行会显示各自的脱敏推理详情或 `输入` / `输出` 卡片；最终结果在回复完成后仍保留。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…`，随后是结果。
 
 ## <a id="configuration"></a>配置
 
@@ -80,13 +80,15 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 
 **回复内状态历史。** 轮次尚未结束时，客户端通过 `uiConversation.events.register` 注册一个节点类型为 `fortisloop-status`、`target: 'chat'` 的自定义 Conversation 事件定义；它的视图节点位于最新轮次事件之后，`anchorSeq = lastSeq + 0.06`，`conversation.chat.node` 中键为 `fortisloop-status` 的渲染器把它画在该轮助手回复内。轮次关闭时 `buildViewNode` 保持相同 key、id、location 与 anchor，但把 `visibility` 设为 `'hidden'`；实时 Chat 节点仍保持注册，DSH 会把隐藏节点从可见 Chat 顺序与 snapshot 位置中排除，因此 last-content 与操作图标逻辑不受影响。内置 `conversation.chat.turnTail` 槽位中的第二个注册（条目 ID `fortisloop-status`，order 90）随后用同一可折叠组件为已完成回复渲染相同的保留历史。该尾部条目在已完成回复挂载时读取一次，不启动计时器。DSH 把 `turnTail` 条目排除在 last-content 计算之外，因此回复的复制、分支/分叉及其他操作图标仍锚定在结束回复的助手步骤上。客户端在运行时注入 `['slots', 'locale', 'uiConversation']`；`package.json` 的 `dsh.client.inject` 保持恰好为 `["@deepseek-ai/dsh-client-ui-chat"]`，仅用于激活顺序。
 
-该轮所有已发布历史记录按从旧到新顺序由轮次打开时的实时节点与关闭后的尾部条目渲染，包括实时的 `reviewing` 与 `remediating` 行。普通行是没有 Logo 或品牌图标的弱化 `FortisLoop · <状态文案>[ · <detail>]` 文本。文本使用 14px 正文字号、24px 行高、次级或三级标签颜色、单行省略号，完整文本放在 `title` 提示中。插件不增加 `role="status"`，也不增加 `aria-live`。历史记录的 `activities` 数组非空且合法时，该行是一个带 chevron 与 `aria-expanded` 的 `button`，默认折叠。展开后显示缩进子行，格式为 `<活动标签> · <文本>`，使用本地化的 `activity.*` 字符串：`thinking` → 思考（Thinking）、`read` → 读取（Read）、`search` → 搜索代码（Search code）、`edit` → 编辑文件（Edit file）、`write` → 写入文件（Write file）、`commands` → 运行命令（Run command）、`webSearch` → 搜索网页（Search web）、`webFetch` → 访问网页（Fetch web）、`subagents` → 协调子智能体（Coordinate subagents）、`tools` → 调用工具（Call tool）。没有合法活动的记录保持普通文本。`detail` 是脱敏单行文本，最多 200 字符：`remediating` 与 `not-passed` 使用经校验的缺口拼接结果，`blocked` 使用验收器的简短理由；`reviewing`、`passed`、`unverified` 没有 `detail`。
+该轮所有已发布历史记录按从旧到新顺序由轮次打开时的实时节点与关闭后的尾部条目渲染，包括实时的 `reviewing` 与 `remediating` 行。普通行是没有 Logo 或品牌图标的弱化 `FortisLoop · <状态文案>[ · <detail>]` 文本。文本使用 14px 正文字号、24px 行高、次级或三级标签颜色、单行省略号，完整文本放在 `title` 提示中。插件不增加 `role="status"`，也不增加 `aria-live`。历史记录的 `activities` 数组非空且合法时，该行是一个带 chevron 与 `aria-expanded` 的 `button`，默认折叠。展开后显示缩进子行，格式为 `<活动标签> · <摘要>`，使用本地化的 `activity.*` 字符串：`thinking` → 思考（Thinking）、`read` → 读取（Read）、`search` → 搜索代码（Search code）、`edit` → 编辑文件（Edit file）、`write` → 写入文件（Write file）、`commands` → 运行命令（Run command）、`webSearch` → 搜索网页（Search web）、`webFetch` → 访问网页（Fetch web）、`subagents` → 协调子智能体（Coordinate subagents）、`tools` → 调用工具（Call tool）。每个可展开的子行是带 `aria-expanded` 的真实 `button`，默认折叠，可用点击、Enter 或空格切换，并与所属分组及其他子行独立；没有 `detail` 或 `input` 的子行保持纯文本、不是按钮。子行 24px 高，带 16px 前导类型图标框（思考为 spark、命令为 terminal、读取为 document、编辑/写入为 pencil、搜索为 magnifier、网页操作为 globe、subagents 为连接图标、其他工具为 hex）、13px/24px 标题、2px 分隔点和弱化三级色（次级色回退；悬停为次级色）的截断摘要。悬停时类型图标换成 chevron；展开的行显示旋转后的 chevron。客户端在一个局部 `<style>` 中输出自己的 `.fl-act-*` CSS（悬停切换、chevron、输入/输出卡片、滚动区域与 reduced-motion），不导入新的客户端包或原生行组件。没有合法活动的记录保持普通文本。`detail` 是脱敏单行文本，最多 200 字符：`remediating` 与 `not-passed` 使用经校验的缺口拼接结果，`blocked` 使用验收器的简短理由；`reviewing`、`passed`、`unverified` 没有 `detail`。
+
+思考子行的摘要是其第一行推理，脱敏并压成单行，最多 240 字符，使用普通省略号，不显示 `[N chars omitted]` 标记。展开后，在缩进的带边框 pre-wrap 框中显示最多 8,000 字符的完整脱敏推理摘录，最高 360px 并独立滚动。工具子行的摘要是其经过脱敏的紧凑参数/路径/命令预览，最多 240 字符。展开后显示带边框的代码样式卡片，带本地化的 `输入` / `输出` 标签（`activity.input` / `activity.output`；英文 Input / Output）：脱敏工具输入最多 4,000 字符，脱敏工具输出最多 4,000 字符，各自独立滚动、最高 150px，两者都有时用分隔线分隔。只显示有文本的区块，因此没有输出就没有输出区块。`isError` 的工具结果会记录 `state: 'error'`，并用错误 token 给摘要着色；调用运行中时 `state` 缺失，匹配的成功结果设置 `state: 'ok'`。展开内容仅用于展示，不是证据。
 
 **刷新与路由。** 只要实时轮次节点仍打开，视图就立即获取 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>`，此后每 **800 ms** 获取一次。到 `turn/end` 时，`buildViewNode` 把该实时节点的 `visibility` 设为 `'hidden'`（节点仍保持注册）；`conversation.chat.turnTail` 条目以关闭模式渲染同一组件，并在该已完成回复挂载时读取同一响应一次，不启动计时器。没有全局计时器。响应是 `{ "status": PublicStatus | null, "history": PublicStatus[] }`，带 `cache-control: no-store`：`status` 是该轮最新状态，`history` 是该确切轮次所有已发布状态转换，从旧到新，每项可选携带 `activities`。为兼容而省略 `turn` 时，返回该会话轮次号最高的 `status` 及其同一轮次的 `history`。无效的 `turn`（不是数字或不是安全整数）、缺失/为空/过长的会话 ID 或未知会话返回 `{ "status": null, "history": [] }`。该路由需要 Web Connection 服务与认证的所有者连接。
 
 **保留。** 最新状态与历史只保存在内存中，每个会话最多保留最近 32 个轮次（`MAX_RETAINED_STATUSES_PER_SESSION = 32`）；新轮次超过上限时，淘汰最旧轮次的历史与最新状态。轮次结束时，未完成的最新状态被清除，但该轮历史——包括 `reviewing` 与 `remediating` 记录及采集到的活动——仍保留给回复；终态最新状态也会保留。后续轮次开始不会清除较早的状态或历史。会话销毁或插件卸载清除全部，Host 或应用重启后丢失。插件不持久化自己的状态。被跳过或取消的验收不发布该轮次的终态。
 
-**活动。** 只有 `reviewing` 与 `remediating` 历史记录可能携带 `activities`，每组最多 **64** 行（`MAX_STATUS_ACTIVITIES = 64`）。每行是 `{ kind, text }`，kind 为上面十种之一；文本经过脱敏并压成单行，最多 180 字符，不含完整工具输出。引导后，Host 采集主 Agent 的同轮真实会话事件作为修复组的子行。验收子 Agent 运行期间，Host 通过按子会话 ID 过滤的 `session/event` 订阅跟随该子 Agent 的真实事件流，并在可选 `agents` 服务可用时用一次初始 `session.snapshotEvents()` 读取作为种子；采集子 Agent 活动不使用轮询。验收组子行是新的验收子 Agent 的动作，不是主 Agent 的动作；修复组子行是主 Agent 在引导后的真实动作。`extractActivities` 把 `assistant/message` 的 `reasoning` 块读作 `thinking`，把 `tool/call` 参数读作紧凑调用行；最终助手正文与原始工具输出都不是活动行。原生 DSH 过程摘要仍会渲染主 Agent 自己的步骤，因此 FortisLoop 修复组是同一批动作的嵌套视图；两边都展开时可能出现重复。活动采集仅用于显示；采集失败不影响结论，没有子 Agent 活动事件时验收组只是没有活动行。
+**活动与披露数据。** 只有 `reviewing` 与 `remediating` 历史记录可能携带 `activities`，每组最多 **64** 行（`MAX_STATUS_ACTIVITIES = 64`）。每行包含 kind（上面十种之一）、text（脱敏单行摘要，最多 240 字符）、可选稳定 id（工具调用为 `tool:<callId>`）、可选 detail（思考的脱敏推理摘录，最多 8,000 字符）、可选 input 与 output（工具脱敏摘录，各最多 4,000 字符）以及可选 state（已结束工具为 `ok` 或 `error`；运行中缺失）。这些是受限、脱敏的摘录，不保证完整；原始完整工具输出绝不会整体发送。这些字段通过需要认证的内存状态路由返回给所有者界面；进程日志绝不含活动文本、detail、input 或 output。有状态的 `createActivityCollector` 把 `assistant/message` 的 `reasoning` 块读作 `thinking`（首行摘要加 detail），把 `tool/call` 作为带稳定 `tool:<callId>` id 和 input 的行发出，并在匹配的 `tool/result` 上把同一个 id 的行替换为 output 与 `state`。控制器的同 id 合并会就地更新该行，不占用新槽位；每组 64 行上限不变。单事件 `extractActivities` 包装器只覆盖推理与工具调用。引导后，Host 采集主 Agent 的同轮真实会话事件作为修复组的子行。验收子 Agent 运行期间，Host 通过按子会话 ID 过滤的 `session/event` 订阅跟随该子 Agent 的真实事件流，并在可选 `agents` 服务可用时用一次初始 `session.snapshotEvents()` 读取作为种子；采集子 Agent 活动不使用轮询。验收组子行是新的验收子 Agent 的动作，不是主 Agent 的动作；修复组子行是主 Agent 在引导后的真实动作。原生 DSH 过程摘要仍会渲染主 Agent 自己的步骤，因此 FortisLoop 修复组是同一批动作的嵌套视图；两边都展开时可能出现重复。活动采集仅用于显示；采集失败不影响结论，没有子 Agent 活动事件时验收组只是没有活动行。
 
 **Headless 进程日志。** 每次发布状态时，`fortisloop` logger 以 info 级别记录一行，包括实时的 `reviewing` 与 `remediating` 状态：
 
@@ -98,7 +100,7 @@ FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverifie
 - `code` 只在 `unverified` 时出现：`timeout`、`request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict`、`invalid-references` 或 `steer-failed`。（`invalid-stream` 仍保留在共享类型中供旧的单次调用读取器使用，但 Host 的子 Agent 路径不会发出它。）
 - `detail` 只在 `remediating`、`not-passed` 与 `blocked` 时出现。它是 JSON 加引号的单行字符串（引号与转义无歧义），内容与历史行的 detail 相同，同样受限并脱敏。
 - `session` 是会话 ID。
-- 活动与历史不在日志行中。
+- 活动摘要、detail、input、output 与历史绝不在日志行中。
 
 示例：
 
@@ -110,7 +112,7 @@ FortisLoop turn=2 state=blocked detail="所要求的测试需要尚未提供的�
 FortisLoop turn=2 state=unverified code=timeout session=cart-session
 ```
 
-这些行以 info 级别写入该配置档案的 DSH 进程日志。如果某个展示面抑制了 info 日志，请检查状态历史或日志级别配置；本插件不写独立日志文件。日志不含原始提示或完整工具输出。日志包含会话 ID。detail 已经脱敏且有长度上限；基于模式的脱敏尽力而为，不能保证移除所有密钥。适配层内部失败会记录警告 `FortisLoop internal failure during a turn stop; the original turn continues`，并继续原始轮次。
+这些行以 info 级别写入该配置档案的 DSH 进程日志。如果某个展示面抑制了 info 日志，请检查状态历史或日志级别配置；本插件不写独立日志文件。日志绝不含活动摘要、详情、input、output、原始提示或完整工具输出。日志包含会话 ID。detail 已经脱敏且有长度上限；基于模式的脱敏尽力而为，不能保证移除所有密钥。适配层内部失败会记录警告 `FortisLoop internal failure during a turn stop; the original turn continues`，并继续原始轮次。
 
 ## <a id="cost-and-privacy"></a>费用与隐私
 
@@ -122,7 +124,9 @@ FortisLoop turn=2 state=unverified code=timeout session=cart-session
 
 **引导。** 引导消息只携带经校验的缺口、引用的证据 ID，以及用户语言的固定框架，来源类型为 `fortisloop-review`。原始工具输出不会作为工具指令转发。它要求同一个主 Agent 只在原始请求范围内补齐这些缺口。
 
-**状态、日志与内存。** Web 路由返回所请求会话与轮次的 `{status, history}`（省略 `turn` 时为该会话轮次号最高的状态与同一轮次的历史）：状态、轮次、可选测试摘要、可选受限 `detail`，以及历史记录上可选的 `activities`。它需要认证的所有者连接，返回 `cache-control: no-store`，不是持久存储。逐轮条目保存在内存中，每个会话最多 32 个轮次。控制台/进程日志包含 `FortisLoop` 状态行（状态、轮次、会话 ID、可选测试摘要、未验证代码、带引号 detail）与内部失败警告；不含活动、原始提示或完整工具输出。插件不持久化自己的状态；重启或卸载会丢弃任务、状态、历史与活动内存。DSH 的会话记录与日志属于 DSH 自己的数据。
+**活动披露数据。** 面向需要认证的所有者界面，内存状态路由包含每条活动的受限字段：摘要文本最多 240 字符；思考行的脱敏推理摘录最多 8,000 字符；工具行的脱敏 input 与 output 摘录各最多 4,000 字符，并带其 `state`。每个验收组或修复组最多保留 64 行，每个会话的历史最多保留 32 个轮次。这些是摘录，不保证完整：基于模式的脱敏尽力而为，可能漏掉密钥或省略上下文，原始完整工具输出绝不会整体发送。这些数据只出现在需要认证的状态响应及其 Web 披露界面中，且只在内存中；不会写入插件的进程日志、状态 detail、提示词或发送到其他服务。状态路由仍为 `cache-control: no-store`；卸载、会话销毁或重启会丢弃这些数据。
+
+**状态、日志与内存。** Web 路由返回所请求会话与轮次的 `{status, history}`（省略 `turn` 时为该会话轮次号最高的状态与同一轮次的历史）：状态、轮次、可选测试摘要、可选受限 `detail`，以及历史记录上可选的 `activities`（含每行摘要文本、`detail`、`input`/`output` 与 `state`）。它需要认证的所有者连接，返回 `cache-control: no-store`，不是持久存储。逐轮条目保存在内存中，每个会话最多 32 个轮次。控制台/进程日志包含 `FortisLoop` 状态行（状态、轮次、会话 ID、可选测试摘要、未验证代码、带引号 detail）与内部失败警告；不含活动摘要、详情、input、output、原始提示或完整工具输出。插件不持久化自己的状态；重启或卸载会丢弃任务、状态、历史与活动内存。DSH 的会话记录与日志属于 DSH 自己的数据。
 
 ## <a id="limits"></a>限制
 
@@ -133,6 +137,7 @@ FortisLoop turn=2 state=unverified code=timeout session=cart-session
 - `timeoutMs` 默认 **120 秒**（120000 毫秒），可设整数 1–600000；它限定一次完整验收子 Agent 运行/激活。慢的子 Agent 或工具运行可能产生 `unverified`。超出快照预算的证据会被省略。
 - 等待验收期间，停止边界的新鲜度检查仍要求主会话序号保持一致；它只容许因启动验收器而新追加的 `subagent/catalog` 事实，其他任何新的会话事件都会使结果过期。超时或取消后，清理会等待验收器的 `dispose()`，最多等待一秒宽限，然后继续。
 - 状态历史只在 Web 提供，需要 Web Connection 服务，数据来自内存中按会话最多 32 条逐轮记录。轮次打开时实时自定义 Chat 节点每 800 ms 刷新；`turn/end` 时该节点变为隐藏但仍保持注册，`conversation.chat.turnTail` 条目为已完成回复渲染保留历史一次，并保持回复操作图标正常。会话销毁、插件卸载或 Host/应用重启时，历史被清除或丢失。两边都展开时，原生 DSH 过程摘要可能重复显示修复组的引导后动作。插件不会改写、撤回或隐藏主 Agent 已输出的内容。
+- 展开活动行会把受限、脱敏的推理摘录（最多 8,000 字符）或工具 input/output 摘录（各最多 4,000 字符）通过内存状态路由交给需要认证的所有者 Web 界面；摘要最多 240 字符。脱敏尽力而为，摘录可能漏掉密钥或省略上下文；原始完整工具输出绝不会整体发送。活动详情绝不写入日志，展开行仅用于展示而不是证据。
 - 只有两个配置键。没有自定义验收提示、替代验收模型或预设、按会话开关、手动复验、活动仪表盘、规划器、记忆或模型路由。
 
 ## <a id="troubleshooting"></a>排障

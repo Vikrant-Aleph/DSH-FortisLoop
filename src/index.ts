@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 
-import { extractActivities } from './core/activity.js'
+import { createActivityCollector } from './core/activity.js'
 import { resolveConfig, type ResolvedConfig } from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
 import { isMainAgentHeader } from './core/evidence.js'
@@ -274,12 +274,13 @@ async function verifyWithHost(
     activation = started.value
 
     let lastSeq = Number.NEGATIVE_INFINITY
+    const childEvents = createActivityCollector()
     const ingest = (event: unknown): void => {
       try {
         const candidate = event as EventLike
         if (!Number.isFinite(candidate.seq) || candidate.seq <= lastSeq) return
         lastSeq = candidate.seq
-        for (const activity of extractActivities(candidate)) report(activity)
+        for (const activity of childEvents.consume(candidate)) report(activity)
       } catch {
         // Activity rows are display-only; never let them invalidate a verdict.
       }
@@ -428,7 +429,14 @@ export function apply(ctx: Context, config?: Config): void {
   const lifecycle = new AbortController()
   const active = new Set<Promise<void>>()
   const finalOutcomes = new WeakMap<Agent, Map<string, FinalToolOutcome>>()
-  const repairCollectors = new Map<string, { turn: number; report: ActivityReporter }>()
+  const repairCollectors = new Map<
+    string,
+    {
+      turn: number
+      report: ActivityReporter
+      collector: ReturnType<typeof createActivityCollector>
+    }
+  >()
   let accepting = true
 
   const recordFinalOutcome = (
@@ -482,7 +490,11 @@ export function apply(ctx: Context, config?: Config): void {
               if (!accepting || lifecycle.signal.aborted) {
                 throw new Error('fortisloop: plugin is unloading')
               }
-              repairCollectors.set(sessionId, { turn: payload.turn, report })
+              repairCollectors.set(sessionId, {
+                turn: payload.turn,
+                report,
+                collector: createActivityCollector(),
+              })
               try {
                 agent.steer(makeSteerMessage(text))
               } catch (error) {
@@ -544,7 +556,7 @@ export function apply(ctx: Context, config?: Config): void {
       const collector = repairCollectors.get(sessionId)
       if (collector !== undefined && turn === collector.turn) {
         try {
-          for (const activity of extractActivities(event as unknown as EventLike)) {
+          for (const activity of collector.collector.consume(event as unknown as EventLike)) {
             collector.report(activity)
           }
         } catch {

@@ -16,6 +16,7 @@ import {
   ZH_TAGLINE,
   extractFencedBlocks,
   findStaleBudgetPhrases,
+  findStaleActivityPhrases,
   findStaleStatusPhrases,
   findStaleVerifierPhrases,
   headings,
@@ -26,6 +27,7 @@ import {
   validateReadme,
   validateRelativeLinks,
   validateStaleBudgetWording,
+  validateStaleActivityWording,
   validateStaleStatusWording,
   validateStaleVerifierWording,
 } from '../../scripts/validate-docs.mjs'
@@ -232,9 +234,11 @@ describe('documentation contract', () => {
   it('documents the verifier subagent, hybrid status history, route, retention, activities, and 修复 UI wording', () => {
     const scanned = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
     for (const file of scanned) {
+      expect(findStaleActivityPhrases(read(file)), file).toEqual([])
       expect(findStaleStatusPhrases(read(file)), file).toEqual([])
       expect(findStaleVerifierPhrases(read(file)), file).toEqual([])
     }
+    expect(validateStaleActivityWording(root)).toEqual([])
     expect(validateStaleStatusWording(root)).toEqual([])
     expect(validateStaleVerifierWording(root)).toEqual([])
     expect(
@@ -255,6 +259,21 @@ describe('documentation contract', () => {
         'subagents spawn startActivation VERIFIER_AGENT_PROMPT; timeoutMs 120000; 120 seconds',
       ),
     ).toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        'Compact, redacted, single-line excerpts of at most 180 characters; no full tool output; raw tool output, prompts, and final assistant prose are not rows; activities and history are not in the log line',
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        '活动文本经过脱敏、单行，最多 180 字符；不含完整工具输出；原始工具输出、提示词与最终助手正文都不是活动行；活动与历史不在日志行中',
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        'Summaries are at most 240 characters; redacted excerpts up to 8,000 and 4,000 characters; raw full tool output is never sent as a whole',
+      ),
+    ).toEqual([])
 
     const enReadme = read('README.md')
     const zhReadme = read('README.zh-CN.md')
@@ -268,6 +287,12 @@ describe('documentation contract', () => {
     expect(zhReadme).toContain('800 ms')
     expect(enReadme).toContain('latest 32 turns')
     expect(zhReadme).toContain('最近 32 个轮次')
+    for (const token of ['240', '8,000', '4,000', "state: 'error'"]) {
+      expect(enReadme, token).toContain(token)
+      expect(zhReadme, token).toContain(token)
+    }
+    for (const token of ['Input', 'Output']) expect(enReadme, token).toContain(token)
+    for (const token of ['输入', '输出']) expect(zhReadme, token).toContain(token)
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
 
@@ -291,6 +316,15 @@ describe('documentation contract', () => {
       expect(text, file).toContain('activities')
       expect(text, file).toContain('hidden')
       expect(text, file).toContain('visibility')
+      expect(text, file).toContain('240')
+      expect(text, file).toContain('8,000')
+      expect(text, file).toContain('4,000')
+      expect(text, file).toContain('createActivityCollector')
+      expect(text, file).toContain('tool:<callId>')
+      expect(text, file).toContain("state: 'error'")
+      expect(text, file).toContain('Input')
+      expect(text, file).toContain('Output')
+      expect(text, file).toContain('fl-act-*')
       expect(text, file).toContain('正在修复 · 已请求补充证据')
       expect(text, file).not.toContain('正在补救')
     }
@@ -314,6 +348,9 @@ describe('documentation contract', () => {
       expect(text, file).toContain('conversation.chat.turnTail')
       expect(text, file).toContain('visibility')
       expect(text, file).toContain('hidden')
+      expect(text, file).toContain('240')
+      expect(text, file).toContain('8,000')
+      expect(text, file).toContain('4,000')
     }
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
       const text = read(file)
@@ -327,6 +364,14 @@ describe('documentation contract', () => {
       expect(text, file).toContain('subagents')
       expect(text, file).toContain('spawn')
       expect(text, file).toContain('snapshotEvents()')
+      expect(text, file).toContain('240')
+      expect(text, file).toContain('8,000')
+      expect(text, file).toContain('4,000')
+      expect(text, file).toContain('Input')
+      expect(text, file).toContain('Output')
+      expect(text, file).toContain('fl-act-*')
+      expect(text, file).toContain('tool:<callId>')
+      expect(text, file).toContain("state: 'error'")
     }
     for (const file of ['docs/usage.zh-CN.md', 'docs/architecture.zh-CN.md', 'docs/DETAIL.zh-CN.md']) {
       expect(read(file), file).toContain('修复')

@@ -30,8 +30,18 @@ export type StatusActivityKind =
 
 /** One bounded, non-sensitive activity summary for an expandable status group. */
 export interface StatusActivity {
+  /** Stable per-call id used to replace a running row with its completed detail. */
+  id?: string
   kind: StatusActivityKind
   text: string
+  /** Full redacted/bounded reasoning text shown when a thinking row is expanded. */
+  detail?: string
+  /** Redacted/bounded tool input shown when a tool row is expanded. */
+  input?: string
+  /** Redacted/bounded tool output shown when a tool row is expanded. */
+  output?: string
+  /** Settlement of a tool row; absent while the call is still running. */
+  state?: 'ok' | 'error'
 }
 
 export type ActivityReporter = (activity: StatusActivity) => void

@@ -60,6 +60,16 @@ export interface ControllerDeps {
   log?: ((entry: LogEntry) => void) | undefined
 }
 
+function recordActivity(activities: StatusActivity[], activity: StatusActivity): void {
+  const index =
+    activity.id === undefined ? -1 : activities.findIndex((existing) => existing.id === activity.id)
+  if (index >= 0) {
+    activities[index] = { ...activity }
+    return
+  }
+  if (activities.length < MAX_STATUS_ACTIVITIES) activities.push({ ...activity })
+}
+
 interface TaskState {
   turn: number
   phase: ReviewPhase
@@ -172,9 +182,7 @@ export class FortisLoopController {
     state.phase = 'reviewing'
     state.reviewCount += 1
     const activities: StatusActivity[] = []
-    const report = (activity: StatusActivity): void => {
-      if (activities.length < MAX_STATUS_ACTIVITIES) activities.push({ ...activity })
-    }
+    const report = (activity: StatusActivity): void => recordActivity(activities, activity)
     this.publishStatus(input.sessionId, 'reviewing', input.turn, {}, activities)
 
     const verifySignal = AbortSignal.any([input.signal, state.abort.signal])
@@ -233,9 +241,7 @@ export class FortisLoopController {
     }
 
     const repairActivities: StatusActivity[] = []
-    const reportRepair = (activity: StatusActivity): void => {
-      if (repairActivities.length < MAX_STATUS_ACTIVITIES) repairActivities.push({ ...activity })
-    }
+    const reportRepair = (activity: StatusActivity): void => recordActivity(repairActivities, activity)
     try {
       input.steer(renderSteerMessage(verdict, snapshot.language), reportRepair)
     } catch {
