@@ -429,14 +429,6 @@ export function apply(ctx: Context, config?: Config): void {
   const lifecycle = new AbortController()
   const active = new Set<Promise<void>>()
   const finalOutcomes = new WeakMap<Agent, Map<string, FinalToolOutcome>>()
-  const repairCollectors = new Map<
-    string,
-    {
-      turn: number
-      report: ActivityReporter
-      collector: ReturnType<typeof createActivityCollector>
-    }
-  >()
   let accepting = true
 
   const recordFinalOutcome = (
@@ -482,25 +474,13 @@ export function apply(ctx: Context, config?: Config): void {
             signal: payload.signal,
             eligible: true,
             ...(outcomes === undefined ? {} : { outcomes }),
-            verify: (snapshot, signal, timeoutMs, report) => {
-              repairCollectors.delete(sessionId)
-              return verifyWithHost(ctx, agent, snapshot, signal, timeoutMs, report)
-            },
-            steer: (text, report) => {
+            verify: (snapshot, signal, timeoutMs, report) =>
+              verifyWithHost(ctx, agent, snapshot, signal, timeoutMs, report),
+            steer: (text) => {
               if (!accepting || lifecycle.signal.aborted) {
                 throw new Error('fortisloop: plugin is unloading')
               }
-              repairCollectors.set(sessionId, {
-                turn: payload.turn,
-                report,
-                collector: createActivityCollector(),
-              })
-              try {
-                agent.steer(makeSteerMessage(text))
-              } catch (error) {
-                repairCollectors.delete(sessionId)
-                throw error
-              }
+              agent.steer(makeSteerMessage(text))
             },
             isCurrent: () => {
               if (!accepting || lifecycle.signal.aborted) return false
@@ -544,7 +524,6 @@ export function apply(ctx: Context, config?: Config): void {
 
     yield ctx.on('agent/inbox/inserted', ({ agent, message }) => {
       if (message.source.kind === 'user') {
-        repairCollectors.delete(String(agent.session.id))
         controller.handleUserInput(String(agent.session.id))
       }
     })
@@ -552,34 +531,20 @@ export function apply(ctx: Context, config?: Config): void {
     yield ctx.on('session/event', (session, event) => {
       const data = asRecord(event.data)
       const turn = typeof data?.['turn'] === 'number' ? data['turn'] : undefined
-      const sessionId = String(session.id)
-      const collector = repairCollectors.get(sessionId)
-      if (collector !== undefined && turn === collector.turn) {
-        try {
-          for (const activity of collector.collector.consume(event as unknown as EventLike)) {
-            collector.report(activity)
-          }
-        } catch {
-          // Display-only activity collection must never affect the Host loop.
-        }
-      }
       if (turn === undefined) return
+      const sessionId = String(session.id)
       if (event.type === 'turn/start') {
-        repairCollectors.delete(sessionId)
         controller.handleTurnStart(sessionId, turn)
       } else if (event.type === 'turn/end') {
-        repairCollectors.delete(sessionId)
         controller.handleTurnEnd(sessionId, turn)
       }
     })
 
     yield ctx.on('agent/disposed', ({ agent }) => {
-      repairCollectors.delete(String(agent.session.id))
       controller.handleSessionDisposed(String(agent.session.id))
     })
 
     yield ctx.on('session/disposed', (session) => {
-      repairCollectors.delete(String(session.id))
       controller.handleSessionDisposed(String(session.id))
     })
 
@@ -587,7 +552,6 @@ export function apply(ctx: Context, config?: Config): void {
       accepting = false
       lifecycle.abort(new Error('fortisloop: plugin unloaded'))
       controller.dispose()
-      repairCollectors.clear()
       await Promise.allSettled([...active])
     }
   }, 'fortisloop lifecycle')

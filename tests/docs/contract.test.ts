@@ -248,9 +248,14 @@ describe('documentation contract', () => {
     ).not.toEqual([])
     expect(
       findStaleStatusPhrases(
-        'a live node polls every 800 ms and the closed turn uses conversation.chat.turnTail; 正在修复 · 已请求补充证据',
+        'a live node polls every 800 ms and the closed turn uses conversation.chat.turnTail; groupTree: turn',
       ),
     ).toEqual([])
+    expect(
+      findStaleStatusPhrases(
+        'Remediating · gaps sent to the agent; 正在修复 · 已请求补充证据; including the live `reviewing` and `remediating` rows; 包括实时的 `reviewing` 与 `remediating` 行',
+      ),
+    ).not.toEqual([])
     expect(
       findStaleVerifierPhrases('ctx.llm.stream with temperature 0 and maxTokens 1024; 15 seconds; 15000'),
     ).not.toEqual([])
@@ -274,6 +279,16 @@ describe('documentation contract', () => {
         'Summaries are at most 240 characters; redacted excerpts up to 8,000 and 4,000 characters; raw full tool output is never sent as a whole',
       ),
     ).toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        'Only `reviewing` and `remediating` history entries may carry `activities`; main-Agent repair activities; repair group; repair children; repairCollectors; 修复活动采集器; 修复组',
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        'Only `reviewing` entries carry `activities`; `remediating` entries carry `detail` only; main-Agent remediation stays in the native process summary',
+      ),
+    ).toEqual([])
 
     const enReadme = read('README.md')
     const zhReadme = read('README.zh-CN.md')
@@ -293,6 +308,10 @@ describe('documentation contract', () => {
     }
     for (const token of ['Input', 'Output']) expect(enReadme, token).toContain(token)
     for (const token of ['输入', '输出']) expect(zhReadme, token).toContain(token)
+    for (const token of ["groupTree: 'turn'", '正在分析请求', 'FortisLoop independent verification']) {
+      expect(enReadme, token).toContain(token)
+      expect(zhReadme, token).toContain(token)
+    }
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
 
@@ -325,7 +344,11 @@ describe('documentation contract', () => {
       expect(text, file).toContain('Input')
       expect(text, file).toContain('Output')
       expect(text, file).toContain('fl-act-*')
-      expect(text, file).toContain('正在修复 · 已请求补充证据')
+      expect(text, file).toContain("groupTree: 'turn'")
+      expect(text, file).toContain('正在分析请求')
+      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toContain('data-fortisloop-status')
+      expect(text, file).toContain('reviewing')
       expect(text, file).not.toContain('正在补救')
     }
     for (const file of ['docs/architecture.md', 'docs/architecture.zh-CN.md']) {
@@ -337,6 +360,18 @@ describe('documentation contract', () => {
       expect(text, file).toContain('session/event')
       expect(text, file).toContain('snapshotEvents()')
     }
+    expect(read('docs/architecture.md')).toContain('only verification-agent rows')
+    expect(read('docs/architecture.md')).toContain('Turn-level')
+    expect(read('docs/architecture.md')).toContain('Internal only (not rendered)')
+    expect(read('docs/usage.md')).toContain('only verification-agent rows')
+    expect(read('docs/usage.md')).toContain('Turn-level')
+    expect(read('docs/usage.md')).toContain('Internal only (not rendered)')
+    expect(read('docs/architecture.zh-CN.md')).toContain('只渲染验收子 Agent')
+    expect(read('docs/architecture.zh-CN.md')).toContain('Turn 级')
+    expect(read('docs/architecture.zh-CN.md')).toContain('仅内部（不渲染）')
+    expect(read('docs/usage.zh-CN.md')).toContain('只显示验收子 Agent')
+    expect(read('docs/usage.zh-CN.md')).toContain('Turn 级')
+    expect(read('docs/usage.zh-CN.md')).toContain('仅内部（不渲染）')
     expect(read('docs/architecture.md')).toContain('highest turn')
     expect(read('docs/usage.md')).toContain("getProvider('spawn')")
     expect(read('docs/usage.zh-CN.md')).toContain("getProvider('spawn')")
@@ -351,6 +386,9 @@ describe('documentation contract', () => {
       expect(text, file).toContain('240')
       expect(text, file).toContain('8,000')
       expect(text, file).toContain('4,000')
+      expect(text, file).toContain("groupTree: 'turn'")
+      expect(text, file).toContain('正在分析请求')
+      expect(text, file).toContain('FortisLoop independent verification')
     }
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
       const text = read(file)
@@ -372,6 +410,11 @@ describe('documentation contract', () => {
       expect(text, file).toContain('fl-act-*')
       expect(text, file).toContain('tool:<callId>')
       expect(text, file).toContain("state: 'error'")
+      expect(text, file).toContain("groupTree: 'turn'")
+      expect(text, file).toContain('正在分析请求')
+      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toContain('reviewing')
+      expect(text, file).toContain('remediating')
     }
     for (const file of ['docs/usage.zh-CN.md', 'docs/architecture.zh-CN.md', 'docs/DETAIL.zh-CN.md']) {
       expect(read(file), file).toContain('修复')

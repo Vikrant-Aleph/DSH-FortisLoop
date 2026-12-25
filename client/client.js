@@ -34,7 +34,6 @@ window.__ModuleLoader__.load({
     const DICTIONARIES = {
       en: {
         reviewing: 'Reviewing evidence…',
-        remediating: 'Remediating · gaps sent to the agent',
         'passed.verified': 'Check passed · latest tests passed',
         'passed.not-required': 'Check passed · evidence supports completion',
         passed: 'Check passed',
@@ -56,7 +55,6 @@ window.__ModuleLoader__.load({
       },
       zh: {
         reviewing: '正在验收…',
-        remediating: '正在修复 · 已请求补充证据',
         'passed.verified': '验收通过 · 最新测试通过',
         'passed.not-required': '验收通过 · 证据充分',
         passed: '验收通过',
@@ -327,7 +325,7 @@ window.__ModuleLoader__.load({
         if (status.tests === 'not-required') return 'passed.not-required'
         return 'passed'
       }
-      if (status.state === 'reviewing' || status.state === 'remediating') return status.state
+      if (status.state === 'reviewing') return status.state
       if (status.state === 'not-passed' || status.state === 'blocked' || status.state === 'unverified') {
         return status.state
       }
@@ -434,6 +432,11 @@ window.__ModuleLoader__.load({
           anchorSeq: state.lastSeq + 0.06,
           location: context.start.location,
           visibility: state.closed ? 'hidden' : 'visible',
+          // Native process rows (reasoning, tool calls) are folded into the
+          // Turn's process disclosure. This row is a peer of that disclosure,
+          // not one of its members, both while the turn is live and in the
+          // hidden closed-turn state.
+          groupTree: 'turn',
           data: { turn: state.turn, closed: state.closed },
         }
       },
@@ -497,10 +500,16 @@ window.__ModuleLoader__.load({
 
       if (!Array.isArray(history) || history.length === 0) return null
       const rows = []
+      let lastVisibleState
       for (let index = 0; index < history.length; index += 1) {
         const status = history[index]
+        // Main-Agent repair steps stay in DSH's native process summary. The
+        // FortisLoop reply rows display only the independent verifier's
+        // reviewing groups and its terminal outcomes.
+        if (status.state === 'remediating') continue
         const key = statusKey(status)
         if (key === null) continue
+        lastVisibleState = status.state
         const label = typeof t === 'function' ? t(key) : key
         const detail =
           typeof status.detail === 'string' && status.detail.length > 0 ? ` · ${status.detail}` : ''
@@ -605,7 +614,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
-          'data-fortisloop-status': history[history.length - 1]?.state,
+          'data-fortisloop-status': lastVisibleState,
           'data-fortisloop-turn': turn,
           style: ROWS_STYLE,
         },

@@ -110,6 +110,13 @@ export const STALE_STATUS_PATTERNS = [
   /只在轮次结束后/,
   /Why is there no status strip\?/i,
   /为什么没有看到状态条？/,
+  /Remediating · gaps sent to the agent/i,
+  /正在修复 · 已请求补充证据/,
+  /including the live `reviewing` and `remediating` rows/i,
+  /including `reviewing` and `remediating` entries/i,
+  /including the transient reviewing and remediating rows/i,
+  /包括实时的 `reviewing` 与 `remediating` 行/,
+  /每个已发布行——包括瞬态的正在验收与正在修复行/,
 ]
 
 const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
@@ -162,6 +169,27 @@ export const STALE_ACTIVITY_PATTERNS = [
   /活动与历史不在日志行中/,
   /绝不含活动、原始提示/,
   /不含活动、原始提示/,
+  /only `reviewing` and `remediating` history entries may carry/i,
+  /activity rows exist only on `reviewing` and `remediating` history entries/i,
+  /活动行只出现在 `reviewing` 与 `remediating` 历史记录/,
+  /只有 `reviewing` 与 `remediating` 历史记录可能携带/,
+  /reviewing or repair group/i,
+  /repair group/i,
+  /修复组/,
+  /repair activities/i,
+  /修复活动/,
+  /repair children/i,
+  /repairCollectors/i,
+  /reportRepair/i,
+  /repair collector/i,
+  /修复活动采集器/,
+  /both the verifier child's real session events and the main Agent's repair events use this collector/i,
+  /main-Agent repair events use this collector/i,
+  /主 Agent 的修复事件都使用这个采集器/,
+  /after a steer, the Host captures the main Agent/i,
+  /引导后，Host 采集主 Agent/,
+  /native DSH process summaries may duplicate them/i,
+  /原生 DSH 过程摘要也可能显示这些动作/,
 ]
 
 export const EN_INTRO =
@@ -210,6 +238,9 @@ const README_CONTRACT = {
       '8,000',
       '4,000',
       "state: 'error'",
+      "groupTree: 'turn'",
+      '正在分析请求',
+      'FortisLoop independent verification',
     ],
   },
   'README.zh-CN.md': {
@@ -246,6 +277,9 @@ const README_CONTRACT = {
       '8,000',
       '4,000',
       "state: 'error'",
+      "groupTree: 'turn'",
+      '正在分析请求',
+      'FortisLoop independent verification',
     ],
   },
 }
@@ -811,6 +845,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'detail',
     'input',
     'output',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'FortisLoop independent verification',
+    'reviewing',
+    'remediating',
     '@deepseek-ai/dsh-client-ui-chat',
     'fortisloop-status',
   ]) {
@@ -859,7 +898,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'Input',
     'Output',
     'fl-act-*',
-    '正在修复 · 已请求补充证据',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'FortisLoop independent verification',
+    'data-fortisloop-status',
+    'reviewing',
     '200',
     'detail',
     'FortisLoop',
@@ -911,7 +954,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'Input',
     'Output',
     'fl-act-*',
-    '正在修复 · 已请求补充证据',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'FortisLoop independent verification',
+    'data-fortisloop-status',
+    'reviewing',
   ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
@@ -921,6 +968,36 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   for (const token of ['200', 'detail', 'remediating', 'not-passed', 'blocked', 'data-boundaries']) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+    if (!zhArchitecture.includes(token))
+      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const token of [
+    'only verification-agent rows',
+    'Internal only (not rendered)',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'Turn-level',
+  ]) {
+    if (!enUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
+    if (!enArchitecture.includes(token))
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const token of [
+    '只显示验收子 Agent',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'Turn 级',
+    '仅内部（不渲染）',
+  ]) {
+    if (!zhUsage.includes(token)) issue(issues, `docs/usage.zh-CN.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const token of [
+    '只渲染验收子 Agent',
+    "groupTree: 'turn'",
+    '正在分析请求',
+    'Turn 级',
+    '仅内部（不渲染）',
+  ]) {
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
   }

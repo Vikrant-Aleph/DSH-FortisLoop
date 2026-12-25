@@ -336,7 +336,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(Object.keys(dicts).sort()).toEqual(['en', 'zh'])
     expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
     expect(dicts.zh.reviewing).toBe('正在验收…')
-    expect(dicts.zh.remediating).toBe('正在修复 · 已请求补充证据')
+    expect(dicts.zh.remediating).toBeUndefined()
     expect(dicts.zh['passed.verified']).toBe('验收通过 · 最新测试通过')
     expect(dicts.zh['passed.not-required']).toBe('验收通过 · 证据充分')
     expect(dicts.zh['not-passed']).toBe('未通过 · 已停止干预')
@@ -381,6 +381,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
       anchorSeq: 10.06,
       location,
       visibility: 'visible',
+      groupTree: 'turn',
       data: { turn: 3, closed: false },
     })
 
@@ -403,6 +404,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
       key: 'fortisloop-status:3',
       kind: 'fortisloop-status',
       visibility: 'hidden',
+      groupTree: 'turn',
       anchorSeq: 28.06,
       data: { turn: 3, closed: true },
     })
@@ -411,7 +413,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(definition.buildViewNode({ key: 'x', id: '3', start: { location }, state: undefined })).toBeNull()
   })
 
-  it('polls while a turn is open, shows the full status history, and expands real activity rows', async () => {
+  it('polls while a turn is open, shows only verification history rows, and expands real activity rows', async () => {
     const harness = new HooksHarness()
     let current: unknown[] = [
       {
@@ -451,7 +453,13 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     await flush()
     let tree = harness.render(mounted.component, props)
     let rows = rootRows(tree)
-    expect(rows).toHaveLength(4)
+    expect(rows).toHaveLength(3)
+    expect(rows.map(rowLabel)).toEqual([
+      'FortisLoop · 正在验收…',
+      'FortisLoop · 正在验收…',
+      'FortisLoop · 验收通过 · 最新测试通过',
+    ])
+    expect(rows.map(rowLabel).join('|')).not.toContain('正在修复')
     expect(tree?.props['data-fortisloop-status']).toBe('passed')
     expect(tree?.props['data-fortisloop-turn']).toBe(2)
     expect(tree?.props.role).toBeUndefined()
@@ -491,16 +499,18 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(at(children ?? [], 1).props['data-fortisloop-activity']).toBe('read')
     expect(activityRowText(at(children ?? [], 1))).toBe('读取 · tests/cart.test.ts')
 
-    const repair = at(rows, 1)
-    expect(rowLabel(repair)).toBe('FortisLoop · 正在修复 · 已请求补充证据 · 补上缺失的测试')
-    ;((repair.children[0] as TreeNode).props.onClick as () => void)()
+    const secondReview = at(rows, 1)
+    expect(secondReview.props['data-fortisloop-group']).toBe('true')
+    expect(rowLabel(secondReview)).toBe('FortisLoop · 正在验收…')
+    ;((secondReview.children[0] as TreeNode).props.onClick as () => void)()
     tree = harness.render(mounted.component, props)
     rows = rootRows(tree)
     children = groupChildren(at(rows, 1))
-    expect(activityRowText(at(children ?? [], 0))).toBe('运行命令 · pnpm test')
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children ?? [], 0))).toBe('思考 · 复查测试结果')
     expect(at(rows, 1).props['data-fortisloop-group']).toBe('true')
 
-    const final = at(rows, 3)
+    const final = at(rows, 2)
     expect(rowLabel(final)).toBe('FortisLoop · 验收通过 · 最新测试通过')
     expect(final.props['data-fortisloop-group']).toBeUndefined()
     expect(final.type).toBe('div')
@@ -511,19 +521,15 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect((final.props.style as Record<string, unknown>).borderRadius).toBeUndefined()
     expect((final.props.style as Record<string, unknown>).background).toBeUndefined()
 
-    current = [
-      ...current.slice(0, 3),
-      { state: 'passed', turn: 2, tests: 'verified' },
-      { state: 'unverified', turn: 2 },
-    ]
+    current = [...current, { state: 'unverified', turn: 2 }]
     at(mounted.intervals, 0).callback()
     await flush()
     expect(mounted.requests).toHaveLength(2)
     tree = harness.render(mounted.component, props)
     rows = rootRows(tree)
-    expect(rows).toHaveLength(5)
+    expect(rows).toHaveLength(4)
     expect(tree?.props['data-fortisloop-status']).toBe('unverified')
-    expect(rowLabel(at(rows, 4))).toBe('FortisLoop · 未验证 · 已放行原流程')
+    expect(rowLabel(at(rows, 3))).toBe('FortisLoop · 未验证 · 已放行原流程')
     expect(groupChildren(at(rows, 0))).toHaveLength(2)
 
     expect(at(mounted.requests, 0).init.signal?.aborted).toBe(false)
@@ -699,13 +705,19 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
   })
 
-  it('keeps the header plain when there are no concrete activities and hides other-turn histories', async () => {
+  it('keeps headers plain for invalid/missing activities and hides remediation and other-turn histories', async () => {
     const harness = new HooksHarness()
     const mounted = mountClient(
       harness,
       responseWith([
         { state: 'reviewing', turn: 3 },
-        { state: 'remediating', turn: 3, detail: 'g', activities: [{ kind: 'bogus', text: 'x' }] },
+        { state: 'reviewing', turn: 3, activities: [{ kind: 'bogus', text: 'x' }] },
+        {
+          state: 'remediating',
+          turn: 3,
+          detail: 'g',
+          activities: [{ kind: 'commands', text: 'ignored' }],
+        },
         { state: 'passed', turn: 3, tests: 'verified' },
       ]),
     )
@@ -717,9 +729,22 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(rows).toHaveLength(3)
     expect(at(rows, 0).props['data-fortisloop-group']).toBeUndefined()
     expect(at(rows, 1).props['data-fortisloop-group']).toBeUndefined()
-    expect(at(rows, 1).children[0]).toBe('FortisLoop · Remediating · gaps sent to the agent · g')
+    expect(at(rows, 1).children[0]).toBe('FortisLoop · Reviewing evidence…')
     expect(at(rows, 1).props.role).toBeUndefined()
     expect(rowLabel(at(rows, 2))).toBe('FortisLoop · Check passed · latest tests passed')
+
+    const repairOnly = new HooksHarness()
+    const repairOnlyMounted = mountClient(
+      repairOnly,
+      responseWith([{ state: 'remediating', turn: 1, detail: 'g' }]),
+    )
+    const repairOnlyProps = turnTailProps(1, (key) => key)
+    repairOnly.render(repairOnlyMounted.component, repairOnlyProps)
+    expect(repairOnly.render(repairOnlyMounted.component, repairOnlyProps)).toBeNull()
+    repairOnly.runEffects()
+    await flush()
+    expect(repairOnly.render(repairOnlyMounted.component, repairOnlyProps)).toBeNull()
+    repairOnly.unmount()
 
     const other = new HooksHarness()
     const otherMounted = mountClient(other, responseWith([{ state: 'passed', turn: 99, tests: 'verified' }]))
@@ -760,8 +785,6 @@ describe('in-reply FortisLoop chat node client plugin', () => {
 
   it.each([
     ['reviewing', undefined, 'en', 'FortisLoop · Reviewing evidence…'],
-    ['remediating', undefined, 'en', 'FortisLoop · Remediating · gaps sent to the agent'],
-    ['remediating', undefined, 'zh', 'FortisLoop · 正在修复 · 已请求补充证据'],
     ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
     ['not-passed', undefined, 'en', 'FortisLoop · Not passed · intervention stopped'],
     ['unverified', undefined, 'en', 'FortisLoop · Unverified · original flow continued'],

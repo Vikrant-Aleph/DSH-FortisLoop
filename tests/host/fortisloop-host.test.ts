@@ -558,21 +558,10 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(mainHistory).toHaveLength(4)
     expect(mainHistory[0]).toMatchObject({ turn: 1, activities: [] })
     expect(mainHistory[1]).toMatchObject({ turn: 1 })
-    expect(mainHistory[1]?.activities).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'commands',
-          text: 'pnpm test',
-          input: 'pnpm test',
-          state: 'ok',
-        }),
-      ]),
-    )
-    expect(
-      (mainHistory[1]?.activities as { output?: string }[] | undefined)?.some((activity) =>
-        activity.output?.includes('5 passed'),
-      ),
-    ).toBe(true)
+    // Main-Agent repair steps stay in DSH's native process rows, not in the
+    // FortisLoop remediating entry.
+    expect(mainHistory[1]?.activities).toBeUndefined()
+    expect(result.eventTypes.filter((type) => type === 'tool/call')).toHaveLength(2)
     expect(mainHistory[1]?.detail).toContain('请补充最新修改之后运行相关测试')
     expect(mainHistory[2]).toMatchObject({ turn: 1, activities: [] })
     expect(mainHistory[3]).toEqual({ state: 'passed', turn: 1, tests: 'verified' })
@@ -634,16 +623,8 @@ describe('packed plugin in the real DSH Agent Loop', () => {
         ]),
       )
     }
-    expect(history[1]?.activities).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'commands',
-          text: 'pnpm test',
-          input: 'pnpm test',
-          state: 'ok',
-        }),
-      ]),
-    )
+    expect(history[1]?.activities).toBeUndefined()
+    expect(result.eventTypes.filter((type) => type === 'tool/call')).toHaveLength(2)
     expect(history[3]).toMatchObject({ state: 'passed', turn: 1, tests: 'verified' })
   })
 

@@ -50,7 +50,7 @@ export interface TurnStoppingInput {
     timeoutMs: number,
     report: ActivityReporter,
   ) => Promise<VerifyResult>
-  steer: (text: string, report: ActivityReporter) => void
+  steer: (text: string) => void
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
   isCurrent?: (() => boolean) | undefined
 }
@@ -240,23 +240,15 @@ export class FortisLoopController {
       return
     }
 
-    const repairActivities: StatusActivity[] = []
-    const reportRepair = (activity: StatusActivity): void => recordActivity(repairActivities, activity)
     try {
-      input.steer(renderSteerMessage(verdict, snapshot.language), reportRepair)
+      input.steer(renderSteerMessage(verdict, snapshot.language))
     } catch {
       this.finishUnverified(input.sessionId, state, 'steer-failed')
       return
     }
     state.steerCount += 1
     state.phase = 'remediating'
-    this.publishStatus(
-      input.sessionId,
-      'remediating',
-      state.turn,
-      { detail: verdictDetail(verdict) },
-      repairActivities,
-    )
+    this.publishStatus(input.sessionId, 'remediating', state.turn, { detail: verdictDetail(verdict) })
   }
 
   private finishUnverified(sessionId: string, state: TaskState, code: UnverifiedCode): void {

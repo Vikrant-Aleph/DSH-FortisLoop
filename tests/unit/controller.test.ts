@@ -101,7 +101,7 @@ function makeInput(
     signal: options.signal ?? new AbortController().signal,
     eligible: options.eligible ?? true,
     verify,
-    steer: (_text, _report) => {
+    steer: (_text) => {
       if (options.steerThrows === true) throw new Error('steer failed')
       // Recorded by the caller through the harness callback below.
     },
@@ -130,7 +130,7 @@ function harnessInput(
       },
       options,
     ),
-    steer: (text, _report) => {
+    steer: (text) => {
       if (options.steerThrows === true) throw new Error('steer failed')
       harness.steerCalls.push(text)
     },
@@ -278,11 +278,10 @@ describe('FortisLoopController', () => {
       state: 'remediating',
       turn: 1,
       detail: REVISE.missing.join(' '),
-      activities: [],
     })
     expect(h.controller.historyFor('session-1', 1)).toEqual([
       { state: 'reviewing', turn: 1, activities: [] },
-      { state: 'remediating', turn: 1, detail: REVISE.missing.join(' '), activities: [] },
+      { state: 'remediating', turn: 1, detail: REVISE.missing.join(' ') },
     ])
     expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'remediating'])
 
@@ -325,7 +324,6 @@ describe('FortisLoopController', () => {
           state: 'remediating',
           turn: 1,
           detail: REVISE.missing.join(' '),
-          activities: [],
         })
       } else {
         expect(h.steerCalls).toHaveLength(MAX_STEERS_PER_TASK)
@@ -540,7 +538,7 @@ describe('FortisLoopController', () => {
     expect(h.controller.statusFor('session-1')).toBeNull()
   })
 
-  it('records bounded activity rows for reviewing and remediating groups', async () => {
+  it('records bounded activity rows for the reviewing group only', async () => {
     const h = makeHarness()
     let sawReport = false
     const verify = async (
@@ -557,14 +555,6 @@ describe('FortisLoopController', () => {
       return reviseOutcome
     }
     const input = harnessInput(h, noTestEvents(), verify)
-    const originalSteer = input.steer
-    input.steer = (text, report) => {
-      originalSteer(text, report)
-      report({ kind: 'commands', text: 'pnpm test' })
-      for (let index = 0; index < MAX_STATUS_ACTIVITIES + 5; index += 1) {
-        report({ kind: 'read', text: `repair-${index}.ts` })
-      }
-    }
     await h.controller.handleTurnStopping(input)
     expect(sawReport).toBe(true)
     const [reviewing, remediating] = h.controller.historyFor('session-1', 1)
@@ -573,9 +563,8 @@ describe('FortisLoopController', () => {
     expect(reviewing?.activities?.[0]).toEqual({ kind: 'thinking', text: 'inspect the evidence' })
     expect(reviewing?.activities?.[1]).toEqual({ kind: 'read', text: 'file-0.ts' })
     expect(remediating?.state).toBe('remediating')
-    expect(remediating?.activities).toHaveLength(MAX_STATUS_ACTIVITIES)
-    expect(remediating?.activities?.[0]).toEqual({ kind: 'commands', text: 'pnpm test' })
-    expect(h.controller.statusFor('session-1')?.activities).toHaveLength(MAX_STATUS_ACTIVITIES)
+    expect(remediating?.activities).toBeUndefined()
+    expect(h.controller.statusFor('session-1')?.activities).toBeUndefined()
   })
 
   it('discards stale results when the final freshness predicate fails after the await', async () => {
