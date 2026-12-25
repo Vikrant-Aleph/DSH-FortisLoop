@@ -7,7 +7,11 @@ from the matching `## [<version>]` sections of this file and `CHANGELOG.md`.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Changed
+
+- DSH compatibility range widened after the published `v0.1.0-beta.1` release: `engines.dsh` is now `^0.3.0-alpha.1 || 0.4.0-alpha.1` (minimum verified version `0.3.0-alpha.1`; the host suite passed 6/6 on `0.3.0-alpha.1`, `0.3.0-rc.1`, `0.3.0-rc.5`, and `0.4.0-alpha.1`). Node `^24.22.3 || >=26.13.1` is unchanged. The published `v0.1.0-beta.1` release still carries `engines.dsh: 0.3.0-rc.5` and does not include this compatibility refresh.
+- Brand and package metadata: the project and package icon is replaced with the new 560×560 DSH-FortisLoop SVG; the npm package description and GitHub repository description are bilingual.
+- Documentation: the default documentation is Chinese (`README.md`, `docs/usage.md`, `docs/architecture.md`, `docs/DETAIL.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`), with English translations in the corresponding `.en.md` files; all English documentation contains no Han characters. The bilingual project introduction lives in the repository and npm descriptions (the Chinese README is Chinese-only).
 
 ## [0.1.0-beta.1] - 2026-12-26
 

@@ -82,7 +82,7 @@ describe('documentation contract', () => {
     expect(validateDocs(root)).toHaveLength(0)
   })
 
-  it('keeps the fixed opening order, bilingual Chinese overview, and English-only overview', () => {
+  it('keeps the fixed opening order, Chinese-only default prose, and English-only overview', () => {
     for (const readme of READMES) {
       expect(validateReadme(root, readme)).toEqual([])
       expect(headings(read(readme), 1)).toEqual(['DSH-FortisLoop'])
@@ -95,16 +95,21 @@ describe('documentation contract', () => {
     expect(headings(read('README.md'), 2).slice(0, 3)).toEqual(['简介', '安装方式', '安装前后发生了什么'])
     expect(read('README.en.md')).toContain(EN_INTRO)
     expect(read('README.md')).toContain(ZH_INTRO)
-    expect(read('README.md')).toContain('**English overview**')
-    expect(read('README.md')).toContain(EN_INTRO)
     expect(read('README.en.md')).toContain(EN_TAGLINE)
     expect(read('README.md')).toContain(ZH_TAGLINE)
     expect(read('README.en.md')).not.toContain(ZH_TAGLINE)
     expect(read('README.md')).not.toContain(EN_TAGLINE)
+    for (const forbidden of [
+      'English overview',
+      '**English overview**',
+      EN_INTRO,
+      'Check failed · repair requested',
+      'Reviewing evidence…',
+      'Remediating',
+    ]) {
+      expect(read('README.md'), forbidden).not.toContain(forbidden)
+    }
     expect(read('README.en.md').indexOf('**English overview**')).toBe(-1)
-    expect(read('README.md').indexOf('**English overview**')).toBeGreaterThan(
-      read('README.md').indexOf(ZH_INTRO),
-    )
     expect(read('README.en.md').indexOf(EN_INTRO)).toBeLessThan(
       read('README.en.md').indexOf('## Installation'),
     )
@@ -128,15 +133,61 @@ describe('documentation contract', () => {
       expect(second).toContain('classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C')
       expect(second.split('#FFF5E3')).toHaveLength(2)
       expect(second).toContain('R --> B')
-      // Invisible rank links keep the four outcomes narrow without changing visible nodes or edges.
-      expect(second).toContain('F ~~~ S')
-      expect(second).toContain('R ~~~ U')
-      expect(second.indexOf('F ~~~ S')).toBeGreaterThan(second.indexOf('R --> B'))
+      expect(second).toContain('E --> Q{')
+      expect(second).toContain('Q -->|')
+      expect(second).toContain('V -->|')
+      expect(second).toContain('class A,B,C,D,E,Q base')
+      expect(second).toContain('class N,K,U,Z endNode')
     }
     for (const label of ['User task', 'Calls a tool?', 'Turn ends']) expect(en[0]).toContain(label)
     for (const label of ['用户任务', '调用工具？', '本轮结束']) expect(zh[0]).toContain(label)
     expect(en[1]).not.toContain('用户任务')
     expect(zh[1]).not.toContain('User task')
+    for (const label of [
+      'Enabled and eligible?',
+      'Not eligible · original flow ends unchanged',
+      'Check passed',
+      'Feedback gap · continue within budget',
+      'Not passed · intervention stopped',
+      'Blocked · explain and end',
+      'Unverified · original flow continues - not a pass',
+      'revise with budget remaining',
+      'Eighth revise or steer budget exhausted',
+    ]) {
+      expect(en[1], label).toContain(label)
+    }
+    for (const label of [
+      '启用且满足验收条件？',
+      '不进入验收 · 原流程照常结束',
+      '验收通过',
+      '反馈缺口 · 预算内继续',
+      '未通过 · 停止干预',
+      '受阻 · 说明原因并结束',
+      '未验证 · 原流程继续（不算通过）',
+      'revise 且预算尚余',
+      '第八次 revise 或引导预算耗尽',
+    ]) {
+      expect(zh[1], label).toContain(label)
+    }
+    for (const stale of [
+      'First actionable gap',
+      'Blocked or recheck not passed',
+      'Check could not complete',
+    ]) {
+      expect(en[1]).not.toContain(stale)
+    }
+    for (const stale of ['首次发现可补缺口', '受阻或复验未过', '验收异常']) {
+      expect(zh[1]).not.toContain(stale)
+    }
+    expect(read('README.en.md')).toContain('eight reviews and seven steers')
+    expect(read('README.en.md')).toContain('this is not a pass')
+    expect(read('README.en.md')).toContain('not-passed')
+    expect(read('README.en.md')).toContain('`blocked`')
+    expect(read('README.en.md')).toContain('`unverified`')
+    expect(read('README.md')).toContain('八次验收、七条引导')
+    expect(read('README.md')).toContain('并不代表通过')
+    expect(read('README.md')).toContain('`blocked`')
+    expect(read('README.md')).toContain('`unverified`')
   })
 
   it('references the local logo in both README title areas with localized alternative text', () => {
@@ -225,7 +276,6 @@ describe('documentation contract', () => {
       expect(text).toContain('0.1.0-beta.1')
       expect(text).toContain('v0.1.0-beta.1')
       expect(text).toContain('2026-12-26')
-      expect(text).toContain('GitHub prerelease')
       expect(text).toContain('DSH-FortisLoop 0.1.0-beta.1')
       expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
       expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
@@ -243,8 +293,20 @@ describe('documentation contract', () => {
       expect(text).toContain('`timeoutMs`')
       expect(text).toContain('`120000`')
       expect(text).toMatch(/1[–.]+600000/)
-      expect(text).toMatch(/not published on npm|没有发布到 npm/)
+      expect(text).toMatch(/npm is not published|npm 也未发布|没有 npm 发布|没有发布到 npm/)
       expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
+    }
+    expect(read('README.en.md')).toContain('GitHub prerelease')
+    expect(read('README.md')).toContain('GitHub 预发布版')
+    expect(read('README.md')).not.toContain('GitHub prerelease')
+    expect(read('README.en.md')).toContain('Published beta.1 versus current main')
+    expect(read('README.en.md')).toContain('unreleased post-beta.1 refresh')
+    expect(read('README.en.md')).toContain('old 36×36 icon')
+    expect(read('README.md')).toContain('已发布的 beta.1 与当前 main 的区别')
+    expect(read('README.md')).toContain('beta.1 之后尚未发布的刷新')
+    expect(read('README.md')).toContain('旧的 36×36 图标')
+    for (const file of DOC_FILES) {
+      expect(read(file), file).not.toMatch(/0\.1\.0-beta\.2|v0\.1\.0-beta\.2/)
     }
     for (const contributing of ['CONTRIBUTING.en.md', 'CONTRIBUTING.md']) {
       const text = read(contributing)
@@ -387,14 +449,17 @@ describe('documentation contract', () => {
       'step/end',
       'boundaries',
       'revised',
-      'Check failed · repair requested',
       'data-fortisloop-slot',
       'tailView',
     ]) {
       expect(enReadme, token).toContain(token)
       expect(zhReadme, token).toContain(token)
     }
+    expect(enReadme).toContain('Check failed · repair requested')
     expect(zhReadme).toContain('验收未通过 · 已请求修复')
+    expect(zhReadme).not.toContain('Check failed · repair requested')
+    expect(zhReadme).not.toContain('Reviewing evidence…')
+    expect(zhReadme).not.toContain('Remediating')
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
 
@@ -426,8 +491,6 @@ describe('documentation contract', () => {
       for (const version of VERIFIED_DSH_VERSIONS) expect(text, file).toContain(version)
       expect(text, file).toContain('tool:<callId>')
       expect(text, file).toContain("state: 'error'")
-      expect(text, file).toContain('Input')
-      expect(text, file).toContain('Output')
       expect(text, file).toContain('fl-act-*')
       expect(text, file).toContain("groupTree: 'turn'")
       expect(text, file).toContain('FortisLoop independent verification')
@@ -440,7 +503,6 @@ describe('documentation contract', () => {
         'step/end',
         'boundaries',
         'revised',
-        'Check failed · repair requested',
         'data-fortisloop-slot',
         'tailView',
       ]) {
@@ -470,12 +532,24 @@ describe('documentation contract', () => {
     expect(read('docs/usage.en.md')).toContain('only verification-agent work')
     expect(read('docs/usage.en.md')).toContain('Turn-level')
     expect(read('docs/usage.en.md')).toContain('Internal only (not rendered)')
+    for (const file of ['docs/architecture.en.md', 'docs/usage.en.md']) {
+      const text = read(file)
+      expect(text, file).toContain('Input')
+      expect(text, file).toContain('Output')
+      expect(text, file).toContain('Check failed · repair requested')
+    }
     expect(read('docs/architecture.md')).toContain('只显示验收子 Agent')
-    expect(read('docs/architecture.md')).toContain('Turn 级')
+    expect(read('docs/architecture.md')).toContain('轮次级')
     expect(read('docs/architecture.md')).toContain('仅内部（不渲染）')
     expect(read('docs/usage.md')).toContain('只显示验收子 Agent')
-    expect(read('docs/usage.md')).toContain('Turn 级')
+    expect(read('docs/usage.md')).toContain('轮次级')
     expect(read('docs/usage.md')).toContain('仅内部（不渲染）')
+    for (const file of ['docs/architecture.md', 'docs/usage.md']) {
+      const text = read(file)
+      expect(text, file).toContain('输入')
+      expect(text, file).toContain('输出')
+      expect(text, file).toContain('验收未通过 · 已请求修复')
+    }
     expect(read('docs/architecture.en.md')).toContain('highest turn')
     expect(read('docs/usage.en.md')).toContain("getProvider('spawn')")
     expect(read('docs/usage.md')).toContain("getProvider('spawn')")
@@ -499,7 +573,6 @@ describe('documentation contract', () => {
         'step/end',
         'boundaries',
         'revised',
-        'Check failed · repair requested',
         'data-fortisloop-slot',
         'tailView',
       ]) {
@@ -507,6 +580,7 @@ describe('documentation contract', () => {
       }
     }
     expect(read('docs/DETAIL.en.md')).toContain('TurnProcess disclosure')
+    expect(read('docs/DETAIL.en.md')).toContain('Check failed · repair requested')
     expect(read('docs/DETAIL.md')).toContain('正在分析请求')
     expect(read('docs/DETAIL.md')).toContain('验收未通过 · 已请求修复')
     for (const file of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {

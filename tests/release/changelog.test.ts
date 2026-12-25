@@ -470,8 +470,49 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(zhEntries[1]?.version).toBe(CURRENT_VERSION)
     expect(enEntries[0]?.body.trim().length).toBeGreaterThan(0)
     expect(zhEntries[0]?.body.trim().length).toBeGreaterThan(0)
+    expect(enEntries[0]?.body).toContain('### Changed')
+    expect(zhEntries[0]?.body).toContain('### 变更')
+    expect(enEntries[0]?.body).not.toContain('No unreleased changes')
+    expect(zhEntries[0]?.body).not.toContain('暂无未发布变更')
+    const bullets = (body: string | undefined) =>
+      (body ?? '').split('\n').filter((line) => line.startsWith('- ')).length
+    const subheadings = (body: string | undefined) =>
+      (body ?? '').split('\n').filter((line) => line.startsWith('### ')).length
+    expect(bullets(enEntries[0]?.body)).toBe(3)
+    expect(bullets(zhEntries[0]?.body)).toBe(3)
+    expect(subheadings(enEntries[0]?.body)).toBe(subheadings(zhEntries[0]?.body))
+    expect(bullets(enEntries[1]?.body)).toBe(13)
+    expect(bullets(zhEntries[1]?.body)).toBe(13)
+    expect(en).not.toMatch(/[\u3400-\u9fff]/)
     expect(en).not.toContain('\r')
     expect(zh).not.toContain('\r')
+  })
+
+  it('records the post-beta.1 unreleased changes in both languages without touching beta.1', async () => {
+    const en = await readFile(CHANGELOG_EN, 'utf8')
+    const zh = await readFile(CHANGELOG_ZH, 'utf8')
+    const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
+    const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
+    for (const fact of [
+      '^0.3.0-alpha.1 || 0.4.0-alpha.1',
+      '0.3.0-alpha.1',
+      '0.3.0-rc.1',
+      '0.3.0-rc.5',
+      '0.4.0-alpha.1',
+      '6/6',
+      '^24.22.3 || >=26.13.1',
+      '560×560',
+      '.en.md',
+    ]) {
+      expect(enEntries[0]?.body).toContain(fact)
+      expect(zhEntries[0]?.body).toContain(fact)
+    }
+    expect(enEntries[0]?.body).toContain('bilingual')
+    expect(zhEntries[0]?.body).toContain('双语')
+    expect(enEntries[0]?.body).toContain('does not include this compatibility refresh')
+    expect(zhEntries[0]?.body).toContain('不包含此次兼容范围更新')
+    expect(enEntries[1]?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
+    expect(zhEntries[1]?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
   })
 
   it('keeps the Unreleased section out of the release notes', async () => {
@@ -481,6 +522,10 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('[Unreleased]')
     expect(result.notes).not.toContain('No unreleased changes')
     expect(result.notes).not.toContain('暂无未发布变更')
+    expect(result.notes).not.toContain('DSH compatibility range widened')
+    expect(result.notes).not.toContain('DSH 兼容范围')
+    expect(result.notes).not.toContain('### Changed')
+    expect(result.notes).not.toContain('### 变更')
     expect(result.notes).not.toContain('# Changelog')
     expect(result.notes).not.toContain('# 更新日志')
   })

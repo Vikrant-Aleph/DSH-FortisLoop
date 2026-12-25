@@ -257,7 +257,7 @@ export const STALE_RELEASE_PATTERNS = [
   /no invented GitHub\/npm URLs/i,
   /没有虚构的 GitHub\/npm URL/,
   /unreleased 0\.1\.0/i,
-  /\.zh-CN\.md/,
+  /(?:README|CONTRIBUTING|CHANGELOG)\.zh-CN\.md|docs\/(?:usage|architecture|DETAIL)\.zh-CN\.md/,
   /FortisLoop emblem:/,
   /FortisLoop 标志：/,
 ]
@@ -267,7 +267,7 @@ export const EN_INTRO =
 export const ZH_INTRO =
   'DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次修复后都会在预算内复验。'
 export const EN_TAGLINE = 'A stronger, more dependable Agent Loop.'
-export const ZH_TAGLINE = '为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。'
+export const ZH_TAGLINE = '为 DeepSeek Harness 打造更强健、更可靠的 Agent 循环。'
 export const EN_DESCRIPTION =
   'Independent completion checks for DeepSeek Harness, with gap feedback and rechecks within a per-turn budget of up to eight verification rounds.'
 export const ZH_DESCRIPTION =
@@ -364,7 +364,6 @@ const README_CONTRACT = {
       'step/end',
       'boundaries',
       'revised',
-      'Check failed · repair requested',
       '验收未通过 · 已请求修复',
       'data-fortisloop-slot',
       'tailView',
@@ -383,30 +382,34 @@ const FIGURE_LABELS = {
       'Turn ends',
     ],
     second: [
+      'Enabled and eligible?',
+      'Not eligible · original flow ends unchanged',
       'Independent check',
       'Check passed',
-      'Feedback on the gap · repeat within budget',
-      'Explain and end',
-      'Unverified · let through',
-      'Evidence is sufficient',
-      'First actionable gap',
-      'Blocked or recheck not passed',
-      'Check could not complete',
+      'Feedback gap · continue within budget',
+      'Not passed · intervention stopped',
+      'Blocked · explain and end',
+      'Unverified · original flow continues - not a pass',
+      'revise with budget remaining',
+      'Eighth revise or steer budget exhausted',
+      'Check failed or unavailable - timeout, request failed, invalid verdict',
     ],
     foreign: '用户任务',
   },
   'README.md': {
     first: ['用户任务', '主 Agent 决策', '调用工具？', '执行工具并返回结果', '准备结束', '本轮结束'],
     second: [
+      '启用且满足验收条件？',
+      '不进入验收 · 原流程照常结束',
       '独立验收',
       '验收通过',
       '反馈缺口 · 预算内继续',
-      '说明原因并结束',
-      '未验证 · 放行',
-      '证据充分',
-      '首次发现可补缺口',
-      '受阻或复验未过',
-      '验收异常',
+      '未通过 · 停止干预',
+      '受阻 · 说明原因并结束',
+      '未验证 · 原流程继续（不算通过）',
+      'revise 且预算尚余',
+      '第八次 revise 或引导预算耗尽',
+      '验收失败或异常（超时、request-failed、无效结论、验收不可用）',
     ],
     foreign: 'User task',
   },
@@ -765,19 +768,21 @@ export function validateReadme(root, file) {
     }
   }
   if (file === 'README.md') {
-    const englishOverviewLabel = '**English overview**'
-    const labelIndex = text.indexOf(englishOverviewLabel)
-    const englishOverviewIndex = text.indexOf(EN_INTRO)
-    if (labelIndex === -1 || englishOverviewIndex === -1) {
-      issue(issues, `${file}: the default Chinese README must include the labelled English overview`)
-    } else if (
-      !(
-        introIndex < labelIndex &&
-        labelIndex < englishOverviewIndex &&
-        englishOverviewIndex < installationIndex
-      )
-    ) {
-      issue(issues, `${file}: English overview must follow the Chinese overview and precede Installation`)
+    for (const forbidden of [
+      'English overview',
+      '**English overview**',
+      EN_INTRO,
+      EN_TAGLINE,
+      'Check failed · repair requested',
+      'Reviewing evidence…',
+      'Remediating',
+    ]) {
+      if (text.includes(forbidden)) {
+        issue(
+          issues,
+          `${file}: the default Chinese README must use Chinese prose without the English block or label ${JSON.stringify(forbidden)}`,
+        )
+      }
     }
   }
   const logoTag = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/i.exec(titleArea)?.[0] ?? ''
@@ -806,17 +811,22 @@ export function validateReadme(root, file) {
     for (const token of [
       'classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63',
       'classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447',
-      'class A,B,C,D,E base',
     ]) {
       if (!first.includes(token)) issue(issues, `${file}: figure 1 is missing ${JSON.stringify(token)}`)
       if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
+    }
+    if (!first.includes('class A,B,C,D,E base')) {
+      issue(issues, `${file}: figure 1 is missing "class A,B,C,D,E base"`)
+    }
+    if (!second.includes('class A,B,C,D,E,Q base')) {
+      issue(issues, `${file}: figure 2 is missing "class A,B,C,D,E,Q base"`)
     }
     for (const token of [
       'classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46',
       'classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C',
       'class V,F review',
       'class R retry',
-      'class S,U endNode',
+      'class N,K,U,Z endNode',
       'R --> B',
     ]) {
       if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
@@ -867,7 +877,6 @@ export function validateReadme(root, file) {
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
     '2026-12-26',
-    'GitHub prerelease',
     'DSH-FortisLoop 0.1.0-beta.1',
     'dsh-fortisloop-0.1.0-beta.1.tgz',
     'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
@@ -890,6 +899,18 @@ export function validateReadme(root, file) {
     'CHANGELOG',
   ]) {
     if (!text.includes(phrase)) issue(issues, `${file}: expected fact ${JSON.stringify(phrase)} is missing`)
+  }
+  if (file === 'README.en.md' && !text.includes('GitHub prerelease')) {
+    issue(issues, `${file}: expected fact "GitHub prerelease" is missing`)
+  }
+  if (file === 'README.md' && !text.includes('GitHub 预发布版')) {
+    issue(issues, `${file}: expected fact "GitHub 预发布版" is missing`)
+  }
+  if (file === 'README.en.md' && !text.includes('unreleased post-beta.1 refresh')) {
+    issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
+  }
+  if (file === 'README.md' && !text.includes('beta.1 之后尚未发布的刷新')) {
+    issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
   }
   if (!text.includes(contract.costNote)) issue(issues, `${file}: the one-line cost note is missing`)
   if (!text.includes(contract.disableLink)) issue(issues, `${file}: the in-page disable link is missing`)
@@ -1049,7 +1070,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
     '2026-12-26',
-    'GitHub prerelease',
     'DSH-FortisLoop 0.1.0-beta.1',
     'dsh-fortisloop-0.1.0-beta.1.tgz',
     'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
@@ -1088,8 +1108,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'createActivityCollector',
     'tool:<callId>',
     "state: 'error'",
-    'Input',
-    'Output',
     'fl-act-*',
     "groupTree: 'turn'",
     'FortisLoop independent verification',
@@ -1101,7 +1119,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'step/end',
     'boundaries',
     'revised',
-    'Check failed · repair requested',
     'data-fortisloop-slot',
     'tailView',
     '200',
@@ -1152,8 +1169,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'createActivityCollector',
     'tool:<callId>',
     "state: 'error'",
-    'Input',
-    'Output',
     'fl-act-*',
     "groupTree: 'turn'",
     'FortisLoop independent verification',
@@ -1165,7 +1180,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'step/end',
     'boundaries',
     'revised',
-    'Check failed · repair requested',
     'data-fortisloop-slot',
     'tailView',
   ]) {
@@ -1186,18 +1200,29 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     "groupTree: 'turn'",
     'Turn-level',
     'native process summary',
+    'Input',
+    'Output',
+    'Check failed · repair requested',
   ]) {
     if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
   }
+  if (!enUsage.includes('GitHub prerelease')) {
+    issue(issues, 'docs/usage.en.md is missing "GitHub prerelease"')
+  }
+  if (!zhUsage.includes('GitHub 预发布版')) {
+    issue(issues, 'docs/usage.md is missing "GitHub 预发布版"')
+  }
   for (const token of [
     '只显示验收子 Agent',
     "groupTree: 'turn'",
     '正在分析请求',
-    'Turn 级',
+    '轮次级',
     '仅内部（不渲染）',
     '验收未通过 · 已请求修复',
+    '输入',
+    '输出',
   ]) {
     if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
@@ -1205,9 +1230,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '只显示验收子 Agent',
     "groupTree: 'turn'",
     '正在分析请求',
-    'Turn 级',
+    '轮次级',
     '仅内部（不渲染）',
     '验收未通过 · 已请求修复',
+    '输入',
+    '输出',
   ]) {
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
