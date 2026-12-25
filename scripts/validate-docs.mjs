@@ -294,31 +294,15 @@ const README_CONTRACT = {
     switchLink: '[Chinese](README.md)',
     costNote: 'Cost note:',
     disableLink: '[turn it off](#disable)',
-    prompt: 'Fix the cart so shipping is not charged when the quantity is 0.',
     statusQuestion: 'Where is the FortisLoop status shown?',
     statusRowTokens: [
-      'conversation.chat.turnTail',
-      'completed-turn tail',
-      'aria-expanded',
-      '800 ms',
-      'latest 32 turns',
-      'Input',
-      'Output',
-      '240',
-      '8,000',
-      '4,000',
-      "state: 'error'",
-      "groupTree: 'turn'",
-      'FortisLoop independent verification',
-      'fortisloop-status-1',
-      'fortisloop-status-8',
-      'MAX_REVIEW_SLOTS = 8',
-      'step/end',
-      'boundaries',
-      'revised',
+      'Reviewing evidence…',
       'Check failed · repair requested',
-      'data-fortisloop-slot',
-      'tailView',
+      'Check passed · latest tests passed',
+      'Check passed · evidence supports completion',
+      'Not passed · intervention stopped',
+      'Unverified · original flow continues',
+      'FortisLoop independent verification',
     ],
   },
   'README.md': {
@@ -341,32 +325,16 @@ const README_CONTRACT = {
     switchLink: '[English](README.en.md)',
     costNote: '费用提示',
     disableLink: '[关闭它](#disable)',
-    prompt: '修复购物车中数量为 0 时仍计算运费的问题。',
     statusQuestion: '在哪里看到 FortisLoop 状态？',
     statusRowTokens: [
-      'conversation.chat.turnTail',
-      '已完成轮次尾部',
-      'aria-expanded',
-      '800 ms',
-      '最近 32 个轮次',
-      '输入',
-      '输出',
-      '240',
-      '8,000',
-      '4,000',
-      "state: 'error'",
-      "groupTree: 'turn'",
-      '正在分析请求',
-      'FortisLoop independent verification',
-      'fortisloop-status-1',
-      'fortisloop-status-8',
-      'MAX_REVIEW_SLOTS = 8',
-      'step/end',
-      'boundaries',
-      'revised',
+      '正在验收…',
       '验收未通过 · 已请求修复',
-      'data-fortisloop-slot',
-      'tailView',
+      '验收通过 · 最新测试通过',
+      '验收通过 · 证据充分',
+      '未通过 · 已停止干预',
+      '未验证 · 已放行原流程',
+      '正在修复',
+      'FortisLoop independent verification',
     ],
   },
 }
@@ -390,9 +358,9 @@ const FIGURE_LABELS = {
       'Not passed · intervention stopped',
       'Blocked · explain and end',
       'Unverified · original flow continues - not a pass',
-      'revise with budget remaining',
-      'Eighth revise or steer budget exhausted',
-      'Check failed or unavailable - timeout, request failed, invalid verdict',
+      'Actionable gap with budget remaining',
+      'Eighth round still needs repair or steering budget exhausted',
+      'Verification failed or could not finish - timeout, request failure, invalid conclusion, unavailable verifier',
     ],
     foreign: '用户任务',
   },
@@ -407,9 +375,9 @@ const FIGURE_LABELS = {
       '未通过 · 停止干预',
       '受阻 · 说明原因并结束',
       '未验证 · 原流程继续（不算通过）',
-      'revise 且预算尚余',
-      '第八次 revise 或引导预算耗尽',
-      '验收失败或异常（超时、request-failed、无效结论、验收不可用）',
+      '验收发现可补的缺口且预算尚余',
+      '第八次仍需修复或引导预算耗尽',
+      '验收失败或无法完成（超时、请求失败、无效结论、验收不可用）',
     ],
     foreign: 'User task',
   },
@@ -841,8 +809,6 @@ export function validateReadme(root, file) {
     }
     if (second.split('#FFF5E3').length - 1 !== 1)
       issue(issues, `${file}: amber #FFF5E3 must mark only the single remediation loop`)
-    if (!text.includes(contract.prompt))
-      issue(issues, `${file}: the labelled cart example is missing its prompt`)
   }
 
   const remote = remoteUrls(text)
@@ -869,11 +835,9 @@ export function validateReadme(root, file) {
   for (const phrase of [
     '^0.3.0-alpha.1 || 0.4.0-alpha.1',
     '0.3.0-alpha.1',
-    '0.3.0-rc.1',
     '0.3.0-rc.5',
     '0.4.0-alpha.1',
     '^24.22.3 || >=26.13.1',
-    '11.28.5',
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
     '2026-12-26',
@@ -906,10 +870,10 @@ export function validateReadme(root, file) {
   if (file === 'README.md' && !text.includes('GitHub 预发布版')) {
     issue(issues, `${file}: expected fact "GitHub 预发布版" is missing`)
   }
-  if (file === 'README.en.md' && !text.includes('unreleased post-beta.1 refresh')) {
+  if (file === 'README.en.md' && !text.includes('unreleased post-beta.1 changes')) {
     issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
   }
-  if (file === 'README.md' && !text.includes('beta.1 之后尚未发布的刷新')) {
+  if (file === 'README.md' && !text.includes('beta.1 之后尚未发布的改动')) {
     issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
   }
   if (!text.includes(contract.costNote)) issue(issues, `${file}: the one-line cost note is missing`)
@@ -1083,57 +1047,24 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '0.3.0-rc.1',
     '0.3.0-rc.5',
     '0.4.0-alpha.1',
-    'api/fortisloop.status',
-    'api/fortisloop.status?sessionId=<id>&turn=<n>',
-    'conversation.chat.node',
-    'conversation.chat.turnTail',
-    'uiConversation',
-    'MAX_RETAINED_STATUSES_PER_SESSION = 32',
-    'MAX_STATUS_ACTIVITIES = 64',
-    'activities',
-    '800 ms',
-    'session/event',
-    'snapshotEvents()',
-    "getProvider('spawn')",
-    'startActivation',
-    'subagents',
-    'spawn',
-    'thinking',
-    'commands',
-    'subagent/catalog',
-    'dispose()',
-    '240',
-    '8,000',
-    '4,000',
-    'createActivityCollector',
-    'tool:<callId>',
-    "state: 'error'",
-    'fl-act-*',
-    "groupTree: 'turn'",
-    'FortisLoop independent verification',
-    'data-fortisloop-status',
     'reviewing',
-    'fortisloop-status-1',
-    'fortisloop-status-8',
-    'MAX_REVIEW_SLOTS = 8',
-    'step/end',
-    'boundaries',
-    'revised',
-    'data-fortisloop-slot',
-    'tailView',
-    '200',
-    'detail',
-    'FortisLoop',
-    'tests=verified',
-    'code=',
     'remediating',
+    'passed',
     'not-passed',
     'blocked',
     'unverified',
+    'revised',
+    'detail',
+    'tests=verified',
+    'code=',
+    'FortisLoop independent verification',
+    'FortisLoop',
   ]) {
     if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
     if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
+  if (!enUsage.includes('GitHub prerelease')) issue(issues, 'docs/usage.en.md is missing "GitHub prerelease"')
+  if (!zhUsage.includes('GitHub 预发布版')) issue(issues, 'docs/usage.md is missing "GitHub 预发布版"')
   const enArchitecture = readText(root, 'docs/architecture.en.md')
   const zhArchitecture = readText(root, 'docs/architecture.md')
   for (const token of [
@@ -1204,27 +1135,8 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'Output',
     'Check failed · repair requested',
   ]) {
-    if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
-  }
-  if (!enUsage.includes('GitHub prerelease')) {
-    issue(issues, 'docs/usage.en.md is missing "GitHub prerelease"')
-  }
-  if (!zhUsage.includes('GitHub 预发布版')) {
-    issue(issues, 'docs/usage.md is missing "GitHub 预发布版"')
-  }
-  for (const token of [
-    '只显示验收子 Agent',
-    "groupTree: 'turn'",
-    '正在分析请求',
-    '轮次级',
-    '仅内部（不渲染）',
-    '验收未通过 · 已请求修复',
-    '输入',
-    '输出',
-  ]) {
-    if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
     '只显示验收子 Agent',

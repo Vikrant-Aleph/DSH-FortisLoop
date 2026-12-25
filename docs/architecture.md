@@ -4,6 +4,15 @@
 
 DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：在普通的、由真实用户发起的主 Agent 轮次正常结束前，启动一个独立的验收子 Agent 进行完成度核对。本文说明它接入 Agent Loop 的位置、状态、历史与预算如何运作、哪些数据跨越哪些边界，以及失败与恢复方式。
 
+本文面向维护者与贡献者，是插件的实现参考。安装与日常使用请读 [README](../README.md) 与[使用指南](usage.md)。
+
+## 快速摘要
+
+- DSH-FortisLoop 在普通主 Agent 轮次正常结束前启动一个新的 DSH 验收子 Agent；子 Agent 继承父 Agent 的预设、模型路由与工具，并按只读提示检查本轮证据。
+- 每轮最多八次验收、七条引导；`pass`、`blocked`、`unverified` 终止，`revise` 在预算内把缺口交回同一个主 Agent；第八次 `revise` 或预算耗尽得到 `not-passed`。
+- Host 适配层通过停止钩子、可选 `subagents` 服务、活动采集与可选状态路由工作；网页客户端渲染逐次尝试槽位，其他界面写日志。
+- 完整的数据边界、实现细节与兼容性见下文；兼容范围以[兼容性](#compatibility)为准。
+
 ## 范围与非目标
 
 插件保留默认 Agent 循环。它不改变主 Agent 的模型设置、工具权限、审批或沙箱，也不创建第二个主 Agent 或 `AgentFactory`。每个验收轮次，它通过配置档案可选的 `subagents` 服务及其 `spawn` 提供方启动一个全新的验收子 Agent。该子 Agent 有自己的上下文，并继承父 Agent 的预设、模型路由与工具。它的提示词只允许只读查看与非修改性检查（例如测试），禁止编辑文件、修改配置、发送消息或向用户提问。工具是继承来的：这不是独立的无工具沙箱；验收子 Agent 自己运行的测试也不能替代快照测试门槛。若 `subagents` 或 `spawn` 提供方不可用，验收以 `unverified` 结束（`request-failed`），不会隐藏地回退到直接 LLM 调用。
@@ -12,7 +21,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：在普通的、由真实
 
 插件自身不检查仓库、不运行测试，也不编辑文件。它依赖验收子 Agent 对受限证据快照的模型判断、确定性的测试证据门槛与严格结论解析。它不包含自动规划、记忆、模型路由、通用子 Agent 编排、仪表盘或目标调度组件，也不接管 `/goal`。
 
-`engines.dsh` 声明的范围是 `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低支持并验证的 DSH 版本为 `0.3.0-alpha.1`。宿主集成测试（6/6）已在 DSH 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.5 与显式纳入的 0.4.0-alpha.1 上通过。更早的 DSH 0.2.x 不受支持，也未做运行验证；其他 0.4 alpha 版本不在匹配范围内，也不作兼容声明。这些数值描述当前 `main` 的未发布刷新；已发布的 `v0.1.0-beta.1` 较早构建只要求精确的 DSH `0.3.0-rc.5`，并带有旧图标、旧文档与仅英文描述。
+支持的 DSH 范围、已验证版本与已发布旧资产的区别只在[兼容性](#compatibility)中维护。
 
 ## 接入位置
 
@@ -195,6 +204,6 @@ Host 适配层位于 `src/index.ts`；判断与限制位于 `src/core/` 下与 H
 - 展开活动折叠项会把受限、脱敏的推理摘录（最多 8,000 字符）或工具 input/output 摘录（各最多 4,000 字符）通过内存状态路由交给需要认证的所有者网页界面。脱敏尽力而为，摘录可能漏掉密钥或省略上下文；原始完整工具输出绝不会整体发送，活动详情绝不写入日志，展开行仅用于展示而不是证据。
 - 配置刻意只有两个键。没有按会话开关、自定义验收提示、不同验收模型或预设，也没有超出八轮预算的验收。也没有自动规划、记忆、路由、通用子 Agent 编排、额外服务或仪表盘。
 
-## 兼容性
+## <a id="compatibility"></a>兼容性
 
-插件面向声明的 DeepSeek Harness 范围 `^0.3.0-alpha.1 || 0.4.0-alpha.1`（最低 `0.3.0-alpha.1`）。Host 适配层依赖这些公开接口：`agent/turn-stopping`、`tools/result`、`agent/inbox/inserted`、`session/event`、`agent/disposed`、`session/disposed` 事件；`Agent.steer()` 方法；Agent 会话的事件快照、序号、ID 与请求头；可选的 `subagents` 服务（`getProvider('spawn')`、`startActivation`）；可选的 `agents` 服务（`get(childId)` 与子 Agent 会话的事件快照）；以及可选的 Connection Fetch 路由注册。Host 入口声明 `inject = []`。网页界面为 `conversation.chat.node` 槽位注册八个对话事件定义，类型为 `fortisloop-status-1` 到 `fortisloop-status-8`（`target: 'chat'`，前缀 `fortisloop-status`，`MAX_REVIEW_SLOTS = 8`），每个槽位类型一个带键渲染器；另有一个已关闭轮次的 `conversation.chat.turnTail` 条目（ID `fortisloop-status`，order 90），运行时注入 `['slots', 'locale', 'uiConversation']`，`package.json` 的 `dsh.client.inject` 为 `["@deepseek-ai/dsh-client-ui-chat"]`。槽位在其停止候选（非空 content 且没有 tool-call/tool_call 块的 `assistant/message`）后的 `step/end` 实体化；第 N 个槽位在第 N 个这样的边界后使用 `anchorSeq = step/end.seq + 0.06`。每个槽位节点在可见与隐藏状态下都设置 `groupTree: 'turn'`；只有关闭中的最后一个尝试槽位隐藏，客户端过滤内部 `remediating` 记录，并推导包括 `revised` 在内的逐次尝试结果。本文描述的停止钩子时序已由宿主集成测试（6/6）在 DSH 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.5 与 0.4.0-alpha.1 上核对：钩子在 `turn/end` 之前被等待，且只在步骤系列正常完成时调用。开发锁文件中的 `devDependencies` 仍固定为 0.3.0-rc.5；`engines.dsh` 会拒绝声明范围之外的版本，不声称兼容其他 DSH 版本或未来的 0.4 alpha。
+插件面向声明的 DeepSeek Harness 范围 `^0.3.0-alpha.1 || 0.4.0-alpha.1`（最低 `0.3.0-alpha.1`）。Host 适配层依赖这些公开接口：`agent/turn-stopping`、`tools/result`、`agent/inbox/inserted`、`session/event`、`agent/disposed`、`session/disposed` 事件；`Agent.steer()` 方法；Agent 会话的事件快照、序号、ID 与请求头；可选的 `subagents` 服务（`getProvider('spawn')`、`startActivation`）；可选的 `agents` 服务（`get(childId)` 与子 Agent 会话的事件快照）；以及可选的 Connection Fetch 路由注册。Host 入口声明 `inject = []`。网页界面为 `conversation.chat.node` 槽位注册八个对话事件定义，类型为 `fortisloop-status-1` 到 `fortisloop-status-8`（`target: 'chat'`，前缀 `fortisloop-status`，`MAX_REVIEW_SLOTS = 8`），每个槽位类型一个带键渲染器；另有一个已关闭轮次的 `conversation.chat.turnTail` 条目（ID `fortisloop-status`，order 90），运行时注入 `['slots', 'locale', 'uiConversation']`，`package.json` 的 `dsh.client.inject` 为 `["@deepseek-ai/dsh-client-ui-chat"]`。槽位在其停止候选（非空 content 且没有 tool-call/tool_call 块的 `assistant/message`）后的 `step/end` 实体化；第 N 个槽位在第 N 个这样的边界后使用 `anchorSeq = step/end.seq + 0.06`。每个槽位节点在可见与隐藏状态下都设置 `groupTree: 'turn'`；只有关闭中的最后一个尝试槽位隐藏，客户端过滤内部 `remediating` 记录，并推导包括 `revised` 在内的逐次尝试结果。本文描述的停止钩子时序已由宿主集成测试（6/6）在 DSH 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.5 与 0.4.0-alpha.1 上核对：钩子在 `turn/end` 之前被等待，且只在步骤系列正常完成时调用。开发锁文件中的 `devDependencies` 仍固定为 0.3.0-rc.5；`engines.dsh` 会拒绝声明范围之外的版本，不声称兼容其他 DSH 版本或未来的 0.4 alpha。更早的 DSH 0.2.x 不在支持范围内：0.2.1/0.2.2 的 `startActivation` 规格嵌在 `request` 下，与当前调用方式不兼容；0.2.3-alpha.1 首次出现可匹配的扁平规格，但未获得可信的运行验证，因此未纳入支持范围。

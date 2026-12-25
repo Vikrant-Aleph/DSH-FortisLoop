@@ -151,8 +151,8 @@ describe('documentation contract', () => {
       'Not passed · intervention stopped',
       'Blocked · explain and end',
       'Unverified · original flow continues - not a pass',
-      'revise with budget remaining',
-      'Eighth revise or steer budget exhausted',
+      'Actionable gap with budget remaining',
+      'Eighth round still needs repair or steering budget exhausted',
     ]) {
       expect(en[1], label).toContain(label)
     }
@@ -164,8 +164,8 @@ describe('documentation contract', () => {
       '未通过 · 停止干预',
       '受阻 · 说明原因并结束',
       '未验证 · 原流程继续（不算通过）',
-      'revise 且预算尚余',
-      '第八次 revise 或引导预算耗尽',
+      '验收发现可补的缺口且预算尚余',
+      '第八次仍需修复或引导预算耗尽',
     ]) {
       expect(zh[1], label).toContain(label)
     }
@@ -179,15 +179,20 @@ describe('documentation contract', () => {
     for (const stale of ['首次发现可补缺口', '受阻或复验未过', '验收异常']) {
       expect(zh[1]).not.toContain(stale)
     }
-    expect(read('README.en.md')).toContain('eight reviews and seven steers')
+    expect(read('README.en.md')).toContain('eight reviews and seven steering messages')
     expect(read('README.en.md')).toContain('this is not a pass')
-    expect(read('README.en.md')).toContain('not-passed')
-    expect(read('README.en.md')).toContain('`blocked`')
-    expect(read('README.en.md')).toContain('`unverified`')
+    expect(read('README.en.md')).toContain('Not passed · intervention stopped')
+    expect(read('README.en.md')).toContain('Blocked · explain and end')
+    expect(read('README.en.md')).toContain('Unverified · original flow continues - not a pass')
     expect(read('README.md')).toContain('八次验收、七条引导')
     expect(read('README.md')).toContain('并不代表通过')
-    expect(read('README.md')).toContain('`blocked`')
-    expect(read('README.md')).toContain('`unverified`')
+    expect(read('README.md')).toContain('未通过 · 已停止干预')
+    expect(read('README.md')).toContain('受阻 · 说明原因并结束')
+    expect(read('README.md')).toContain('未验证 · 原流程继续（不算通过）')
+    for (const stale of ['not-passed', '`blocked`', '`unverified`', '`revise`', 'request-failed']) {
+      expect(read('README.en.md'), stale).not.toContain(stale)
+      expect(read('README.md'), stale).not.toContain(stale)
+    }
   })
 
   it('references the local logo in both README title areas with localized alternative text', () => {
@@ -212,10 +217,7 @@ describe('documentation contract', () => {
         expect(url).not.toContain('github.com')
       }
       expect(urls.filter((url) => !url.startsWith('https://img.shields.io/badge/')).sort()).toEqual(
-        [
-          'https://github.com/Vikrant-Aleph/DSH-FortisLoop',
-          'https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1',
-        ].sort(),
+        ['https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1'].sort(),
       )
       const joined = urls.join('\n')
       expect(joined).toContain('License-MIT-2366A0')
@@ -230,23 +232,20 @@ describe('documentation contract', () => {
     for (const file of scanned) expect(findStaleBudgetPhrases(read(file)), file).toEqual([])
     expect(validateStaleBudgetWording(root)).toEqual([])
     const caps: Record<string, string[]> = {
-      'README.en.md': ['eight verifier runs', 'seven steering messages', 'not-passed'],
-      'README.md': ['八次验收子 Agent 运行', '七条引导消息', 'not-passed'],
+      'README.en.md': ['eight reviews and seven steering messages', 'Not passed · intervention stopped'],
+      'README.md': ['八次验收子 Agent 运行', '七条引导消息', '未通过 · 已停止干预'],
       'docs/architecture.en.md': [
         'at most 8 verifier subagent runs (verification rounds) and 7 steering messages per turn',
         'not-passed',
       ],
       'docs/architecture.md': ['最多 8 次验收子 Agent 运行（验收轮次）和 7 条引导消息', 'not-passed'],
-      'docs/usage.en.md': [
-        'eight verifier runs (verification rounds) and send seven steering messages',
-        'not-passed',
-      ],
-      'docs/usage.md': ['八次验收子 Agent 运行（验收轮次）并发送七条引导消息', 'not-passed'],
+      'docs/usage.en.md': ['at most eight verifier runs and seven steering messages', 'not-passed'],
+      'docs/usage.md': ['每轮最多八次验收子 Agent 运行和七条引导消息', 'not-passed'],
       'docs/DETAIL.en.md': [
-        'eight verifier runs (verification rounds) and seven steering messages',
-        'not passed',
+        'at most eight verification rounds and seven steering messages',
+        'Not passed · intervention stopped',
       ],
-      'docs/DETAIL.md': ['八次验收子 Agent 运行（验收轮次）和七条引导消息', '未通过'],
+      'docs/DETAIL.md': ['每轮最多八次验收和七条引导消息', '未通过 · 已停止干预'],
       'CONTRIBUTING.en.md': ['max 8 verifier runs (verification rounds) and 7 steers per turn'],
       'CONTRIBUTING.md': ['每轮最多 8 次验收子 Agent 运行（验收轮次）与 7 条引导'],
       'locale/en.json': ['eight verification rounds'],
@@ -279,16 +278,16 @@ describe('documentation contract', () => {
       expect(text).toContain('DSH-FortisLoop 0.1.0-beta.1')
       expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
       expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
-      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop')
       expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
       expect(text).toContain('dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz')
       expect(text).toContain('pnpm pack')
       expect(text).toContain('dsh-fortisloop')
       expect(text).toContain(DSH_RANGE)
-      for (const version of VERIFIED_DSH_VERSIONS) expect(text).toContain(version)
+      for (const version of ['0.3.0-alpha.1', '0.3.0-rc.5', '0.4.0-alpha.1']) {
+        expect(text).toContain(version)
+      }
       expect(text).toContain('0.2.x')
       expect(text).toContain('^24.22.3 || >=26.13.1')
-      expect(text).toContain('11.28.5')
       expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
       expect(text).toContain('`timeoutMs`')
       expect(text).toContain('`120000`')
@@ -299,11 +298,11 @@ describe('documentation contract', () => {
     expect(read('README.en.md')).toContain('GitHub prerelease')
     expect(read('README.md')).toContain('GitHub 预发布版')
     expect(read('README.md')).not.toContain('GitHub prerelease')
-    expect(read('README.en.md')).toContain('Published beta.1 versus current main')
-    expect(read('README.en.md')).toContain('unreleased post-beta.1 refresh')
+    expect(read('README.en.md')).toContain('Current main versus the published beta.1')
+    expect(read('README.en.md')).toContain('unreleased post-beta.1 changes')
     expect(read('README.en.md')).toContain('old 36×36 icon')
-    expect(read('README.md')).toContain('已发布的 beta.1 与当前 main 的区别')
-    expect(read('README.md')).toContain('beta.1 之后尚未发布的刷新')
+    expect(read('README.md')).toContain('当前 main 与已发布的 beta.1')
+    expect(read('README.md')).toContain('beta.1 之后尚未发布的改动')
     expect(read('README.md')).toContain('旧的 36×36 图标')
     for (const file of DOC_FILES) {
       expect(read(file), file).not.toMatch(/0\.1\.0-beta\.2|v0\.1\.0-beta\.2/)
@@ -422,53 +421,97 @@ describe('documentation contract', () => {
     const zhReadme = read('README.md')
     expect(enReadme).toContain('Where is the FortisLoop status shown?')
     expect(zhReadme).toContain('在哪里看到 FortisLoop 状态？')
-    expect(enReadme).toContain('conversation.chat.turnTail')
-    expect(zhReadme).toContain('conversation.chat.turnTail')
-    expect(enReadme).toContain('visibility')
-    expect(zhReadme).toContain('visibility')
-    expect(enReadme).toContain('800 ms')
-    expect(zhReadme).toContain('800 ms')
-    expect(enReadme).toContain('latest 32 turns')
-    expect(zhReadme).toContain('最近 32 个轮次')
-    for (const token of ['240', '8,000', '4,000', "state: 'error'"]) {
+    for (const token of ['FortisLoop independent verification', 'timeoutMs', 'enabled']) {
       expect(enReadme, token).toContain(token)
       expect(zhReadme, token).toContain(token)
     }
-    for (const token of ['Input', 'Output']) expect(enReadme, token).toContain(token)
-    for (const token of ['输入', '输出']) expect(zhReadme, token).toContain(token)
-    for (const token of ["groupTree: 'turn'", 'FortisLoop independent verification']) {
-      expect(enReadme, token).toContain(token)
-      expect(zhReadme, token).toContain(token)
-    }
-    expect(enReadme).toContain('native process summary')
-    expect(zhReadme).toContain('正在分析请求')
     for (const token of [
-      'fortisloop-status-1',
-      'fortisloop-status-8',
-      'MAX_REVIEW_SLOTS = 8',
-      'step/end',
-      'boundaries',
-      'revised',
-      'data-fortisloop-slot',
-      'tailView',
+      'Reviewing evidence…',
+      'Check failed · repair requested',
+      'Check passed · latest tests passed',
+      'Check passed · evidence supports completion',
+      'Not passed · intervention stopped',
+      'Unverified · original flow continues',
     ]) {
       expect(enReadme, token).toContain(token)
+    }
+    for (const token of [
+      '正在验收…',
+      '验收未通过 · 已请求修复',
+      '验收通过 · 最新测试通过',
+      '验收通过 · 证据充分',
+      '未通过 · 已停止干预',
+      '未验证 · 已放行原流程',
+    ]) {
       expect(zhReadme, token).toContain(token)
     }
-    expect(enReadme).toContain('Check failed · repair requested')
-    expect(zhReadme).toContain('验收未通过 · 已请求修复')
     expect(zhReadme).not.toContain('Check failed · repair requested')
     expect(zhReadme).not.toContain('Reviewing evidence…')
     expect(zhReadme).not.toContain('Remediating')
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
+    expect(enReadme).toContain('This page is for DeepSeek Harness users and operators')
+    expect(zhReadme).toContain('本页面向使用 DeepSeek Harness 的用户与运维人员')
 
+    const implementationTokens = [
+      'fortisloop-status-1',
+      'fortisloop-status-8',
+      'MAX_REVIEW_SLOTS = 8',
+      'step/end',
+      "groupTree: 'turn'",
+      'data-fortisloop-status',
+      'data-fortisloop-row',
+      'data-fortisloop-slot',
+      'tailView',
+      'conversation.chat.node',
+      'conversation.chat.turnTail',
+      'aria-expanded',
+      '800 ms',
+      'uiConversation',
+      'api/fortisloop.status',
+      'createActivityCollector',
+      'fl-act-*',
+    ]
     for (const file of [
-      'docs/architecture.en.md',
-      'docs/architecture.md',
+      'README.en.md',
+      'README.md',
       'docs/usage.en.md',
       'docs/usage.md',
+      'docs/DETAIL.en.md',
+      'docs/DETAIL.md',
     ]) {
+      const text = read(file)
+      for (const token of implementationTokens) {
+        expect(text, `${file} should keep internal detail out of user docs: ${token}`).not.toContain(token)
+      }
+    }
+
+    expect(read('docs/usage.en.md')).toContain('This guide is for people who use or operate DSH-FortisLoop')
+    expect(read('docs/usage.md')).toContain('本页面向使用或运维 DSH-FortisLoop 的用户')
+    for (const file of ['docs/usage.en.md', 'docs/usage.md']) {
+      const text = read(file)
+      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toContain('example-session')
+      expect(text, file).not.toContain('cart-session')
+    }
+    expect(read('docs/usage.en.md')).toContain('What you will see')
+    expect(read('docs/usage.en.md')).toContain('Logs and diagnostics')
+    expect(read('docs/usage.md')).toContain('你会看到什么')
+    expect(read('docs/usage.md')).toContain('日志与诊断')
+
+    expect(read('docs/DETAIL.en.md')).toContain('What it does')
+    expect(read('docs/DETAIL.en.md')).toContain('What you will see')
+    expect(read('docs/DETAIL.md')).toContain('它会做什么')
+    expect(read('docs/DETAIL.md')).toContain('你会看到什么')
+    for (const file of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
+      const text = read(file)
+      expect(text, file).toContain(DSH_RANGE)
+      for (const version of VERIFIED_DSH_VERSIONS) expect(text, file).toContain(version)
+      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toContain('enabled: false')
+    }
+
+    for (const file of ['docs/architecture.en.md', 'docs/architecture.md']) {
       const text = read(file)
       expect(text, file).toContain('subagents')
       expect(text, file).toContain('spawn')
@@ -510,13 +553,10 @@ describe('documentation contract', () => {
       }
       expect(text, file).not.toContain('正在补救')
     }
-    for (const file of ['docs/architecture.en.md', 'docs/usage.en.md']) {
-      expect(read(file), file).toContain('native process summary')
-    }
-    for (const file of ['docs/architecture.md', 'docs/usage.md']) {
-      expect(read(file), file).toContain('正在分析请求')
-      expect(read(file), file).toContain('验收未通过 · 已请求修复')
-    }
+    expect(read('docs/architecture.en.md')).toContain('This document is for maintainers and contributors')
+    expect(read('docs/architecture.en.md')).toContain('## Quick summary')
+    expect(read('docs/architecture.md')).toContain('本文面向维护者与贡献者')
+    expect(read('docs/architecture.md')).toContain('## 快速摘要')
     for (const file of ['docs/architecture.en.md', 'docs/architecture.md']) {
       const text = read(file)
       expect(text, file).toContain('VERIFIER_AGENT_PROMPT')
@@ -525,68 +565,28 @@ describe('documentation contract', () => {
       expect(text, file).toContain('fortisloop-status')
       expect(text, file).toContain('session/event')
       expect(text, file).toContain('snapshotEvents()')
+      expect(text, file).toContain("getProvider('spawn')")
     }
     expect(read('docs/architecture.en.md')).toContain('only verification-agent work')
     expect(read('docs/architecture.en.md')).toContain('Turn-level')
     expect(read('docs/architecture.en.md')).toContain('Internal only (not rendered)')
-    expect(read('docs/usage.en.md')).toContain('only verification-agent work')
-    expect(read('docs/usage.en.md')).toContain('Turn-level')
-    expect(read('docs/usage.en.md')).toContain('Internal only (not rendered)')
-    for (const file of ['docs/architecture.en.md', 'docs/usage.en.md']) {
-      const text = read(file)
-      expect(text, file).toContain('Input')
-      expect(text, file).toContain('Output')
-      expect(text, file).toContain('Check failed · repair requested')
-    }
+    expect(read('docs/architecture.en.md')).toContain('Input')
+    expect(read('docs/architecture.en.md')).toContain('Output')
+    expect(read('docs/architecture.en.md')).toContain('Check failed · repair requested')
     expect(read('docs/architecture.md')).toContain('只显示验收子 Agent')
     expect(read('docs/architecture.md')).toContain('轮次级')
     expect(read('docs/architecture.md')).toContain('仅内部（不渲染）')
-    expect(read('docs/usage.md')).toContain('只显示验收子 Agent')
-    expect(read('docs/usage.md')).toContain('轮次级')
-    expect(read('docs/usage.md')).toContain('仅内部（不渲染）')
-    for (const file of ['docs/architecture.md', 'docs/usage.md']) {
-      const text = read(file)
-      expect(text, file).toContain('输入')
-      expect(text, file).toContain('输出')
-      expect(text, file).toContain('验收未通过 · 已请求修复')
-    }
+    expect(read('docs/architecture.md')).toContain('输入')
+    expect(read('docs/architecture.md')).toContain('输出')
+    expect(read('docs/architecture.md')).toContain('验收未通过 · 已请求修复')
     expect(read('docs/architecture.en.md')).toContain('highest turn')
-    expect(read('docs/usage.en.md')).toContain("getProvider('spawn')")
-    expect(read('docs/usage.md')).toContain("getProvider('spawn')")
-    for (const file of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
-      const text = read(file)
-      expect(text, file).toContain('subagents')
-      expect(text, file).toContain('spawn')
-      expect(text, file).toContain('120000')
-      expect(text, file).toContain('conversation.chat.turnTail')
-      expect(text, file).toContain('visibility')
-      expect(text, file).toContain('hidden')
-      expect(text, file).toContain('240')
-      expect(text, file).toContain('8,000')
-      expect(text, file).toContain('4,000')
-      expect(text, file).toContain("groupTree: 'turn'")
-      expect(text, file).toContain('FortisLoop independent verification')
-      for (const token of [
-        'fortisloop-status-1',
-        'fortisloop-status-8',
-        'MAX_REVIEW_SLOTS = 8',
-        'step/end',
-        'boundaries',
-        'revised',
-        'data-fortisloop-slot',
-        'tailView',
-      ]) {
-        expect(text, file).toContain(token)
-      }
-    }
-    expect(read('docs/DETAIL.en.md')).toContain('TurnProcess disclosure')
-    expect(read('docs/DETAIL.en.md')).toContain('Check failed · repair requested')
-    expect(read('docs/DETAIL.md')).toContain('正在分析请求')
-    expect(read('docs/DETAIL.md')).toContain('验收未通过 · 已请求修复')
-    for (const file of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
-      expect(read(file), file).toContain(DSH_RANGE)
-      for (const version of VERIFIED_DSH_VERSIONS) expect(read(file), file).toContain(version)
-    }
+    expect(read('docs/architecture.en.md')).toContain('native process summary')
+    expect(read('docs/architecture.md')).toContain('正在分析请求')
+
+    expect(read('CONTRIBUTING.en.md')).toContain('This guide is for contributors.')
+    expect(read('CONTRIBUTING.en.md')).toContain('## Quick start')
+    expect(read('CONTRIBUTING.md')).toContain('本指南面向贡献者。')
+    expect(read('CONTRIBUTING.md')).toContain('## 快速开始')
     for (const file of ['CONTRIBUTING.en.md', 'CONTRIBUTING.md']) {
       const text = read(file)
       expect(text, file).toContain('conversation.chat.node')
