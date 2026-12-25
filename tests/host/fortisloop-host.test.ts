@@ -451,7 +451,7 @@ let packed: PackedPlugin
 beforeAll(async () => {
   packed = await loadPackedPlugin()
   // The loaded entry must come from the actual package tarball's dist output.
-  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0.tgz')
+  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.1.tgz')
   expect(packed.entry.replaceAll('\\', '/')).toContain('/package/dist/index.js')
   expect(packed.module.name).toBe('fortisloop')
   expect(packed.module.inject).toEqual([])

@@ -8,7 +8,10 @@ import { sha256Hex } from '../../scripts/release-lib.mjs'
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const CHANGELOG_EN = path.join(REPO_ROOT, 'CHANGELOG.md')
 export const CHANGELOG_ZH = path.join(REPO_ROOT, 'CHANGELOG.zh-CN.md')
-export const NOTES_SNAPSHOT = path.join(REPO_ROOT, 'tests/release/fixtures/v0.1.0-release-notes.md')
+export const CURRENT_VERSION = '0.1.0-beta.1'
+export const CURRENT_TAG = `v${CURRENT_VERSION}`
+export const CURRENT_RELEASE_DATE = '2026-12-26'
+export const NOTES_SNAPSHOT = path.join(REPO_ROOT, `tests/release/fixtures/${CURRENT_TAG}-release-notes.md`)
 export const RELEASE_SCRIPT = path.join(REPO_ROOT, 'scripts/release.mjs')
 export const VERIFY_PACK_SCRIPT = path.join(REPO_ROOT, 'scripts/verify-pack.mjs')
 
@@ -42,7 +45,7 @@ export interface ProjectFixture {
 
 export async function writeProject(dir: string, fixture: ProjectFixture): Promise<void> {
   await mkdir(dir, { recursive: true })
-  const version = fixture.version ?? '0.1.0'
+  const version = fixture.version ?? CURRENT_VERSION
   await writeFile(
     path.join(dir, 'package.json'),
     `${JSON.stringify({ name: fixture.name ?? 'dsh-fortisloop', version }, null, 2)}\n`,

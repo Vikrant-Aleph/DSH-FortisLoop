@@ -9,7 +9,7 @@ from the matching `## [<version>]` sections of this file and `CHANGELOG.zh-CN.md
 
 No unreleased changes.
 
-## [0.1.0]
+## [0.1.0-beta.1] - 2026-12-26
 
 ### Added
 

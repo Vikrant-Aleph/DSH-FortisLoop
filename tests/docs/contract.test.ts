@@ -17,6 +17,7 @@ import {
   extractFencedBlocks,
   findStaleBudgetPhrases,
   findStaleActivityPhrases,
+  findStaleReleasePhrases,
   findStaleStatusPhrases,
   findStaleVerifierPhrases,
   headings,
@@ -28,6 +29,7 @@ import {
   validateRelativeLinks,
   validateStaleBudgetWording,
   validateStaleActivityWording,
+  validateStaleReleaseWording,
   validateStaleStatusWording,
   validateStaleVerifierWording,
 } from '../../scripts/validate-docs.mjs'
@@ -138,15 +140,21 @@ describe('documentation contract', () => {
     }
   })
 
-  it('uses only truthful static shields.io badges and no CI badge or invented remote URL', () => {
+  it('uses only truthful static badges plus the real repository and release links', () => {
     for (const readme of READMES) {
       const urls = remoteUrls(read(readme))
-      expect(urls).toHaveLength(3)
-      for (const url of urls) {
-        expect(url.startsWith('https://img.shields.io/badge/')).toBe(true)
+      const badges = urls.filter((url) => url.startsWith('https://img.shields.io/badge/'))
+      expect(badges).toHaveLength(3)
+      for (const url of badges) {
         expect(url).not.toMatch(/actions|workflow|CI-/i)
         expect(url).not.toContain('github.com')
       }
+      expect(urls.filter((url) => !url.startsWith('https://img.shields.io/badge/')).sort()).toEqual(
+        [
+          'https://github.com/Vikrant-Aleph/DSH-FortisLoop',
+          'https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1',
+        ].sort(),
+      )
       const joined = urls.join('\n')
       expect(joined).toContain('License-MIT-2366A0')
       expect(joined).toContain('DSH-0.3.0--rc.5-0A9782')
@@ -196,14 +204,24 @@ describe('documentation contract', () => {
   it('fixes brand names, taglines, version pins, config defaults, and release asset naming', () => {
     const pkg = readJson('package.json')
     expect(pkg.name).toBe('dsh-fortisloop')
-    expect(pkg.version).toBe('0.1.0')
+    expect(pkg.version).toBe('0.1.0-beta.1')
     expect(pkg.engines).toEqual({ node: '^24.22.3 || >=26.13.1', dsh: '0.3.0-rc.5' })
     expect(pkg.packageManager).toBe('pnpm@11.28.5')
     expect(read('README.md').startsWith('<p align="left">')).toBe(true)
     for (const readme of READMES) {
       const text = read(readme)
       expect(text).toContain('DSH-FortisLoop')
-      expect(text).toContain('dsh-fortisloop-0.1.0.tgz')
+      expect(text).toContain('0.1.0-beta.1')
+      expect(text).toContain('v0.1.0-beta.1')
+      expect(text).toContain('2026-12-26')
+      expect(text).toContain('GitHub prerelease')
+      expect(text).toContain('DSH-FortisLoop 0.1.0-beta.1')
+      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
+      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
+      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop')
+      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
+      expect(text).toContain('dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz')
+      expect(text).toContain('pnpm pack')
       expect(text).toContain('dsh-fortisloop')
       expect(text).toContain('0.3.0-rc.5')
       expect(text).toContain('^24.22.3 || >=26.13.1')
@@ -212,20 +230,28 @@ describe('documentation contract', () => {
       expect(text).toContain('`timeoutMs`')
       expect(text).toContain('`120000`')
       expect(text).toMatch(/1[–.]+600000/)
-      expect(text).toMatch(/has not been released|尚未发布|not yet published/)
+      expect(text).toMatch(/not published on npm|没有发布到 npm/)
+      expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
     }
     for (const contributing of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
       const text = read(contributing)
-      expect(text).toContain('DSH-FortisLoop v0.1.0')
-      expect(text).toContain('dsh-fortisloop-0.1.0.tgz')
-      expect(text).toContain('dsh-fortisloop-0.1.0.tgz.sha256')
+      expect(text).toContain('DSH-FortisLoop v0.1.0-beta.1')
+      expect(text).toContain('v0.1.0-beta.1')
+      expect(text).toContain('2026-12-26')
+      expect(text).toContain('GitHub prerelease')
+      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
+      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
+      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop')
+      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
       expect(text).toContain('pnpm verify')
       expect(text).toContain('--require-tag')
+      expect(text).toContain('--prerelease')
       expect(text).toContain('--out-dir')
       expect(text).toContain('dist/index.js')
       expect(text).toContain('dist/core/**')
       expect(text).not.toContain('`files` includes `dist`')
       expect(text).not.toContain('`files` 包含 `dist`')
+      expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
     }
     expect(read('README.md')).toContain('English | [简体中文](README.zh-CN.md)')
     expect(read('README.zh-CN.md')).toContain('[English](README.md) | 简体中文')
@@ -235,10 +261,12 @@ describe('documentation contract', () => {
     const scanned = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
     for (const file of scanned) {
       expect(findStaleActivityPhrases(read(file)), file).toEqual([])
+      expect(findStaleReleasePhrases(read(file)), file).toEqual([])
       expect(findStaleStatusPhrases(read(file)), file).toEqual([])
       expect(findStaleVerifierPhrases(read(file)), file).toEqual([])
     }
     expect(validateStaleActivityWording(root)).toEqual([])
+    expect(validateStaleReleaseWording(root)).toEqual([])
     expect(validateStaleStatusWording(root)).toEqual([])
     expect(validateStaleVerifierWording(root)).toEqual([])
     expect(
@@ -292,6 +320,16 @@ describe('documentation contract', () => {
     expect(
       findStaleActivityPhrases(
         'Only `reviewing` entries carry `activities`; `remediating` entries carry `detail` only; main-Agent remediation stays in the native process summary',
+      ),
+    ).toEqual([])
+    expect(
+      findStaleReleasePhrases(
+        '0.1.0 has not been released to npm or as a GitHub Release; v0.1.0 is unreleased; dsh-fortisloop-0.1.0.tgz; no Git remote; no remote Actions run; First-release steps (v0.1.0)',
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleReleasePhrases(
+        '0.1.0-beta.1 is a GitHub prerelease, not on npm; v0.1.0-beta.1 (2026-12-26); dsh-fortisloop-0.1.0-beta.1.tgz; stable 0.1.0 version examples remain distinct',
       ),
     ).toEqual([])
 

@@ -8,7 +8,14 @@ import {
   parseChangelog,
   parseReleaseTag,
 } from '../../scripts/release-lib.mjs'
-import { CHANGELOG_EN, CHANGELOG_ZH, NOTES_SNAPSHOT, changelogPair } from './helpers.js'
+import {
+  CHANGELOG_EN,
+  CHANGELOG_ZH,
+  CURRENT_RELEASE_DATE,
+  CURRENT_VERSION,
+  NOTES_SNAPSHOT,
+  changelogPair,
+} from './helpers.js'
 
 const lines = (...items: string[]): string => items.join('\n')
 
@@ -445,32 +452,32 @@ describe('composeReleaseNotes', () => {
   })
 })
 
-describe('checked-in v0.1.0 changelogs and release notes snapshot', () => {
-  it('uses identical machine-readable H2 headings without a fabricated v0.1.0 date', async () => {
+describe('checked-in release changelogs and release notes snapshot', () => {
+  it('uses identical machine-readable H2 headings with the real release date', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const enEntries = parseChangelog(en, 'CHANGELOG.md')
     const zhEntries = parseChangelog(zh, 'CHANGELOG.zh-CN.md')
-    expect(enEntries.map((entry) => entry.label)).toEqual(['Unreleased', '0.1.0'])
-    expect(zhEntries.map((entry) => entry.label)).toEqual(['Unreleased', '0.1.0'])
-    expect(enEntries[1]?.date).toBeNull()
-    expect(zhEntries[1]?.date).toBeNull()
+    expect(enEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION])
+    expect(zhEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION])
+    expect(enEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
+    expect(zhEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
     expect(en).toContain('## [Unreleased]\n')
-    expect(en).toContain('## [0.1.0]\n')
+    expect(en).toContain(`## [${CURRENT_VERSION}] - ${CURRENT_RELEASE_DATE}\n`)
     expect(zh).toContain('## [Unreleased]\n')
-    expect(zh).toContain('## [0.1.0]\n')
-    expect(en).not.toMatch(/^## \[0\.1\.0\] - /m)
-    expect(zh).not.toMatch(/^## \[0\.1\.0\] - /m)
+    expect(zh).toContain(`## [${CURRENT_VERSION}] - ${CURRENT_RELEASE_DATE}\n`)
+    expect(enEntries[1]?.version).toBe(CURRENT_VERSION)
+    expect(zhEntries[1]?.version).toBe(CURRENT_VERSION)
     expect(enEntries[0]?.body.trim().length).toBeGreaterThan(0)
     expect(zhEntries[0]?.body.trim().length).toBeGreaterThan(0)
     expect(en).not.toContain('\r')
     expect(zh).not.toContain('\r')
   })
 
-  it('keeps the Unreleased section out of the v0.1.0 release notes', async () => {
+  it('keeps the Unreleased section out of the release notes', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
-    const result = extractReleaseNotes({ version: '0.1.0', english: en, chinese: zh })
+    const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     expect(result.notes).not.toContain('[Unreleased]')
     expect(result.notes).not.toContain('No unreleased changes')
     expect(result.notes).not.toContain('暂无未发布变更')
@@ -478,12 +485,13 @@ describe('checked-in v0.1.0 changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('# 更新日志')
   })
 
-  it('matches the checked-in final v0.1.0 release body byte-for-byte', async () => {
+  it('matches the checked-in final release body byte-for-byte', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
-    const result = extractReleaseNotes({ version: '0.1.0', english: en, chinese: zh })
+    const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     const snapshot = await readFile(NOTES_SNAPSHOT, 'utf8')
     expect(result.notes).toBe(snapshot)
+    expect(result.prerelease).toBe(true)
     expect(snapshot.startsWith('## English\n\n')).toBe(true)
     expect(snapshot).toContain('\n\n## 简体中文\n\n')
     expect(snapshot.endsWith('\n')).toBe(true)
@@ -498,10 +506,10 @@ describe('checked-in v0.1.0 changelogs and release notes snapshot', () => {
     )
   })
 
-  it('has matching English and Chinese bullet and subheading counts for v0.1.0', async () => {
+  it('has matching English and Chinese bullet and subheading counts', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
-    const result = extractReleaseNotes({ version: '0.1.0', english: en, chinese: zh })
+    const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     const bullets = (body: string) => body.split('\n').filter((line) => line.startsWith('- ')).length
     const subheadings = (body: string) => body.split('\n').filter((line) => line.startsWith('### ')).length
     expect(bullets(result.english)).toBeGreaterThanOrEqual(8)

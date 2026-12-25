@@ -14,7 +14,7 @@ This guide covers installing, configuring, observing, and removing DSH-FortisLoo
 | Verification services | Each round needs the profile's optional `subagents` service with a `spawn` provider (`getProvider('spawn')` and `startActivation`). The Host adapter injects no services (`inject = []`). If the service or provider is unavailable, the round ends `unverified` with `request-failed`; there is no hidden fallback to a direct LLM call. The parent session needs its current preset and model route; the child inherits the parent's preset, model route, and tools. Its prompt restricts it to read-only inspection and non-mutating checks, and forbids edits, configuration changes, messages, or user questions. The tools are inherited, not a separate tool-less sandbox. |
 | Web status history | Optional. Per-attempt FortisLoop custom Chat slot nodes plus a completed-turn tail entry and the status history exist only when the Web Connection service is present. Headless and other profiles work without them and use log lines. |
 
-The locally verified combination is Node.js 24.22.3, pnpm 11.28.5, and DeepSeek Harness 0.3.0-rc.5. Version `0.1.0` has not been published to npm or as a GitHub Release; there is no registry install command to use yet. The plugin's own runtime code has no OS-specific branch, but checks were run on Windows and no other platform run is claimed here.
+The locally verified combination is Node.js 24.22.3, pnpm 11.28.5, and DeepSeek Harness 0.3.0-rc.5. Version `0.1.0-beta.1` is published as a GitHub prerelease in [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop); it is not published on npm. The plugin's own runtime code has no OS-specific branch, but checks were run on Windows and no other platform run is claimed here.
 
 Where the surfaces differ:
 
@@ -24,24 +24,32 @@ Where the surfaces differ:
 
 ## Install and load
 
-Build the local tarball from a checkout. From the repository root in PowerShell:
+Install the published prerelease from the [v0.1.0-beta.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1). Download `dsh-fortisloop-0.1.0-beta.1.tgz` and `dsh-fortisloop-0.1.0-beta.1.tgz.sha256`, verify the tarball's SHA-256 against the checksum file, and run this in PowerShell from the directory containing the tarball:
+
+```powershell
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
+```
+
+The CLI forwards the install to pnpm in the `web` profile and selects the new bundle. Substitute the CLI profile you actually use, and pass the absolute path if you are not in that directory. POSIX shells take `./dsh-fortisloop-0.1.0-beta.1.tgz`. Start the Web app from that profile with `dsh web`. The release is built by the repository's tag-driven Release workflow for tag `v0.1.0-beta.1` (released 2026-12-26) and is marked as a prerelease; the release page lists the two assets. There is no npm package or npm publish workflow.
+
+**Local build (development alternative).** Build the same tarball from a checkout. From the repository root in PowerShell:
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm build
 pnpm pack
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`pnpm pack` writes `dsh-fortisloop-0.1.0.tgz` in the repository root. The CLI forwards the install to pnpm in the `web` profile and selects the new bundle. Substitute the CLI profile you actually use, and pass the absolute path if you are not in the repository root. POSIX shells take `./dsh-fortisloop-0.1.0.tgz`. Start the Web app from that profile with `dsh web`.
+`pnpm pack` writes `dsh-fortisloop-0.1.0-beta.1.tgz` in the repository root.
 
 To preview the installed row without starting the app, run `dsh --profile web --dump-config` and look for the `id: fortisloop` entry with `name: dsh-fortisloop`.
 
-Alternatively, in the Web UI open **Plugins → Add plugin** and enter the absolute path of the built checkout directory (install dependencies and build it first; linked local packages read the checkout's built `dist`). Plugin Manager installs and enables the bundle and reports whether the change applied. For the local tarball, use the CLI command above.
+Alternatively, in the Web UI open **Plugins → Add plugin** and enter the absolute path of the built checkout directory (install dependencies and build it first; linked local packages read the checkout's built `dist`). Plugin Manager installs and enables the bundle and reports whether the change applied. For the released tarball or a local build tarball, use the `dsh plugin --profile <name> add <tarball>` CLI command above.
 
 **Restart.** A CLI install writes the profile for the next launch. Restart DSH after the command finishes, or start it if it was not running, then open a new conversation. A Plugins-page install is applied by Plugin Manager in the running process and reports if a restart is required; follow that result. If no FortisLoop status rows appear in a reply, reload the page; the client reads that turn's status history immediately and keeps refreshing it while the turn is open.
 
-**Confirm it is active.** Open **Plugins → Installed**: DSH-FortisLoop 0.1.0 should be listed and its `fortisloop` row enabled. Start a normal task. In the Web UI the assistant reply shows chronological per-attempt slots: `Reviewing evidence…` rows appear while the verifier runs, a failed attempt updates in place to `Check failed · repair requested` / `验收未通过 · 已请求修复` with its `detail`, and a terminal verification outcome appears on that attempt's row or the completed-turn tail. There is no FortisLoop `Remediating` / `正在修复` row. Each slot is a Turn-level peer (`groupTree: 'turn'`) of DSH's native process summary (`正在分析请求`), not a child inside it. When the turn closes, only the last attempt slot is hidden and the `conversation.chat.turnTail` entry shows that last attempt's updated outcome; earlier failed attempts stay visible between native main-Agent repair rows. Main-Agent remediation steps are visible in DSH's native process summary only, not duplicated by FortisLoop. Rows with captured activities expand to indented activity rows; expandable child rows show their own redacted reasoning detail or `Input` / `Output` card. A headless run logs state lines such as `FortisLoop turn=1 state=reviewing session=…` and internal `state=remediating`, followed by a result.
+**Confirm it is active.** Open **Plugins → Installed**: DSH-FortisLoop 0.1.0-beta.1 should be listed and its `fortisloop` row enabled. Start a normal task. In the Web UI the assistant reply shows chronological per-attempt slots: `Reviewing evidence…` rows appear while the verifier runs, a failed attempt updates in place to `Check failed · repair requested` / `验收未通过 · 已请求修复` with its `detail`, and a terminal verification outcome appears on that attempt's row or the completed-turn tail. There is no FortisLoop `Remediating` / `正在修复` row. Each slot is a Turn-level peer (`groupTree: 'turn'`) of DSH's native process summary (`正在分析请求`), not a child inside it. When the turn closes, only the last attempt slot is hidden and the `conversation.chat.turnTail` entry shows that last attempt's updated outcome; earlier failed attempts stay visible between native main-Agent repair rows. Main-Agent remediation steps are visible in DSH's native process summary only, not duplicated by FortisLoop. Rows with captured activities expand to indented activity rows; expandable child rows show their own redacted reasoning detail or `Input` / `Output` card. A headless run logs state lines such as `FortisLoop turn=1 state=reviewing session=…` and internal `state=remediating`, followed by a result.
 
 ## <a id="configuration"></a>Configuration
 

@@ -22,6 +22,8 @@ import {
   writeReleasePreview,
 } from '../../scripts/release-lib.mjs'
 import {
+  CURRENT_TAG,
+  CURRENT_VERSION,
   NOTES_SNAPSHOT,
   REPO_ROOT,
   changelogPair,
@@ -236,34 +238,34 @@ describe('checksum helpers', () => {
 })
 
 describe('release plan and offline preview', () => {
-  it('builds the actual v0.1.0 plan with the checked-in notes snapshot', async () => {
-    const result = await buildReleasePlan({ cwd: REPO_ROOT, tag: 'v0.1.0' })
+  it('builds the actual release plan with the checked-in notes snapshot', async () => {
+    const result = await buildReleasePlan({ cwd: REPO_ROOT, tag: CURRENT_TAG })
     expect(result.plan).toEqual({
       package: 'dsh-fortisloop',
-      version: '0.1.0',
-      tag: 'v0.1.0',
-      prerelease: false,
-      title: 'DSH-FortisLoop v0.1.0',
+      version: CURRENT_VERSION,
+      tag: CURRENT_TAG,
+      prerelease: true,
+      title: `DSH-FortisLoop ${CURRENT_TAG}`,
       notesFile: 'release-notes.md',
-      assets: ['dsh-fortisloop-0.1.0.tgz', 'dsh-fortisloop-0.1.0.tgz.sha256'],
+      assets: [`dsh-fortisloop-${CURRENT_VERSION}.tgz`, `dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`],
     })
     expect(result.notes).toBe(await readFile(NOTES_SNAPSHOT, 'utf8'))
     const preview = formatReleasePreview(result)
-    expect(preview).toContain('tag: v0.1.0')
-    expect(preview).toContain('package version: 0.1.0')
-    expect(preview).toContain('prerelease: false')
-    expect(preview).toContain('title: DSH-FortisLoop v0.1.0')
-    expect(preview).toContain('- dsh-fortisloop-0.1.0.tgz')
-    expect(preview).toContain('- dsh-fortisloop-0.1.0.tgz.sha256')
+    expect(preview).toContain(`tag: ${CURRENT_TAG}`)
+    expect(preview).toContain(`package version: ${CURRENT_VERSION}`)
+    expect(preview).toContain('prerelease: true')
+    expect(preview).toContain(`title: DSH-FortisLoop ${CURRENT_TAG}`)
+    expect(preview).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz`)
+    expect(preview).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`)
     expect(preview.endsWith(`release notes:\n${result.notes}`)).toBe(true)
 
     // The default tag comes from package.json.
-    expect((await buildReleasePlan({ cwd: REPO_ROOT })).plan.tag).toBe('v0.1.0')
+    expect((await buildReleasePlan({ cwd: REPO_ROOT })).plan.tag).toBe(CURRENT_TAG)
   })
 
   it('writes release-notes.md and release-plan.json to a new output directory', async () => {
     const dir = await newTempDir()
-    const result = await buildReleasePlan({ cwd: REPO_ROOT, tag: 'v0.1.0' })
+    const result = await buildReleasePlan({ cwd: REPO_ROOT, tag: CURRENT_TAG })
     const outDir = path.join(dir, 'nested', 'release')
     const files = await writeReleasePreview(outDir, result)
     expect(files.notesPath).toBe(path.join(outDir, 'release-notes.md'))

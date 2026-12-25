@@ -215,6 +215,41 @@ export const STALE_ACTIVITY_PATTERNS = [
   /原生 DSH 过程摘要也可能显示这些动作/,
 ]
 
+/**
+ * Retired pre-release wording from before the first GitHub prerelease. The
+ * repository and the v0.1.0-beta.1 GitHub prerelease now exist; npm publication
+ * is still not part of the process. Patterns stay specific so legitimate
+ * phrases such as "not on npm" are allowed.
+ */
+export const STALE_RELEASE_PATTERNS = [
+  /has not been released to npm or as a GitHub Release/i,
+  /尚未发布到 npm 或 GitHub Release/,
+  /there is no registry or hosted-release install source yet/i,
+  /没有 npm 仓库或托管 Release/,
+  /DSH-FortisLoop v0\.1\.0(?!-beta\.1)/,
+  /dsh-fortisloop-0\.1\.0\.tgz/,
+  /First-release steps \(v0\.1\.0\)/i,
+  /首次发布步骤（v0\.1\.0）/,
+  /no Git remote/i,
+  /尚未创建 Git 远端/,
+  /no remote Actions run/i,
+  /不声称已经运行过远端 Actions/,
+  /repository is prepared for v0\.1\.0/i,
+  /仓库已为 v0\.1\.0 准备好/,
+  /v0\.1\.0 is unreleased/i,
+  /v0\.1\.0 未发布/,
+  /v0\.1\.0 尚未发布/,
+  /no Git remote, tag, GitHub Release, npm publication, or remote Actions run/i,
+  /尚未创建 Git 远端、标签、GitHub Release、npm 发布或远端 Actions 运行/,
+  /The plugin is not on npm and v0\.1\.0 is unreleased/i,
+  /插件尚未发布到 npm，v0\.1\.0 未发布/,
+  /do not invent a GitHub repository URL/i,
+  /不要虚构 GitHub 仓库 URL/,
+  /no invented GitHub\/npm URLs/i,
+  /没有虚构的 GitHub\/npm URL/,
+  /unreleased 0\.1\.0/i,
+]
+
 export const EN_INTRO =
   "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
 export const ZH_INTRO =
@@ -574,6 +609,27 @@ export function validateStaleActivityWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
+/** Return the retired pre-release phrases still present in a text. */
+export function findStaleReleasePhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_RELEASE_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
+    String(pattern),
+  )
+}
+
+/** Scan user docs and locale metadata for retired pre-release wording. */
+export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleReleasePhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains retired pre-release wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
 /** Check every relative Markdown/HTML destination and fragment in the given files. */
 export function validateRelativeLinks(root, files = DOC_FILES) {
   const issues = []
@@ -615,6 +671,10 @@ export function validateRelativeLinks(root, files = DOC_FILES) {
   }
   return issues
 }
+
+const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
+const OFFICIAL_RELEASE_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1'
+const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
 
 /** Structural and content checks for one README (language-dependent). */
 export function validateReadme(root, file) {
@@ -729,20 +789,23 @@ export function validateReadme(root, file) {
   }
 
   const remote = remoteUrls(text)
-  if (remote.length !== 3)
-    issue(issues, `${file}: expected exactly 3 remote images (the static badges), found ${remote.length}`)
+  const badges = remote.filter((url) => url.startsWith('https://img.shields.io/badge/'))
+  if (badges.length !== 3)
+    issue(issues, `${file}: expected exactly 3 remote badge images, found ${badges.length}`)
   for (const url of remote) {
-    if (!url.startsWith('https://img.shields.io/badge/'))
+    if (url.startsWith('https://img.shields.io/badge/')) {
+      if (/actions|workflow|CI-/i.test(url))
+        issue(issues, `${file}: CI or workflow badges are not allowed: ${url}`)
+    } else if (!ALLOWED_REPOSITORY_LINKS.has(url)) {
       issue(issues, `${file}: unexpected remote URL ${url}`)
-    if (/actions|workflow|CI-/i.test(url))
-      issue(issues, `${file}: CI or workflow badges are not allowed: ${url}`)
+    }
   }
   for (const marker of [
     'License-MIT-2366A0',
     'DSH-0.3.0--rc.5-0A9782',
     'Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0',
   ]) {
-    if (!remote.some((url) => url.includes(marker)))
+    if (!badges.some((url) => url.includes(marker)))
       issue(issues, `${file}: truthful badge ${marker} is missing`)
   }
 
@@ -750,12 +813,19 @@ export function validateReadme(root, file) {
     '0.3.0-rc.5',
     '^24.22.3 || >=26.13.1',
     '11.28.5',
-    '0.1.0',
-    'dsh-fortisloop-0.1.0.tgz',
+    '0.1.0-beta.1',
+    'v0.1.0-beta.1',
+    '2026-12-26',
+    'GitHub prerelease',
+    'DSH-FortisLoop 0.1.0-beta.1',
+    'dsh-fortisloop-0.1.0-beta.1.tgz',
+    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
+    OFFICIAL_REPOSITORY_URL,
+    OFFICIAL_RELEASE_URL,
     'pnpm install --frozen-lockfile',
     'pnpm build',
     'pnpm pack',
-    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0.tgz',
+    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     '`enabled`',
     '`timeoutMs`',
     '`true`',
@@ -851,9 +921,14 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '--out-dir',
     '--verify-tag',
     '--prerelease',
-    'DSH-FortisLoop v0.1.0',
-    'dsh-fortisloop-0.1.0.tgz',
-    'dsh-fortisloop-0.1.0.tgz.sha256',
+    'DSH-FortisLoop v0.1.0-beta.1',
+    'v0.1.0-beta.1',
+    'dsh-fortisloop-0.1.0-beta.1.tgz',
+    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
+    '2026-12-26',
+    'GitHub prerelease',
+    OFFICIAL_REPOSITORY_URL,
+    OFFICIAL_RELEASE_URL,
     'dist/release',
     '.tmp/release-preview',
     'CHANGELOG.zh-CN.md',
@@ -920,6 +995,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   for (const token of [
     'enabled',
     'timeoutMs',
+    '0.1.0-beta.1',
+    'v0.1.0-beta.1',
+    '2026-12-26',
+    'GitHub prerelease',
+    'DSH-FortisLoop 0.1.0-beta.1',
+    'dsh-fortisloop-0.1.0-beta.1.tgz',
+    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
+    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
+    OFFICIAL_REPOSITORY_URL,
+    OFFICIAL_RELEASE_URL,
     '120000',
     '600000',
     '0.3.0-rc.5',
@@ -1145,7 +1230,8 @@ export function validateMetadataAndAssets(root) {
   if (exists(root, 'package.json')) {
     const pkg = JSON.parse(readText(root, 'package.json'))
     if (pkg.name !== 'dsh-fortisloop') issue(issues, 'package.json name must be dsh-fortisloop')
-    if (pkg.version !== '0.1.0') issue(issues, 'package.json version should be the unreleased 0.1.0')
+    if (pkg.version !== '0.1.0-beta.1')
+      issue(issues, 'package.json version should be the published prerelease 0.1.0-beta.1')
     if (pkg.engines?.node !== '^24.22.3 || >=26.13.1')
       issue(issues, 'package.json engines.node must be ^24.22.3 || >=26.13.1')
     if (pkg.engines?.dsh !== '0.3.0-rc.5') issue(issues, 'package.json engines.dsh must pin 0.3.0-rc.5')
@@ -1209,6 +1295,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleStatusWording(root))
   issues.push(...validateStaleVerifierWording(root))
   issues.push(...validateStaleActivityWording(root))
+  issues.push(...validateStaleReleaseWording(root))
   return issues
 }
 

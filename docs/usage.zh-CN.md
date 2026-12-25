@@ -14,7 +14,7 @@
 | 验收服务 | 每个验收轮次都需要配置档案可选的 `subagents` 服务及其 `spawn` provider（`getProvider('spawn')` 与 `startActivation`）。Host 适配层不强制注入任何服务（`inject = []`）。服务或 provider 不可用时，该轮以 `unverified` 结束（`request-failed`），不会隐藏地回退到直接 LLM 调用。父会话需要当前预设与模型路由；子 Agent 继承父 Agent 的预设、模型路由与工具。它的提示词限制它只做只读查看与非修改性检查，禁止编辑、修改配置、发送消息或向用户提问。工具是继承来的，不是独立的无工具沙箱。 |
 | Web 状态历史 | 可选。逐次尝试的 FortisLoop 自定义 Chat 槽位节点、已完成轮次尾部条目与状态历史仅在 Web Connection 服务存在时提供。Headless 与其他配置档案在没有它们时仍可工作，改用日志行。 |
 
-本地验证组合为 Node.js 24.22.3、pnpm 11.28.5 与 DeepSeek Harness 0.3.0-rc.5。`0.1.0` 尚未发布到 npm 或 GitHub Release，目前没有可用的仓库安装命令。插件自身的运行时代码没有按操作系统分支，但检查在 Windows 上运行；这里不声称其他平台的运行结果。
+本地验证组合为 Node.js 24.22.3、pnpm 11.28.5 与 DeepSeek Harness 0.3.0-rc.5。`0.1.0-beta.1` 已在 [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop) 作为 GitHub prerelease 发布，没有发布到 npm。插件自身的运行时代码没有按操作系统分支，但检查在 Windows 上运行；这里不声称其他平台的运行结果。
 
 各展示面的差异：
 
@@ -24,24 +24,32 @@
 
 ## 安装与加载
 
-从检出构建本地 tarball。在仓库根目录使用 PowerShell：
+从 [v0.1.0-beta.1 release 页面](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 安装已发布的预发布版本。下载 `dsh-fortisloop-0.1.0-beta.1.tgz` 与 `dsh-fortisloop-0.1.0-beta.1.tgz.sha256`，对照校验文件验证 tarball 的 SHA-256，然后在包含该 tarball 的目录中用 PowerShell 运行：
+
+```powershell
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
+```
+
+CLI 把安装转发给 `web` 配置档案中的 pnpm，并选中新 bundle。请换成实际使用的 CLI 配置档案；不在该目录时传入绝对路径。POSIX shell 使用 `./dsh-fortisloop-0.1.0-beta.1.tgz`。要从该配置档案启动 Web 应用，运行 `dsh web`。该发布由标签 `v0.1.0-beta.1`（发布日期 2026-12-26）触发的仓库 Release 工作流构建，并标记为 prerelease；release 页面列出这两个资产。没有 npm 包，也没有 npm 发布工作流。
+
+**本地构建（开发替代方式）。** 从检出构建同一个 tarball。在仓库根目录使用 PowerShell：
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm build
 pnpm pack
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`pnpm pack` 会在仓库根目录生成 `dsh-fortisloop-0.1.0.tgz`。CLI 把安装转发给 `web` 配置档案中的 pnpm，并选中新 bundle。请换成实际使用的 CLI 配置档案；不在仓库根目录时传入绝对路径。POSIX shell 使用 `./dsh-fortisloop-0.1.0.tgz`。要从该配置档案启动 Web 应用，运行 `dsh web`。
+`pnpm pack` 会在仓库根目录生成 `dsh-fortisloop-0.1.0-beta.1.tgz`。
 
 不启动应用也可以预览已安装的行：运行 `dsh --profile web --dump-config`，查找 `id: fortisloop` 且 `name: dsh-fortisloop` 的条目。
 
-另一种方式是在 Web 界面打开 **Plugins → Add plugin**，填入已构建检出目录的绝对路径（先安装依赖并构建；本地链接包读取该检出构建后的 `dist`）。Plugin Manager 会安装并启用 bundle，并报告改动是否生效。本地 tarball 请使用上文的 CLI 命令。
+另一种方式是在 Web 界面打开 **Plugins → Add plugin**，填入已构建检出目录的绝对路径（先安装依赖并构建；本地链接包读取该检出构建后的 `dist`）。Plugin Manager 会安装并启用 bundle，并报告改动是否生效。已发布 tarball 或本地构建 tarball 请使用上文的 `dsh plugin --profile <name> add <tarball>` CLI 命令。
 
 **重启。** 通过 CLI 安装只会把配置档案写好供下次启动使用。命令结束后重启 DSH；若它原本没有运行，就直接启动，然后新建对话。通过 Plugins 页面安装时，Plugin Manager 会在当前进程中应用，并报告是否需要重启；请遵循该结果。若回复中没有出现 FortisLoop 状态行，刷新页面；客户端会立即读取该轮次的状态历史，并在轮次尚未结束时持续刷新。
 
-**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0，且 `fortisloop` 行已启用。发起一个普通任务。在 Web 界面，助手回复显示按时间顺序的逐次尝试槽位：验收运行时出现 `正在验收…` 行，失败尝试就地更新为 `验收未通过 · 已请求修复` 并带 `detail`，终态结果出现在该尝试行或已完成轮次尾部；不存在 FortisLoop 的 `Remediating` / `正在修复` 行。每个槽位都是 DSH 原生过程摘要（`正在分析请求`）的 Turn 级同级（`groupTree: 'turn'`），不是其内部子项。轮次关闭时，只有最后一次尝试槽位隐藏，`conversation.chat.turnTail` 条目显示该最后一次尝试的更新结果；较早的失败尝试仍在原生主 Agent 修复行之间可见。主 Agent 修复步骤只在 DSH 原生过程摘要中显示，不会由 FortisLoop 重复。带有已采集活动的行可展开缩进活动行；可展开子行显示各自的脱敏推理详情或 `输入` / `输出` 卡片。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…` 与内部的 `state=remediating`，随后是结果。
+**确认已生效。** 打开 **Plugins → Installed**：应能看到 DSH-FortisLoop 0.1.0-beta.1，且 `fortisloop` 行已启用。发起一个普通任务。在 Web 界面，助手回复显示按时间顺序的逐次尝试槽位：验收运行时出现 `正在验收…` 行，失败尝试就地更新为 `验收未通过 · 已请求修复` 并带 `detail`，终态结果出现在该尝试行或已完成轮次尾部；不存在 FortisLoop 的 `Remediating` / `正在修复` 行。每个槽位都是 DSH 原生过程摘要（`正在分析请求`）的 Turn 级同级（`groupTree: 'turn'`），不是其内部子项。轮次关闭时，只有最后一次尝试槽位隐藏，`conversation.chat.turnTail` 条目显示该最后一次尝试的更新结果；较早的失败尝试仍在原生主 Agent 修复行之间可见。主 Agent 修复步骤只在 DSH 原生过程摘要中显示，不会由 FortisLoop 重复。带有已采集活动的行可展开缩进活动行；可展开子行显示各自的脱敏推理详情或 `输入` / `输出` 卡片。Headless 运行会记录状态行，例如 `FortisLoop turn=1 state=reviewing session=…` 与内部的 `state=remediating`，随后是结果。
 
 ## <a id="configuration"></a>配置
 

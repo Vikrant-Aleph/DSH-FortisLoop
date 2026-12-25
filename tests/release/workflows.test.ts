@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 
-import { REPO_ROOT } from './helpers.js'
+import { CURRENT_TAG, REPO_ROOT } from './helpers.js'
 
 interface Step {
   name?: string
@@ -184,7 +184,7 @@ describe('CI workflow (ci.yml)', () => {
     const preview = expectStepAt(runs, 'pnpm release:preview --out-dir dist/release-preview')
     expect(verify).toBeGreaterThan(expectStepAt(runs, 'pnpm docs:render'))
     expect(preview).toBeGreaterThan(verify)
-    expect(runs.some((run) => run.includes('release:preview v0.1.0 --out-dir'))).toBe(false)
+    expect(runs.some((run) => run.includes(`release:preview ${CURRENT_TAG} --out-dir`))).toBe(false)
   })
 
   it('skips the browser download, has no publish path, and uploads the preview notes artifact', async () => {

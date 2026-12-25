@@ -290,7 +290,7 @@ describe('packed entry validation', () => {
       '.editorconfig',
       '.gitignore',
       '.gitattributes',
-      'dsh-fortisloop-0.1.0.tgz',
+      `dsh-fortisloop-${String(root.version)}.tgz`,
       'archive.tgz.sha256',
     ]
     for (const relative of forbidden) {

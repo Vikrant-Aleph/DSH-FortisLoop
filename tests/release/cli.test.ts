@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildReleasePlan, formatReleasePreview, sha256Hex } from '../../scripts/release-lib.mjs'
 import {
+  CURRENT_TAG,
+  CURRENT_VERSION,
   NOTES_SNAPSHOT,
   RELEASE_SCRIPT,
   REPO_ROOT,
@@ -69,12 +71,12 @@ describe('release.mjs preview', () => {
     expect(cli.status).toBe(0)
     expect(cli.stderr).toBe('')
     expect(cli.stdout).toBe(formatReleasePreview(result))
-    expect(cli.stdout).toContain('tag: v0.1.0')
-    expect(cli.stdout).toContain('package version: 0.1.0')
-    expect(cli.stdout).toContain('prerelease: false')
-    expect(cli.stdout).toContain('title: DSH-FortisLoop v0.1.0')
-    expect(cli.stdout).toContain('- dsh-fortisloop-0.1.0.tgz')
-    expect(cli.stdout).toContain('- dsh-fortisloop-0.1.0.tgz.sha256')
+    expect(cli.stdout).toContain(`tag: ${CURRENT_TAG}`)
+    expect(cli.stdout).toContain(`package version: ${CURRENT_VERSION}`)
+    expect(cli.stdout).toContain('prerelease: true')
+    expect(cli.stdout).toContain(`title: DSH-FortisLoop ${CURRENT_TAG}`)
+    expect(cli.stdout).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz`)
+    expect(cli.stdout).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`)
     expect(cli.stdout.endsWith(result.notes)).toBe(true)
     expect(cli.stdout).toContain(await readFile(NOTES_SNAPSHOT, 'utf8'))
     expect(cli.stdout).not.toContain('[Unreleased]')
@@ -83,7 +85,7 @@ describe('release.mjs preview', () => {
   it('writes release-notes.md and release-plan.json with --out-dir and never publishes', async () => {
     const dir = await newTempDir()
     const outDir = path.join(dir, 'nested', 'release-preview')
-    const cli = runCli(['preview', 'v0.1.0', '--out-dir', outDir])
+    const cli = runCli(['preview', CURRENT_TAG, '--out-dir', outDir])
     expect(cli.status).toBe(0)
     expect(cli.stderr).toBe('')
     expect(cli.stdout).toContain(`wrote ${path.join(outDir, 'release-notes.md')}`)
@@ -126,9 +128,11 @@ describe('release.mjs preview', () => {
 
     const mismatch = runCli(['preview', 'v1.0.0'])
     expect(mismatch.status).toBe(1)
-    expect(mismatch.stderr).toContain('package.json version "0.1.0" does not match release tag "v1.0.0"')
+    expect(mismatch.stderr).toContain(
+      `package.json version "${CURRENT_VERSION}" does not match release tag "v1.0.0"`,
+    )
 
-    const extra = runCli(['preview', 'v0.1.0', 'extra'])
+    const extra = runCli(['preview', CURRENT_TAG, 'extra'])
     expect(extra.status).toBe(1)
     expect(extra.stderr).toContain('"preview" accepts at most one positional tag argument')
 
@@ -139,17 +143,17 @@ describe('release.mjs preview', () => {
 })
 
 describe('release.mjs verify', () => {
-  it('verifies the actual v0.1.0 metadata offline', () => {
+  it('verifies the actual release metadata offline', () => {
     const cli = runCli(['verify'])
     expect(cli.status).toBe(0)
     expect(cli.stderr).toBe('')
     expect(cli.stdout).toContain('verify: OK')
-    expect(cli.stdout).toContain('tag: v0.1.0')
-    expect(cli.stdout).toContain('package version: 0.1.0')
-    expect(cli.stdout).toContain('prerelease: false')
-    expect(cli.stdout).toContain('title: DSH-FortisLoop v0.1.0')
-    expect(cli.stdout).toContain('- dsh-fortisloop-0.1.0.tgz')
-    expect(cli.stdout).toContain('- dsh-fortisloop-0.1.0.tgz.sha256')
+    expect(cli.stdout).toContain(`tag: ${CURRENT_TAG}`)
+    expect(cli.stdout).toContain(`package version: ${CURRENT_VERSION}`)
+    expect(cli.stdout).toContain('prerelease: true')
+    expect(cli.stdout).toContain(`title: DSH-FortisLoop ${CURRENT_TAG}`)
+    expect(cli.stdout).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz`)
+    expect(cli.stdout).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`)
     expect(cli.stdout).not.toContain('## English')
   })
 
@@ -172,18 +176,18 @@ describe('release.mjs verify', () => {
   })
 
   it('--require-tag fails clearly outside a git checkout and never publishes', async () => {
-    const dir = await createCliProject('0.1.0')
+    const dir = await createCliProject(CURRENT_VERSION)
     const env = environmentWithoutCi()
     const cli = runCli(['verify', '--require-tag'], { cwd: dir, env })
     expect(cli.status).toBe(1)
     expect(cli.stderr).toContain('release:')
-    expect(cli.stderr).toMatch(/Unable to inspect local Git tag v0\.1\.0|Git tag v0\.1\.0 is missing locally/)
+    expect(cli.stderr).toContain(`Git tag ${CURRENT_TAG}`)
     expect(cli.stdout).toBe('')
     expect(cli.stdout).not.toContain('release: published')
   })
 
   it('--require-tag succeeds offline in a local git checkout when the tag points at HEAD', async () => {
-    const dir = await createCliProject('0.1.0')
+    const dir = await createCliProject(CURRENT_VERSION)
     const git = (args: string[]) => {
       const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
       if (result.status !== 0) {
@@ -202,14 +206,14 @@ describe('release.mjs verify', () => {
       '-m',
       'fixture',
     ])
-    git(['tag', 'v0.1.0'])
+    git(['tag', CURRENT_TAG])
     const env = environmentWithoutCi()
     const cli = runCli(['verify', '--require-tag'], { cwd: dir, env })
     expect(cli.status).toBe(0)
     expect(cli.stdout).toContain('verify: OK')
-    expect(cli.stdout).toContain('tag: v0.1.0')
+    expect(cli.stdout).toContain(`tag: ${CURRENT_TAG}`)
 
-    git(['tag', '--force', 'v0.1.0', 'HEAD~0'])
+    git(['tag', '--force', CURRENT_TAG, 'HEAD~0'])
     await writeFile(path.join(dir, 'later.txt'), 'later\n')
     git(['add', 'later.txt'])
     git([
@@ -224,14 +228,14 @@ describe('release.mjs verify', () => {
     ])
     const mismatch = runCli(['verify', '--require-tag'], { cwd: dir, env })
     expect(mismatch.status).toBe(1)
-    expect(mismatch.stderr).toContain('Git tag v0.1.0 points at')
+    expect(mismatch.stderr).toContain(`Git tag ${CURRENT_TAG} points at`)
     expect(mismatch.stderr).toContain('but the checked-out HEAD is')
   })
 })
 
 describe('release.mjs publish guard', () => {
   it('refuses to publish outside CI before calling any release code', () => {
-    const cli = runCli(['publish', '--tag', 'v0.1.0', '--release-dir', 'dist/release'], {
+    const cli = runCli(['publish', '--tag', CURRENT_TAG, '--release-dir', 'dist/release'], {
       env: environmentWithoutCi(),
     })
     expect(cli.status).toBe(1)
@@ -241,10 +245,12 @@ describe('release.mjs publish guard', () => {
   })
 
   it('rejects positional arguments and inapplicable options before the CI check', () => {
-    const positional = runCli(['publish', 'v0.1.0'], { env: environmentWithoutCi() })
+    const positional = runCli(['publish', CURRENT_TAG], { env: environmentWithoutCi() })
     expect(positional.status).toBe(1)
     expect(positional.stderr).toContain('publish takes no positional arguments')
-    const option = runCli(['publish', '--tag', 'v0.1.0', '--out-dir', 'x'], { env: environmentWithoutCi() })
+    const option = runCli(['publish', '--tag', CURRENT_TAG, '--out-dir', 'x'], {
+      env: environmentWithoutCi(),
+    })
     expect(option.status).toBe(1)
     expect(option.stderr).toContain('Option --out-dir is not valid for "publish"')
   })
