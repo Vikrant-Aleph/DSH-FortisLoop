@@ -32,13 +32,19 @@ const REQUIRED_PACKAGE_FILES = [
   'locale/en.json',
   'locale/zh.json',
   'docs/DETAIL.md',
-  'docs/DETAIL.zh-CN.md',
+  'docs/DETAIL.en.md',
+  'docs/architecture.md',
+  'docs/architecture.en.md',
+  'docs/usage.md',
+  'docs/usage.en.md',
+  'CONTRIBUTING.md',
+  'CONTRIBUTING.en.md',
   'assets/fortisloop.svg',
   'icon.svg',
   'README.md',
-  'README.zh-CN.md',
+  'README.en.md',
   'CHANGELOG.md',
-  'CHANGELOG.zh-CN.md',
+  'CHANGELOG.en.md',
   'LICENSE',
 ]
 
@@ -347,6 +353,9 @@ export function validatePackedEntries(entries, rootPackage) {
     if (packedPackage.type !== 'module') problems.push('packed package.json "type" must be "module"')
     if (packedPackage.main !== './dist/index.js')
       problems.push('packed package.json "main" must be "./dist/index.js"')
+    if (!isDeepStrictEqual(packedPackage.description, rootPackage.description)) {
+      problems.push('packed package.json "description" differs from the repository package.json')
+    }
     if (!isDeepStrictEqual(packedPackage.exports, rootPackage.exports)) {
       problems.push('packed package.json "exports" differs from the repository package.json')
     }

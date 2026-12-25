@@ -2,7 +2,7 @@
 /**
  * Render every Mermaid block in the two READMEs and prove the PNG output is real.
  *
- * Default: read README.md and README.zh-CN.md, expect exactly two mermaid blocks
+ * Default: read README.md (Chinese default) and README.en.md (English), expect exactly two mermaid blocks
  * in each (four total), render each with @mermaid-js/mermaid-cli in a headless
  * Chrome/Edge, validate the PNG signature/IHDR/IEND and delete the temp files.
  * `--out-dir <dir>` keeps copies of the rendered PNGs (for example docs/previews,
@@ -16,7 +16,7 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-export const README_FILES = ['README.md', 'README.zh-CN.md']
+export const README_FILES = ['README.md', 'README.en.md']
 export const DIAGRAMS_PER_README = 2
 export const MERMAID_CLI_RELATIVE_PATH = 'node_modules/@mermaid-js/mermaid-cli/src/cli.js'
 export const MIN_PNG_BYTES = 1024
@@ -126,9 +126,9 @@ export function detectBrowserExecutable({
 export function artifactName(readmeFile, index) {
   const prefix =
     readmeFile === 'README.md'
-      ? 'en'
-      : readmeFile === 'README.zh-CN.md'
-        ? 'zh-CN'
+      ? 'zh'
+      : readmeFile === 'README.en.md'
+        ? 'en'
         : path.basename(readmeFile, '.md')
   return `${prefix}-figure-${index + 1}.png`
 }
@@ -291,7 +291,7 @@ function printHelp() {
     [
       'Usage: node scripts/render-diagrams.mjs [--out-dir <dir>]',
       '',
-      'Renders the two Mermaid blocks in README.md and README.zh-CN.md with mermaid-cli,',
+      'Renders the two Mermaid blocks in README.md (Chinese) and README.en.md (English) with mermaid-cli,',
       'validates each PNG, and removes the OS temp directory. --out-dir keeps the four',
       'validated previews in that directory (docs/previews is git-ignored).',
       'Set PUPPETEER_EXECUTABLE_PATH to choose a Chrome/Edge executable explicitly.',

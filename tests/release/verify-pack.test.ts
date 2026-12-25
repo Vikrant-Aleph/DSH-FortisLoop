@@ -63,14 +63,20 @@ function entriesFor(
     ['cordis.patch.yml', '- insert: []\n'],
     ['locale/en.json', '{}\n'],
     ['locale/zh.json', '{}\n'],
-    ['docs/DETAIL.md', '# Detail\n'],
-    ['docs/DETAIL.zh-CN.md', '# 详情\n'],
+    ['docs/DETAIL.md', '# 详情\n'],
+    ['docs/DETAIL.en.md', '# Detail\n'],
+    ['docs/architecture.md', '# 架构\n'],
+    ['docs/architecture.en.md', '# Architecture\n'],
+    ['docs/usage.md', '# 使用\n'],
+    ['docs/usage.en.md', '# Usage\n'],
+    ['CONTRIBUTING.md', '# 贡献\n'],
+    ['CONTRIBUTING.en.md', '# Contributing\n'],
     ['assets/fortisloop.svg', VALID_SVG],
     ['icon.svg', VALID_SVG],
-    ['README.md', '# README\n'],
-    ['README.zh-CN.md', '# 说明\n'],
-    ['CHANGELOG.md', '# Changelog\n'],
-    ['CHANGELOG.zh-CN.md', '# 更新日志\n'],
+    ['README.md', '# 说明\n'],
+    ['README.en.md', '# README\n'],
+    ['CHANGELOG.md', '# 更新日志\n'],
+    ['CHANGELOG.en.md', '# Changelog\n'],
     ['LICENSE', 'MIT License\n'],
   ]
   const omitted = new Set(options.omit ?? [])
@@ -247,13 +253,19 @@ describe('packed entry validation', () => {
     'locale/en.json',
     'locale/zh.json',
     'docs/DETAIL.md',
-    'docs/DETAIL.zh-CN.md',
+    'docs/DETAIL.en.md',
+    'docs/architecture.md',
+    'docs/architecture.en.md',
+    'docs/usage.md',
+    'docs/usage.en.md',
+    'CONTRIBUTING.md',
+    'CONTRIBUTING.en.md',
     'assets/fortisloop.svg',
     'icon.svg',
     'README.md',
-    'README.zh-CN.md',
+    'README.en.md',
     'CHANGELOG.md',
-    'CHANGELOG.zh-CN.md',
+    'CHANGELOG.en.md',
     'LICENSE',
   ])('reports the required file %s when it is missing', async (relative) => {
     const root = await loadRootPackage()
@@ -387,6 +399,12 @@ describe('packed entry validation', () => {
       /"main" must be "\.\/dist\/index\.js"/,
     )
 
+    const wrongDescription = structuredClone(root)
+    wrongDescription.description = 'English only'
+    expect(() => validatePackedEntries(entriesFor(wrongDescription), root)).toThrow(
+      /"description" differs from the repository/,
+    )
+
     const wrongExports = structuredClone(root)
     wrongExports.exports = { ...wrongExports.exports, '.': './dist/other.js' }
     expect(() => validatePackedEntries(entriesFor(wrongExports), root)).toThrow(
@@ -507,11 +525,11 @@ describe('verify-pack CLI with an existing tarball', () => {
 
     const otherDir = await newTempDir()
     const incompletePath = path.join(otherDir, `dsh-fortisloop-${String(root.version)}.tgz`)
-    await writeFile(incompletePath, gzipSync(tarBuffer(entriesFor(root, { omit: ['README.zh-CN.md'] }))))
+    await writeFile(incompletePath, gzipSync(tarBuffer(entriesFor(root, { omit: ['README.en.md'] }))))
     const incomplete = runVerifyPack(['--tarball', incompletePath])
     expect(incomplete.status).toBe(1)
     expect(incomplete.stderr).toContain('verify-pack: Pack verification failed:')
-    expect(incomplete.stderr).toContain('required file is missing from the tarball: package/README.zh-CN.md')
+    expect(incomplete.stderr).toContain('required file is missing from the tarball: package/README.en.md')
   })
 
   it('prints usage for --help and rejects unknown or incomplete arguments', async () => {

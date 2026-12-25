@@ -1,6 +1,7 @@
 declare module '*/validate-docs.mjs' {
   export const DOC_FILES: string[]
   export const BILINGUAL_PAIRS: string[][]
+  export const ENGLISH_DOC_FILES: string[]
   export const EN_INTRO: string
   export const ZH_INTRO: string
   export const EN_TAGLINE: string
@@ -29,6 +30,8 @@ declare module '*/validate-docs.mjs' {
   export function validateStaleActivityWording(root: string, files?: string[]): string[]
   export function findStaleReleasePhrases(text: string): string[]
   export function validateStaleReleaseWording(root: string, files?: string[]): string[]
+  export function findHanCharacters(text: string): string[]
+  export function validateEnglishDocsHaveNoHan(root: string, files?: string[]): string[]
   export function validateRelativeLinks(root: string, files?: string[]): string[]
   export function validateReadme(root: string, file: string): string[]
   export function validateBilingualPairs(root: string, pairs?: string[][]): string[]

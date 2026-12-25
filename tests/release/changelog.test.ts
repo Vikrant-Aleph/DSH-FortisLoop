@@ -456,8 +456,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   it('uses identical machine-readable H2 headings with the real release date', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
-    const enEntries = parseChangelog(en, 'CHANGELOG.md')
-    const zhEntries = parseChangelog(zh, 'CHANGELOG.zh-CN.md')
+    const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
+    const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
     expect(enEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION])
     expect(zhEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION])
     expect(enEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)

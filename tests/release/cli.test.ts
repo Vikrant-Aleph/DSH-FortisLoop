@@ -171,7 +171,7 @@ describe('release.mjs verify', () => {
     const missing = runCli(['verify'], { cwd: dir })
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain(
-      'Release notes for version 0.1.0 are missing from CHANGELOG.md and CHANGELOG.zh-CN.md',
+      'Release notes for version 0.1.0 are missing from CHANGELOG.en.md and CHANGELOG.md',
     )
   })
 

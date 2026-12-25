@@ -15,24 +15,33 @@ import { extractMermaidBlocks } from './render-diagrams.mjs'
 import { validateSvg } from './verify-pack.mjs'
 
 export const DOC_FILES = [
+  'README.en.md',
   'README.md',
-  'README.zh-CN.md',
+  'docs/architecture.en.md',
   'docs/architecture.md',
-  'docs/architecture.zh-CN.md',
+  'docs/usage.en.md',
   'docs/usage.md',
-  'docs/usage.zh-CN.md',
+  'docs/DETAIL.en.md',
   'docs/DETAIL.md',
-  'docs/DETAIL.zh-CN.md',
+  'CONTRIBUTING.en.md',
   'CONTRIBUTING.md',
-  'CONTRIBUTING.zh-CN.md',
 ]
 
 export const BILINGUAL_PAIRS = [
-  ['README.md', 'README.zh-CN.md'],
-  ['docs/architecture.md', 'docs/architecture.zh-CN.md'],
-  ['docs/usage.md', 'docs/usage.zh-CN.md'],
-  ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md'],
-  ['docs/DETAIL.md', 'docs/DETAIL.zh-CN.md'],
+  ['README.en.md', 'README.md'],
+  ['docs/architecture.en.md', 'docs/architecture.md'],
+  ['docs/usage.en.md', 'docs/usage.md'],
+  ['CONTRIBUTING.en.md', 'CONTRIBUTING.md'],
+  ['docs/DETAIL.en.md', 'docs/DETAIL.md'],
+]
+
+export const ENGLISH_DOC_FILES = [
+  'README.en.md',
+  'CONTRIBUTING.en.md',
+  'docs/usage.en.md',
+  'docs/architecture.en.md',
+  'docs/DETAIL.en.md',
+  'CHANGELOG.en.md',
 ]
 
 /**
@@ -65,8 +74,8 @@ export const STALE_BUDGET_PATTERNS = [
 
 const STALE_BUDGET_FILES = [
   ...DOC_FILES,
+  'CHANGELOG.en.md',
   'CHANGELOG.md',
-  'CHANGELOG.zh-CN.md',
   'locale/en.json',
   'locale/zh.json',
 ]
@@ -248,6 +257,9 @@ export const STALE_RELEASE_PATTERNS = [
   /no invented GitHub\/npm URLs/i,
   /没有虚构的 GitHub\/npm URL/,
   /unreleased 0\.1\.0/i,
+  /\.zh-CN\.md/,
+  /FortisLoop emblem:/,
+  /FortisLoop 标志：/,
 ]
 
 export const EN_INTRO =
@@ -262,8 +274,8 @@ export const ZH_DESCRIPTION =
   '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，在每轮最多八次验收的预算内反馈缺口并复验。'
 
 const README_CONTRACT = {
-  'README.md': {
-    other: 'README.zh-CN.md',
+  'README.en.md': {
+    other: 'README.md',
     intro: EN_INTRO,
     tagline: EN_TAGLINE,
     foreignTagline: ZH_TAGLINE,
@@ -278,8 +290,8 @@ const README_CONTRACT = {
       'FAQ',
       'Documentation',
     ],
-    alt: 'FortisLoop emblem',
-    switchLink: '[简体中文](README.zh-CN.md)',
+    alt: 'DSH-FortisLoop icon',
+    switchLink: '[Chinese](README.md)',
     costNote: 'Cost note:',
     disableLink: '[turn it off](#disable)',
     prompt: 'Fix the cart so shipping is not charged when the quantity is 0.',
@@ -297,7 +309,6 @@ const README_CONTRACT = {
       '4,000',
       "state: 'error'",
       "groupTree: 'turn'",
-      '正在分析请求',
       'FortisLoop independent verification',
       'fortisloop-status-1',
       'fortisloop-status-8',
@@ -306,13 +317,12 @@ const README_CONTRACT = {
       'boundaries',
       'revised',
       'Check failed · repair requested',
-      '验收未通过 · 已请求修复',
       'data-fortisloop-slot',
       'tailView',
     ],
   },
-  'README.zh-CN.md': {
-    other: 'README.md',
+  'README.md': {
+    other: 'README.en.md',
     intro: ZH_INTRO,
     tagline: ZH_TAGLINE,
     foreignTagline: EN_TAGLINE,
@@ -327,8 +337,8 @@ const README_CONTRACT = {
       '常见问题',
       '文档导航',
     ],
-    alt: 'FortisLoop 标志',
-    switchLink: '[English](README.md)',
+    alt: 'DSH-FortisLoop 图标',
+    switchLink: '[English](README.en.md)',
     costNote: '费用提示',
     disableLink: '[关闭它](#disable)',
     prompt: '修复购物车中数量为 0 时仍计算运费的问题。',
@@ -363,7 +373,7 @@ const README_CONTRACT = {
 }
 
 const FIGURE_LABELS = {
-  'README.md': {
+  'README.en.md': {
     first: [
       'User task',
       'Main Agent decides',
@@ -385,7 +395,7 @@ const FIGURE_LABELS = {
     ],
     foreign: '用户任务',
   },
-  'README.zh-CN.md': {
+  'README.md': {
     first: ['用户任务', '主 Agent 决策', '调用工具？', '执行工具并返回结果', '准备结束', '本轮结束'],
     second: [
       '独立验收',
@@ -630,6 +640,27 @@ export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
+/** Return every Han character (U+3400–U+9FFF) in a text. */
+export function findHanCharacters(text) {
+  return String(text).match(/[\u3400-\u9fff]/g) ?? []
+}
+
+/** English translation documents must contain no Han characters. */
+export function validateEnglishDocsHaveNoHan(root, files = ENGLISH_DOC_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) {
+      issue(issues, `English document is missing: ${file}`)
+      continue
+    }
+    const han = findHanCharacters(readText(root, file))
+    if (han.length > 0) {
+      issue(issues, `${file} must contain no Han characters (U+3400–U+9FFF), found ${han.length}`)
+    }
+  }
+  return issues
+}
+
 /** Check every relative Markdown/HTML destination and fragment in the given files. */
 export function validateRelativeLinks(root, files = DOC_FILES) {
   const issues = []
@@ -733,6 +764,22 @@ export function validateReadme(root, file) {
       break
     }
   }
+  if (file === 'README.md') {
+    const englishOverviewLabel = '**English overview**'
+    const labelIndex = text.indexOf(englishOverviewLabel)
+    const englishOverviewIndex = text.indexOf(EN_INTRO)
+    if (labelIndex === -1 || englishOverviewIndex === -1) {
+      issue(issues, `${file}: the default Chinese README must include the labelled English overview`)
+    } else if (
+      !(
+        introIndex < labelIndex &&
+        labelIndex < englishOverviewIndex &&
+        englishOverviewIndex < installationIndex
+      )
+    ) {
+      issue(issues, `${file}: English overview must follow the Chinese overview and precede Installation`)
+    }
+  }
   const logoTag = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/i.exec(titleArea)?.[0] ?? ''
   if (!new RegExp(`\\balt="${contract.alt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(logoTag)) {
     issue(issues, `${file}: logo alt text must be localized and start with ${JSON.stringify(contract.alt)}`)
@@ -802,7 +849,7 @@ export function validateReadme(root, file) {
   }
   for (const marker of [
     'License-MIT-2366A0',
-    'DSH-0.3.0--rc.5-0A9782',
+    'DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782',
     'Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0',
   ]) {
     if (!badges.some((url) => url.includes(marker)))
@@ -810,7 +857,11 @@ export function validateReadme(root, file) {
   }
 
   for (const phrase of [
+    '^0.3.0-alpha.1 || 0.4.0-alpha.1',
+    '0.3.0-alpha.1',
+    '0.3.0-rc.1',
     '0.3.0-rc.5',
+    '0.4.0-alpha.1',
     '^24.22.3 || >=26.13.1',
     '11.28.5',
     '0.1.0-beta.1',
@@ -880,16 +931,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
       continue
     }
     pairHeadings(root, english, chinese, issues)
-    if (!english.startsWith('README') && !english.startsWith('docs/DETAIL')) {
-      const enHead = readText(root, english).slice(0, 900)
-      const zhHead = readText(root, chinese).slice(0, 900)
-      const enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
-      const zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
-      if (!enHead.includes(`(${enTarget})`))
-        issue(issues, `${english}: top language switch does not link ${enTarget}`)
-      if (!zhHead.includes(`(${zhTarget})`))
-        issue(issues, `${chinese}: top language switch does not link ${zhTarget}`)
-    }
+    const enHead = readText(root, english).slice(0, 900)
+    const zhHead = readText(root, chinese).slice(0, 900)
+    const enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
+    const zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
+    const enSwitch = `English | [Chinese](${enTarget})`
+    const zhSwitch = `简体中文 | [English](${zhTarget})`
+    if (!enHead.includes(enSwitch))
+      issue(issues, `${english}: top language switch must be ${JSON.stringify(enSwitch)}`)
+    if (!zhHead.includes(zhSwitch))
+      issue(issues, `${chinese}: top language switch must be ${JSON.stringify(zhSwitch)}`)
   }
   const [readmeEn, readmeZh] = BILINGUAL_PAIRS[0]
   if (exists(root, readmeEn) && exists(root, readmeZh)) {
@@ -903,8 +954,8 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
       }
     }
   }
-  const enContributing = readText(root, 'CONTRIBUTING.md')
-  const zhContributing = readText(root, 'CONTRIBUTING.zh-CN.md')
+  const enContributing = readText(root, 'CONTRIBUTING.en.md')
+  const zhContributing = readText(root, 'CONTRIBUTING.md')
   for (const token of [
     'pnpm verify',
     'pnpm release:verify',
@@ -931,11 +982,10 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     OFFICIAL_RELEASE_URL,
     'dist/release',
     '.tmp/release-preview',
-    'CHANGELOG.zh-CN.md',
+    'CHANGELOG.en.md',
     '## [Unreleased]',
     '## [X.Y.Z]',
     '## English',
-    '## 简体中文',
     'dist/index.js',
     'dist/core/**',
     'conversation.chat.turnTail',
@@ -964,7 +1014,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'input',
     'output',
     "groupTree: 'turn'",
-    '正在分析请求',
     'FortisLoop independent verification',
     'reviewing',
     'remediating',
@@ -975,23 +1024,25 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'boundaries',
     'revised',
     'Check failed · repair requested',
-    '验收未通过 · 已请求修复',
     'data-fortisloop-slot',
     'tailView',
     '@deepseek-ai/dsh-client-ui-chat',
     'fortisloop-status',
   ]) {
-    if (!enContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
-    if (!zhContributing.includes(token))
-      issue(issues, `CONTRIBUTING.zh-CN.md is missing ${JSON.stringify(token)}`)
+    if (!enContributing.includes(token))
+      issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
+    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
+  }
+  for (const token of ['## 简体中文', '正在分析请求', '验收未通过 · 已请求修复']) {
+    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
   }
   for (const stale of ['`files` includes `dist`', '`files` 包含 `dist`']) {
     if (enContributing.includes(stale) || zhContributing.includes(stale)) {
       issue(issues, `CONTRIBUTING pair still says the whole dist directory is shipped: ${stale}`)
     }
   }
-  const enUsage = readText(root, 'docs/usage.md')
-  const zhUsage = readText(root, 'docs/usage.zh-CN.md')
+  const enUsage = readText(root, 'docs/usage.en.md')
+  const zhUsage = readText(root, 'docs/usage.md')
   for (const token of [
     'enabled',
     'timeoutMs',
@@ -1007,7 +1058,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     OFFICIAL_RELEASE_URL,
     '120000',
     '600000',
+    '^0.3.0-alpha.1 || 0.4.0-alpha.1',
+    '0.3.0-alpha.1',
+    '0.3.0-rc.1',
     '0.3.0-rc.5',
+    '0.4.0-alpha.1',
     'api/fortisloop.status',
     'api/fortisloop.status?sessionId=<id>&turn=<n>',
     'conversation.chat.node',
@@ -1037,7 +1092,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'Output',
     'fl-act-*',
     "groupTree: 'turn'",
-    '正在分析请求',
     'FortisLoop independent verification',
     'data-fortisloop-status',
     'reviewing',
@@ -1048,7 +1102,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'boundaries',
     'revised',
     'Check failed · repair requested',
-    '验收未通过 · 已请求修复',
     'data-fortisloop-slot',
     'tailView',
     '200',
@@ -1061,11 +1114,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'blocked',
     'unverified',
   ]) {
-    if (!enUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
-    if (!zhUsage.includes(token)) issue(issues, `docs/usage.zh-CN.md is missing ${JSON.stringify(token)}`)
+    if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
+    if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
-  const enArchitecture = readText(root, 'docs/architecture.md')
-  const zhArchitecture = readText(root, 'docs/architecture.zh-CN.md')
+  const enArchitecture = readText(root, 'docs/architecture.en.md')
+  const zhArchitecture = readText(root, 'docs/architecture.md')
   for (const token of [
     '31,488',
     '80',
@@ -1103,7 +1156,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'Output',
     'fl-act-*',
     "groupTree: 'turn'",
-    '正在分析请求',
     'FortisLoop independent verification',
     'data-fortisloop-status',
     'reviewing',
@@ -1114,31 +1166,30 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'boundaries',
     'revised',
     'Check failed · repair requested',
-    '验收未通过 · 已请求修复',
     'data-fortisloop-slot',
     'tailView',
   ]) {
     if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
     if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of ['200', 'detail', 'remediating', 'not-passed', 'blocked', 'data-boundaries']) {
     if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
     if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
     'only verification-agent work',
     'Internal only (not rendered)',
     "groupTree: 'turn'",
-    '正在分析请求',
     'Turn-level',
+    'native process summary',
   ]) {
-    if (!enUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
+    if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
     if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
     '只显示验收子 Agent',
@@ -1146,8 +1197,9 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '正在分析请求',
     'Turn 级',
     '仅内部（不渲染）',
+    '验收未通过 · 已请求修复',
   ]) {
-    if (!zhUsage.includes(token)) issue(issues, `docs/usage.zh-CN.md is missing ${JSON.stringify(token)}`)
+    if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
     '只显示验收子 Agent',
@@ -1155,9 +1207,10 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '正在分析请求',
     'Turn 级',
     '仅内部（不渲染）',
+    '验收未通过 · 已请求修复',
   ]) {
     if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
+      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
   return issues
 }
@@ -1165,6 +1218,7 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
 /** SVG, locale metadata, and package manifest checks tied to the delivered brand/docs. */
 export function validateMetadataAndAssets(root) {
   const issues = []
+  const svgTexts = []
   for (const svg of ['assets/fortisloop.svg', 'icon.svg']) {
     if (!exists(root, svg)) {
       issue(issues, `${svg} is missing`)
@@ -1180,15 +1234,25 @@ export function validateMetadataAndAssets(root) {
     if (bytes > 256 * 1024) issue(issues, `${svg} exceeds the 256 KiB icon limit (${bytes} bytes)`)
     for (const color of ['#2366A0', '#0A9782'])
       if (!text.includes(color)) issue(issues, `${svg} is missing brand color ${color}`)
-    if (!/viewBox="0 0 36 36"/.test(text) || !/width="36"/.test(text) || !/height="36"/.test(text)) {
-      issue(issues, `${svg} must use the 36x36 icon canvas`)
+    if (!/viewBox="25 31 560 560"/.test(text) || !/width="560"/.test(text) || !/height="560"/.test(text)) {
+      issue(issues, `${svg} must use the 560x560 DSH-FortisLoop canvas at viewBox 25 31 560 560`)
     }
+    if (!/<title id="name">DSH-FortisLoop<\/title>/.test(text))
+      issue(issues, `${svg} must carry the DSH-FortisLoop title (id name)`)
+    if (!/\brole="img"/.test(text) || !/\baria-labelledby="name"/.test(text))
+      issue(issues, `${svg} must expose role img and aria-labelledby name`)
+    for (const id of ['body', 'fin', 'ribbon-tail'])
+      if (!text.includes(`id="${id}"`)) issue(issues, `${svg} is missing the ${id} path`)
     if (/<(?:text|script|style|image|foreignObject)\b/i.test(text)) {
       issue(issues, `${svg} must not embed text, scripts, styles, or images`)
     }
     if (/\b(?:href|src)\s*=\s*["'](?:https?:|data:|\/\/)/i.test(text) || /url\(\s*["']?https?:/i.test(text)) {
       issue(issues, `${svg} must not reference remote resources`)
     }
+    svgTexts.push(text)
+  }
+  if (svgTexts.length === 2 && svgTexts[0] !== svgTexts[1]) {
+    issue(issues, 'assets/fortisloop.svg and icon.svg must contain the same DSH-FortisLoop SVG')
   }
   for (const lang of ['en', 'zh']) {
     if (!exists(root, `locale/${lang}.json`)) {
@@ -1208,7 +1272,7 @@ export function validateMetadataAndAssets(root) {
     const description = lang === 'en' ? EN_DESCRIPTION : ZH_DESCRIPTION
     if (meta?.description !== description)
       issue(issues, `locale/${lang}.json meta.description must be the fixed task-book copy`)
-    const detail = lang === 'en' ? 'docs/DETAIL.md' : 'docs/DETAIL.zh-CN.md'
+    const detail = lang === 'en' ? 'docs/DETAIL.en.md' : 'docs/DETAIL.md'
     if (meta?.detail !== detail) issue(issues, `locale/${lang}.json meta.detail must be ${detail}`)
     if (!exists(root, detail)) issue(issues, `${detail} named by locale/${lang}.json is missing`)
     if (
@@ -1219,13 +1283,15 @@ export function validateMetadataAndAssets(root) {
       issue(issues, `${detail} must be a regular file under 1 MiB`)
     }
   }
-  for (const detail of ['docs/DETAIL.md', 'docs/DETAIL.zh-CN.md']) {
+  for (const detail of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
     if (!exists(root, detail)) continue
     const text = readText(root, detail)
     if (text.length < 200 || text.length > 10_000)
       issue(issues, `${detail} must stay a concise plugin detail page`)
     if (/!\[|<img\b/.test(text)) issue(issues, `${detail} must be text-only (no feature image is packaged)`)
-    if (!text.includes('0.3.0-rc.5')) issue(issues, `${detail} must state the supported DSH version`)
+    if (!text.includes('^0.3.0-alpha.1 || 0.4.0-alpha.1') || !text.includes('0.3.0-alpha.1')) {
+      issue(issues, `${detail} must state the supported DSH range and minimum 0.3.0-alpha.1`)
+    }
   }
   if (exists(root, 'package.json')) {
     const pkg = JSON.parse(readText(root, 'package.json'))
@@ -1234,7 +1300,8 @@ export function validateMetadataAndAssets(root) {
       issue(issues, 'package.json version should be the published prerelease 0.1.0-beta.1')
     if (pkg.engines?.node !== '^24.22.3 || >=26.13.1')
       issue(issues, 'package.json engines.node must be ^24.22.3 || >=26.13.1')
-    if (pkg.engines?.dsh !== '0.3.0-rc.5') issue(issues, 'package.json engines.dsh must pin 0.3.0-rc.5')
+    if (pkg.engines?.dsh !== '^0.3.0-alpha.1 || 0.4.0-alpha.1')
+      issue(issues, 'package.json engines.dsh must be ^0.3.0-alpha.1 || 0.4.0-alpha.1')
     if (pkg.packageManager !== 'pnpm@11.28.5')
       issue(issues, 'package.json packageManager must be pnpm@11.28.5')
     if (pkg.license !== 'MIT') issue(issues, 'package.json license must be MIT')
@@ -1254,13 +1321,19 @@ export function validateMetadataAndAssets(root) {
       'cordis.patch.yml',
       'locale/*.json',
       'docs/DETAIL.md',
-      'docs/DETAIL.zh-CN.md',
+      'docs/DETAIL.en.md',
+      'docs/architecture.md',
+      'docs/architecture.en.md',
+      'docs/usage.md',
+      'docs/usage.en.md',
+      'CONTRIBUTING.md',
+      'CONTRIBUTING.en.md',
       'assets/fortisloop.svg',
       'icon.svg',
       'README.md',
-      'README.zh-CN.md',
+      'README.en.md',
       'CHANGELOG.md',
-      'CHANGELOG.zh-CN.md',
+      'CHANGELOG.en.md',
       'LICENSE',
     ]) {
       if (!Array.isArray(pkg.files) || !pkg.files.includes(required))
@@ -1272,7 +1345,7 @@ export function validateMetadataAndAssets(root) {
   } else {
     issue(issues, 'package.json is missing')
   }
-  for (const changelog of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+  for (const changelog of ['CHANGELOG.en.md', 'CHANGELOG.md']) {
     if (!exists(root, changelog)) issue(issues, `${changelog} is missing`)
   }
   return issues
@@ -1285,7 +1358,7 @@ export function validateDocs(root) {
   for (const file of ['assets/fortisloop.svg', 'icon.svg', 'locale/en.json', 'locale/zh.json']) {
     if (!exists(root, file)) issue(issues, `${file} is missing`)
   }
-  for (const readme of ['README.md', 'README.zh-CN.md']) {
+  for (const readme of ['README.en.md', 'README.md']) {
     if (exists(root, readme)) issues.push(...validateReadme(root, readme))
   }
   issues.push(...validateBilingualPairs(root))
@@ -1296,6 +1369,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleVerifierWording(root))
   issues.push(...validateStaleActivityWording(root))
   issues.push(...validateStaleReleaseWording(root))
+  issues.push(...validateEnglishDocsHaveNoHan(root))
   return issues
 }
 

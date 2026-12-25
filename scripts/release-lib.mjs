@@ -19,8 +19,8 @@ export const RELEASE_TITLE_PREFIX = 'DSH-FortisLoop'
 export const DEFAULT_RELEASE_DIR = 'dist/release'
 export const NOTES_FILE_NAME = 'release-notes.md'
 export const PLAN_FILE_NAME = 'release-plan.json'
-export const CHANGELOG_EN_FILE = 'CHANGELOG.md'
-export const CHANGELOG_ZH_FILE = 'CHANGELOG.zh-CN.md'
+export const CHANGELOG_EN_FILE = 'CHANGELOG.en.md'
+export const CHANGELOG_ZH_FILE = 'CHANGELOG.md'
 /** Fields requested from `gh release view --json` when checking an existing release. */
 export const RELEASE_VIEW_FIELDS = 'name,isDraft,isPrerelease,tagName,body,assets,url'
 
@@ -788,7 +788,7 @@ export async function publishRelease({
       }
       if (onDisk !== notes) {
         throw new ReleaseError(
-          `Release notes file ${notesPath} is stale or differs from the notes generated from CHANGELOG.md and CHANGELOG.zh-CN.md. Re-run the offline preview and use its release-notes.md without editing it`,
+          `Release notes file ${notesPath} is stale or differs from the notes generated from ${CHANGELOG_EN_FILE} and ${CHANGELOG_ZH_FILE}. Re-run the offline preview and use its release-notes.md without editing it`,
         )
       }
     } else {

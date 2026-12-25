@@ -2,6 +2,6 @@
   "meta": {
     "title": "DSH-FortisLoop",
     "description": "在 DeepSeek Harness 结束一轮任务前独立核对完成证据，在每轮最多八次验收的预算内反馈缺口并复验。",
-    "detail": "docs/DETAIL.zh-CN.md"
+    "detail": "docs/DETAIL.md"
   }
 }

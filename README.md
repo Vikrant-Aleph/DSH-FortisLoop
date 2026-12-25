@@ -1,32 +1,36 @@
 <p align="left">
-  <img src="assets/fortisloop.svg" width="44" height="44" alt="FortisLoop emblem: an ocean-blue execution loop and an emerald acceptance loop interlocked into the outline of a shield">
+  <img src="assets/fortisloop.svg" width="44" height="44" alt="DSH-FortisLoop 图标：蓝色与绿色的流线型标志">
 </p>
 
 # DSH-FortisLoop
 
-**A stronger, more dependable Agent Loop.**
+**为 DeepSeek Harness 打造更强健、更可靠的 Agent Loop。**
 
-English | [简体中文](README.zh-CN.md)
+简体中文 | [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](LICENSE)
-[![DSH 0.3.0-rc.5](https://img.shields.io/badge/DSH-0.3.0--rc.5-0A9782)](docs/usage.md#compatibility)
+[![DSH ^0.3.0-alpha.1 || 0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782)](docs/usage.md#compatibility)
 [![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.md#compatibility)
 
-## Overview
+## 简介
+
+DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次修复后都会在预算内复验。
+
+**English overview**
 
 DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent.
 
-## Installation
+## 安装方式
 
-DSH-FortisLoop `0.1.0-beta.1` is published as a GitHub prerelease in [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop), not on npm. Download `dsh-fortisloop-0.1.0-beta.1.tgz` and `dsh-fortisloop-0.1.0-beta.1.tgz.sha256` from the [v0.1.0-beta.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1), verify the tarball's SHA-256 against the checksum file, and install it in PowerShell from the directory containing the tarball:
+DSH-FortisLoop `0.1.0-beta.1` 已在 [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop) 作为 GitHub prerelease 发布，不在 npm 上。请从 [v0.1.0-beta.1 release 页面](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 下载 `dsh-fortisloop-0.1.0-beta.1.tgz` 与 `dsh-fortisloop-0.1.0-beta.1.tgz.sha256`，对照校验文件验证 tarball 的 SHA-256，然后在包含该 tarball 的目录中用 PowerShell 安装：
 
 ```powershell
 dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`dsh plugin --profile web add` forwards the install to pnpm in the `web` profile and selects the new bundle; replace `web` with the CLI profile you use, and pass an absolute tarball path if you are not in its directory. On POSIX shells the tarball argument is `./dsh-fortisloop-0.1.0-beta.1.tgz`. To start the Web app from that profile, run `dsh web`. The release is built by the repository's tag-driven Release workflow for tag `v0.1.0-beta.1` (released 2026-12-26) and is marked as a prerelease; the release page lists the tarball and its checksum. The supported environment is Node.js `^24.22.3 || >=26.13.1`, pnpm `11.28.5`, and DeepSeek Harness `0.3.0-rc.5`. `engines.dsh` accepts that exact DSH version only. The locally verified combination is Node.js 24.22.3, pnpm 11.28.5, and DSH 0.3.0-rc.5. Verification uses the profile's optional `subagents` service through its `spawn` provider and the parent's current model route; when either is unavailable, the check ends `unverified` with `request-failed` and the original turn continues.
+`dsh plugin --profile web add` 把安装转发给 `web` 配置档案里的 pnpm，并选中新 bundle；请把 `web` 换成你实际使用的 CLI 配置档案，不在 tarball 所在目录时传入绝对路径。POSIX shell 的 tarball 参数是 `./dsh-fortisloop-0.1.0-beta.1.tgz`。要从该配置档案启动 Web 应用，运行 `dsh web`。该发布由标签 `v0.1.0-beta.1`（发布日期 2026-12-26）触发的仓库 Release 工作流构建，并标记为 prerelease；release 页面列出 tarball 与校验文件。支持的环境为 Node.js `^24.22.3 || >=26.13.1`、pnpm `11.28.5` 与 DeepSeek Harness `^0.3.0-alpha.1 || 0.4.0-alpha.1`（`engines.dsh` 声明这一精确范围）。最低支持并验证的 DSH 版本是 `0.3.0-alpha.1`；`^0.3.0-alpha.1` 涵盖 0.3.0 系列（低于 0.4.0），`0.4.0-alpha.1` 仅作为经测试的例外被显式纳入，其他 0.4 alpha 版本不在匹配范围内。在已验证的 Node.js 24.22.3 与 pnpm 11.28.5 工具链上，宿主集成测试在 DSH 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.5 与 0.4.0-alpha.1 上均 6/6 通过；`devDependencies` 仍固定为 0.3.0-rc.5。更早的 DSH 版本（0.2.x）及其他未来 DSH 版本不受支持，也未做运行验证。验收通过配置档案可选的 `subagents` 服务及其 `spawn` provider、以及父会话当前的模型路由启动；两者任一不可用时，验收以 `unverified` 结束（`request-failed`），原始轮次继续。
 
-**Local build (development alternative).** From the repository root in PowerShell:
+**本地构建（开发替代方式）。** 在仓库根目录使用 PowerShell：
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -35,55 +39,55 @@ pnpm pack
 dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`pnpm pack` writes `dsh-fortisloop-0.1.0-beta.1.tgz` in the repository root. The restart, confirmation, and configuration steps below apply to either install source.
+`pnpm pack` 会在仓库根目录生成 `dsh-fortisloop-0.1.0-beta.1.tgz`。下面的重启、确认与配置步骤对两种安装来源都适用。
 
-In a running DSH Web UI, including the Desktop app, you can instead open **Plugins → Add plugin** and enter the absolute path of the built checkout directory. Plugin Manager installs and enables the bundle and reports whether it applied. For the reserved Desktop profile, use the Plugins page. For the released tarball or a local build tarball, use the `dsh plugin --profile <name> add <tarball>` CLI command above.
+在正在运行的 DSH Web 界面（包括 Desktop 应用）中，也可以打开 **Plugins → Add plugin**，填入已构建检出目录的绝对路径。Plugin Manager 会安装并启用 bundle，并报告是否已生效。Desktop 的保留配置档案请使用 Plugins 页面。已发布 tarball 或本地构建 tarball 请使用上文的 `dsh plugin --profile <name> add <tarball>` CLI 命令。
 
-**Restart guidance.** A CLI install writes the profile for the next launch: restart DSH after the command finishes, then open a new conversation. An install from the Plugins page is applied by Plugin Manager in the running process; if it reports that a restart is required, restart DSH. If no FortisLoop status rows appear in a reply, reload the page; the client reads that turn's status history immediately and keeps refreshing it while the turn is open.
+**重启说明。** 通过 CLI 安装只会把配置档案写好供下次启动使用：命令结束后重启 DSH，再新建一个对话。通过 Plugins 页面安装时，Plugin Manager 会在当前进程中应用；如果它提示需要重启，请重启 DSH。若回复中没有出现 FortisLoop 状态行，刷新页面；客户端会立即读取该轮次的状态历史，并在轮次尚未结束时持续刷新。
 
-**Confirm it is active.** In **Plugins → Installed**, DSH-FortisLoop 0.1.0-beta.1 should be listed with its `fortisloop` row enabled. In a Web conversation, a checked turn's assistant reply shows chronological per-attempt slots: `Reviewing evidence…` rows appear while the verifier runs; a failed attempt updates in place to `Check failed · repair requested` / `验收未通过 · 已请求修复` with its `detail`; a terminal outcome appears on that attempt's row or on the completed-turn tail. There is no FortisLoop `Remediating` / `正在修复` row. Each slot is a Turn-level peer (`groupTree: 'turn'`) of DSH's native process summary (`正在分析请求`), not a child inside it. When the turn ends, earlier failed attempts stay visible at their own boundaries, only the last attempt slot becomes hidden, and a FortisLoop entry in the completed-turn tail (`conversation.chat.turnTail`) shows that last attempt's updated outcome. Main-Agent remediation steps stay in DSH's native process summary and are not duplicated by FortisLoop. A row with captured activities is a collapsed button; expand it to see indented rows such as `Thinking · …`, `Read · …`, or `Run command · …`. Each child row is itself expandable: an expanded thinking row shows its full redacted reasoning excerpt in a bordered scrollable box, and an expanded tool row shows the bounded redacted `Input` and `Output` sections that have text. Child rows and their parent group collapse independently. In headless and other non-Web surfaces, the same transitions are written to the DSH process log at info level, for example `FortisLoop turn=1 state=reviewing session=…` and then `state=passed tests=verified`. A blocked line adds a quoted, bounded reason such as `detail="…"`. The rows and logs report outcomes; they do not rewrite the answer the main Agent already streamed.
+**确认已生效。** 在 **Plugins → Installed** 中应能看到 DSH-FortisLoop 0.1.0-beta.1，并且 `fortisloop` 行已启用。在 Web 对话中，受验收轮次的助手回复显示按时间顺序的逐次尝试槽位：验收运行时出现 `正在验收…` 行；失败尝试就地更新为 `验收未通过 · 已请求修复` / `Check failed · repair requested` 并带 `detail`；终态结果出现在该尝试行或已完成轮次尾部。不存在 FortisLoop 的 `Remediating` / `正在修复` 行。每个槽位是 DSH 原生过程摘要（`正在分析请求`）的 Turn 级同级（`groupTree: 'turn'`），不是其内部子项。轮次结束时，较早的失败尝试仍在各自边界可见，只有最后一个尝试槽位隐藏，已完成轮次尾部的一个 FortisLoop 条目（`conversation.chat.turnTail`）显示该最后一次尝试的更新结果。主 Agent 修复步骤留在 DSH 原生过程摘要中，不会由 FortisLoop 重复。带有已采集活动的行是可折叠按钮；展开后可看到缩进的 `思考 · …`、`读取 · …`、`运行命令 · …` 等子行。每个子行也可以各自展开：思考行展开后在带边框的可滚动框中显示完整的脱敏推理摘录；工具行展开后显示有文本的受限脱敏 `输入` 与 `输出` 区块。子行与其所属分组可独立折叠。在 headless 与其他非 Web 场景中，相同的状态转换会以 info 级别写入 DSH 进程日志，例如 `FortisLoop turn=1 state=reviewing session=…`，随后是 `state=passed tests=verified`。受阻日志会带加引号、有长度上限的理由，例如 `detail="…"`。这些日志与状态行只报告验收结果，不会改写主 Agent 已经输出的答复。
 
-Cost note: each eligible user turn starts with one fresh verifier subagent run; up to seven gap-feedback rounds each add a main-Agent remediation (with its tool cost) and another verifier run, for at most eight verifier runs per turn. The verifier inherits the parent's preset, model route, and tools, so one run can make several model and tool calls. You can [turn it off](#disable).
+费用提示：每个符合条件的用户轮次会启动一次新的验收子 Agent 运行；最多七轮缺口反馈各自还会带来一次主 Agent 修复（连同工具开销）和另一次验收子 Agent 运行，因此每轮最多八次验收子 Agent 运行。验收子 Agent 继承父 Agent 的预设、模型路由与工具，一次运行可能发起多次模型与工具调用。你可以[关闭它](#disable)。
 
-## How the loop changes
+## 安装前后发生了什么
 
-With DSH-FortisLoop loaded, a normal user turn gains an independent check that keeps returning actionable gaps to the same Agent while its verification budget lasts.
+加载 DSH-FortisLoop 后，普通用户轮次会多一道独立验收：只要预算允许、仍存在可补缺口，它就把缺口交还给同一个主 Agent 并继续复验。
 
-### Figure 1 · DeepSeek Harness default loop
+### 图 1 · DeepSeek Harness 默认循环
 
 ```mermaid
 flowchart TD
-    A([User task]) --> B[Main Agent decides]
-    B --> C{Calls a tool?}
-    C -->|Yes| D[Run the tool and return its result]
+    A([用户任务]) --> B[主 Agent 决策]
+    B --> C{调用工具？}
+    C -->|是| D[执行工具并返回结果]
     D --> B
-    C -->|No| E[Ready to finish]
-    E --> F([Turn ends])
+    C -->|否| E[准备结束]
+    E --> F([本轮结束])
     classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63
     classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447
     class A,B,C,D,E base
     class F endNode
 ```
 
-*This is a simplified path for an ordinary user turn, assuming no other plugin or pending input intervenes. The main Agent can run tests on its own; the default flow has no independent completion check added by this plugin.*
+*这是普通用户轮次的简化路径，假设没有其他插件或待处理输入介入。主 Agent 可以自主运行测试，默认流程没有本插件增加的独立验收。*
 
-### Figure 2 · The loop with DSH-FortisLoop loaded
+### 图 2 · 加载 DSH-FortisLoop 后的循环
 
 ```mermaid
 flowchart TD
-    A([User task]) --> B[Main Agent decides]
-    B --> C{Calls a tool?}
-    C -->|Yes| D[Run the tool and return its result]
+    A([用户任务]) --> B[主 Agent 决策]
+    B --> C{调用工具？}
+    C -->|是| D[执行工具并返回结果]
     D --> B
-    C -->|No| E[Ready to finish]
-    E --> V{Independent check}
-    V -->|Evidence is sufficient| F([Check passed])
-    V -->|First actionable gap| R[Feedback on the gap · repeat within budget]
+    C -->|否| E[准备结束]
+    E --> V{独立验收}
+    V -->|证据充分| F([验收通过])
+    V -->|首次发现可补缺口| R[反馈缺口 · 预算内继续]
     R --> B
     F ~~~ S
     R ~~~ U
-    V -->|Blocked or recheck not passed| S([Explain and end])
-    V -->|Check could not complete| U([Unverified · let through])
+    V -->|受阻或复验未过| S([说明原因并结束])
+    V -->|验收异常| U([未验证 · 放行])
     classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63
     classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46
     classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C
@@ -94,34 +98,34 @@ flowchart TD
     class S,U endNode
 ```
 
-*The check runs when the Agent is ready to finish. Feedback returns to the same main Agent, and each remediation is rechecked while the turn's budget allows: one initial review plus up to seven rechecks, eight verification rounds in total. Letting a check that could not complete through does not mean it passed.*
+*验收发生在准备结束时。反馈回到同一个主 Agent，预算允许时每次修复后都会复验：一次初始验收加上最多七次复验，共八次验收。验收异常放行不代表成功。*
 
-## What the check looks like
+## 一次验收的样子
 
-**The shopping-cart example (illustrative).** This is an illustration, not a claim that the default DeepSeek Harness loop always misses tests; a capable main Agent often runs the tests itself. The check matters when a completion claim and the visible evidence do not match.
+**购物车示例（示意）。** 这是示意，并不表示默认的 DeepSeek Harness 总会漏测；有能力的 Agent 经常会自己运行测试。当完成声明与可见证据不一致时，这项验收才体现价值。
 
 ```text
-Fix the cart so shipping is not charged when the quantity is 0.
-Add a regression test, run the relevant tests, and report the result.
+修复购物车中数量为 0 时仍计算运费的问题。
+请补一个回归测试，运行相关测试，并说明结果。
 ```
 
-| | Claim and evidence | FortisLoop outcome |
+| | 完成声明与证据 | FortisLoop 的结果 |
 | --- | --- | --- |
-| **Before remediation** | The main Agent says the cart fix is complete. The evidence shows a file change but no test record after it, although the request asked for a regression test and a test run. | `revise`. The check names the missing test evidence and returns the gap to the same Agent, which gets another attempt within the budget. |
-| **After remediation** | The same main Agent adds a regression test and runs the relevant tests. A passing test record now exists after the latest recognised change. | `pass`. The recheck ends the turn with `Check passed · latest tests passed`. |
+| **修复前** | 主 Agent 宣称购物车修复已经完成。证据中只有文件修改记录，修改之后没有测试记录，而用户要求补回归测试并运行相关测试。 | `revise`。验收指出缺少测试证据，并把缺口交还给同一个主 Agent，让它在预算内再试一次。 |
+| **修复后** | 同一个主 Agent 补上回归测试并运行相关测试。最新一次被识别为修改的操作之后出现了通过的测试记录。 | `pass`。复验通过，本轮以 `验收通过 · 最新测试通过` 结束。 |
 
-The judgement is model-based and can be wrong; when tests were requested, a deterministic test gate also rejects a `pass` without a later passing test record. Each verification round runs as a fresh subagent that inherits the parent's preset, model route, and tools; its prompt restricts it to read-only inspection and non-mutating checks and forbids edits, configuration changes, messages, or user questions. A test the verifier runs itself is context only and does not replace the snapshot test gate. If gaps remain, the feedback-and-recheck loop repeats while budget lasts; a `revise` on the eighth review ends as `not-passed` and the plugin stops intervening. If the test needs credentials the user did not supply, the expected result is `blocked`: the plugin reports the condition and ends its intervention without inventing a pass or retrying indefinitely.
+验收判断由模型作出，可能出错；用户要求测试时，确定性的测试门槛还会拒绝缺少后续测试通过记录的 `pass`。每轮验收都在一个新的验收子 Agent 中运行：它继承父 Agent 的预设、模型路由与工具；提示词限制它只做只读检查与非修改性验证，禁止编辑、修改配置、发送消息或向用户提问。验收子 Agent 自己运行的测试只是上下文，不能替代快照测试门槛。如果修复后仍有缺口，反馈与复验的循环会在预算内继续；第八次验收仍为 `revise` 时以 `not-passed` 结束，插件停止干预。如果测试需要用户未提供的凭据，预期结果是 `blocked`：插件说明受阻条件并停止干预，不会伪造通过，也不会无限重试。
 
-## Configuration
+## 配置
 
-No configuration is required: the defaults apply on first load, with missing or empty config, and after a restart. Set keys on the `fortisloop` row in your profile patch (`$DSH_HOME/profiles/<name>/cordis.patch.yml`). An override replaces the row's whole config, so restate any keys you keep.
+无需配置：首次加载、配置缺省或为空以及重新启动后都使用默认值。在配置档案补丁（`$DSH_HOME/profiles/<name>/cordis.patch.yml`）的 `fortisloop` 行上设置键。覆盖会替换该行的整个 config，请把要保留的键一并写出。
 
-| Key | Type | Default | Effect |
+| 键 | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | `false` skips evidence collection, verification, and steering, and keeps the original stop behaviour. |
-| `timeoutMs` | integer, 1–600000 | `120000` | Deadline in milliseconds for one complete verification subagent run (default 120 seconds). |
+| `enabled` | 布尔值 | `true` | 设为 `false` 时跳过证据收集、验收推理与引导，保留原始停止行为。 |
+| `timeoutMs` | 整数，1–600000 | `120000` | 一次完整验收子 Agent 运行的总超时（毫秒，默认 120 秒）。 |
 
-For example, to allow 60 seconds for one verifier run:
+例如，把一次验收子 Agent 运行的总超时设为 60 秒：
 
 ```yaml
 - id: fortisloop
@@ -129,15 +133,15 @@ For example, to allow 60 seconds for one verifier run:
     timeoutMs: 60000
 ```
 
-Invalid values — a non-boolean `enabled`, or a `timeoutMs` that is not an integer in 1..600000 — fail at activation instead of silently falling back. See [Configuration](docs/usage.md#configuration) for details.
+无效值——`enabled` 不是布尔值，或 `timeoutMs` 不是 1..600000 内的整数——会在激活时报错，而不是静默回退。详情见[配置](docs/usage.md#configuration)。
 
-The shipped profile `cordis.patch.yml` is a YAML list (an empty one is `[]`). Replace that empty list with the override, or merge the override into the existing top-level list; appending a list item after `[]` is a YAML parse error. Save the patch as UTF-8 without a BOM (PowerShell 5.1 `Set-Content -Encoding utf8` adds one). Target the row with `id` only; do not add a top-level `name` to the override.
+仓库提供的配置档案 `cordis.patch.yml` 是 YAML 列表（空列表为 `[]`）。请用覆盖项替换这个空列表，或把覆盖项合并进已有的顶层列表；在 `[]` 后面直接追加列表项会导致 YAML 解析错误。补丁请保存为不带 BOM 的 UTF-8（PowerShell 5.1 的 `Set-Content -Encoding utf8` 会添加 BOM）。覆盖项只通过 `id` 定位行；不要在覆盖项里添加顶层 `name`。
 
 <a id="disable"></a>
 
-## Turn it off
+## 关闭方式
 
-Set `enabled: false` on the `fortisloop` row in your profile patch:
+在配置档案补丁的 `fortisloop` 行上设置 `enabled: false`：
 
 ```yaml
 - id: fortisloop
@@ -145,38 +149,38 @@ Set `enabled: false` on the `fortisloop` row in your profile patch:
     enabled: false
 ```
 
-With the plugin disabled, no evidence is collected, no verifier subagent is started, and no steering message is sent; the original stopping behaviour is kept. Save the patch and reload the profile; with configuration reload enabled the change applies without a restart, otherwise restart DSH. Turning the bundle off in **Plugins** disables the whole bundle for that profile.
+关闭后不收集证据、不启动验收子 Agent、也不发送引导消息；保留原始停止行为。保存补丁并重新加载配置档案；启用配置重载时会立即生效，否则重启 DSH。在 **Plugins** 中关闭 bundle 会对整个配置档案禁用该 bundle。
 
-Use the same list shape as above: replace or merge into the profile patch's list, and save it as UTF-8 without a BOM.
+使用与上文相同的列表形态：替换或合并进配置档案补丁的列表，并保存为不带 BOM 的 UTF-8。
 
-To remove the code as well, use **Plugins → Uninstall**, or run `dsh plugin --profile <name> remove dsh-fortisloop` from a terminal and restart DSH. Reinstalling, or restoring the row without `enabled: false`, returns to the default-on behaviour.
+若还要移除代码，请使用 **Plugins → Uninstall**，或在终端运行 `dsh plugin --profile <name> remove dsh-fortisloop` 后重启 DSH。重新安装，或恢复该行且不设置 `enabled: false`，都会回到默认开启。
 
-## Cost and privacy
+## 费用与隐私
 
-Each eligible normal user turn starts with one fresh verifier subagent run. While budget remains, a `revise` can send the main Agent one steering message in the same turn and the next review adds another verifier run; that can repeat for up to seven gap-feedback rounds, so a turn can start at most eight verifier runs (verification rounds) and send seven steering messages. `pass`, `blocked`, and `unverified` end checking for the turn. Skipped turns and a disabled plugin make no verifier run. A verifier run uses the parent's preset, model route, and tools and can make several model and tool calls; remediation adds the main Agent's own inference and tool work. Each verifier run has one deadline of 120 seconds by default (`timeoutMs`, integer 1–600000 ms).
+每个符合条件的普通用户轮次会启动一次新的验收子 Agent 运行。只要预算还在，`revise` 就能在同一轮向主 Agent 发送一条引导消息，下一次验收再启动一次新的验收子 Agent 运行；这一过程最多重复七轮缺口反馈，因此每轮最多启动八次验收子 Agent 运行（验收轮次）并发送七条引导消息。`pass`、`blocked` 与 `unverified` 会结束本轮的验收。被跳过的轮次与关闭插件后不会启动验收子 Agent。验收子 Agent 使用父 Agent 的预设、模型路由与工具，一次运行可能发起多次模型与工具调用；修复本身还会带来主 Agent 自己的推理与工具开销。每次验收子 Agent 运行的默认总超时为 120 秒（`timeoutMs`，整数 1–600000 毫秒）。
 
-The verifier is a fresh DSH subagent launched through the profile's optional `subagents` service with the `spawn` provider. It has its own context and does not receive the main Agent's reasoning trace. One prompt combines the read-only verifier instructions with a bounded, redacted snapshot of this turn's user messages, assistant text, related tool calls and results, and derived test evidence. The prompt allows read-only inspection and non-mutating checks through inherited tools, and forbids editing files, changing configuration, sending messages, or asking the user; the tools are inherited, not a separate tool-less sandbox. If the service or a `spawn` provider is unavailable, the check ends `unverified` with `request-failed`; there is no hidden fallback. The run uses the same configured provider and model route, not another service. Logs carry state transitions, the session id, and a short bounded, redacted `detail` for remediating, not-passed, and blocked; they contain no activity summaries or details, raw prompts, or full tool output. Only `reviewing` entries carry activity rows; internal `remediating` entries carry `detail` only. Activity rows are redacted, single-line summaries of at most 240 characters (at most 64 per reviewing group). Main-Agent remediation thinking and tool calls are not FortisLoop activity rows; they stay in DSH's native process summary. In the authenticated owner Web UI, expanding a thinking row also shows its redacted reasoning excerpt up to 8,000 characters; expanding a tool row shows its redacted input and output excerpts, each up to 4,000 characters. These bounded excerpts are also returned by the authenticated status route to the owner UI; redaction is best effort and the excerpts are not guaranteed complete, and the raw full tool output is never sent as a whole. Pattern-based secret redaction is best effort and cannot guarantee that every secret is removed. See [Cost and privacy](docs/usage.md#cost-and-privacy) and [Data boundaries](docs/architecture.md#data-boundaries).
+验收子 Agent 是通过配置档案可选的 `subagents` 服务及其 `spawn` provider 启动的全新子 Agent。它有自己的上下文，不会收到主 Agent 的推理过程。一条提示词把只读验收指令与本轮用户消息、助手文本、相关工具调用与结果以及推导出的测试证据的受限、脱敏快照组合在一起。提示词允许它通过继承的工具做只读查看与非修改性检查，禁止编辑文件、修改配置、发送消息或向用户提问；工具是继承来的，不是独立的无工具沙箱。若该服务或 `spawn` provider 不可用，验收以 `unverified` 结束（`request-failed`），没有隐藏回退。该运行使用当前配置的同一提供方与模型路由，不发送到其他服务。日志包含状态转换、会话 ID，以及正在修复、未通过、受阻状态的简短、受限、脱敏 `detail`；不包含活动摘要或详情、原始提示或完整工具输出。只有 `reviewing` 记录携带活动行；内部 `remediating` 记录只有 `detail`。活动行是脱敏的单行摘要，最多 240 字符（每个验收组最多 64 行）。主 Agent 修复的思考与工具调用不是 FortisLoop 活动行，只留在 DSH 原生过程摘要中。在需要认证的所有者 Web 界面中，展开思考行还会显示最多 8,000 字符的脱敏推理摘录；展开工具行显示脱敏的输入与输出摘录，各最多 4,000 字符。这些受限摘录也会通过需要认证的状态路由返回给所有者界面；脱敏尽力而为，摘录不保证完整，原始完整工具输出绝不会整体发送。基于模式的密钥脱敏尽力而为，不能保证移除所有密钥。详见[费用与隐私](docs/usage.md#cost-and-privacy)与[数据边界](docs/architecture.md#data-boundaries)。
 
-## FAQ
+## 常见问题
 
-- **Is this a test runner or a second main Agent?** No. The default Agent Loop, main-model settings, tool permissions, approvals, and sandbox stay as configured. For each verification round the plugin launches a fresh verifier subagent through the profile's optional `subagents` service (`spawn` provider). The child has its own context and inherits the parent's preset, model route, and tools; its prompt restricts it to read-only inspection and non-mutating checks, and forbids edits, configuration changes, messages, or user questions. That is not a separate tool-less sandbox. If `subagents` or its `spawn` provider is unavailable, the round ends `unverified` with `request-failed`.
-- **Is the verifier visible in DSH's own Subagents panel?** Yes. It is a real local DSH subagent launched through the profile's optional `subagents` service and `spawn` provider with the main Agent as parent. It inherits the parent's preset, model route, and tools (like other development subagents spawned through that provider), and its prompt restricts those inherited tools to read-only checks rather than a separate tool-less sandbox. It does not add a subagent tool-call or card to the main conversation reply; its actions appear only as FortisLoop `reviewing` activity rows. DSH catalogs local children, so DSH's own Session panel **Subagents** section (and the child breadcrumb for a child conversation) automatically lists this child with label `FortisLoop independent verification` while/when it exists as a local subagent. The public subagent API has no hide-from-catalog switch; no hiding is promised for that native panel. Hiding that entry would require bypassing the subagent manager with an internal direct Agent, which would not inherit the normal subagent approval/policy seed automatically; this implementation prioritizes the requested same-tools/permissions behavior and reply-UI hygiene.
-- **Does a pass prove the work is correct?** No. A pass means the visible evidence supports the request under the review instructions. Model judgement and evidence classification can be wrong.
-- **Can I reproduce the failure → repair loop by hand?** Not reliably with a real model: it may run the tests itself on the first pass even when a prompt asks it not to, so a manual prompt is not guaranteed to produce a `revise` → repair cycle. The deterministic failure → repair evidence is exercised by the scripted `pnpm test:host` suite; see [Contributing](CONTRIBUTING.md#tests-and-checks).
-- **What happens after a timeout or an invalid reply?** The state is unverified, the original flow continues, and the turn is not marked passed. `unverified` is terminal for that turn, so there is no retry beyond it; the per-turn cap is eight verifier runs, not an unbounded loop.
-- **How many checks can a turn get?** The initial verifier run counts as round 1; a `revise` with budget remaining sends one steer and leads to another verifier run after the next stop. There can be at most eight verifier runs (verification rounds) and seven steering messages in a turn. A revise on the eighth round, or with no steering budget left, ends as `not-passed`; `pass`, `blocked`, and `unverified` are terminal. A round cancelled or invalidated by new user input still consumes its round; the same live turn continues with the remaining budget.
-- **Which turns are checked?** Normal main-Agent turns started by real user input. Subagents, side chats, scheduled or goal-driven continuations without a real user message, canceled or errored turns, and turns with truncated output are skipped. A turn where the user only asked for analysis needs no tests or file changes.
-- **Where is the FortisLoop status shown?** In the Web UI, the client registers eight per-attempt Conversation slot definitions, kinds `fortisloop-status-1` through `fortisloop-status-8` (prefix `fortisloop-status`, `MAX_REVIEW_SLOTS = 8`), each with a keyed `conversation.chat.node` renderer; the ninth registration is the completed-turn `conversation.chat.turnTail` entry (id `fortisloop-status`, order 90). A slot materializes only at its attempt's stop boundary: an `assistant/message` with non-empty content and no tool-call block is a stop candidate, and the following `step/end` increments `boundaries`; when `boundaries === slot`, it anchors at `step/end.seq + 0.06`. So slot N's row sits after the N-th main-Agent reply and before later repair events, with native main-Agent repair process rows between verification attempts. Each slot sets `groupTree: 'turn'`, making it a Turn-level peer of DSH's native process summary (`正在分析请求`), not a child inside it. Each slot polls the exact turn's history immediately and every 800 ms while open; closed slots stop polling, closed visible earlier slots re-read once, and the `turnTail` entry reads once when the completed reply mounts. Inline slot N selects the N-th `reviewing` history entry (1-based) and resolves its outcome from the immediately following statuses up to the next `reviewing` entry: a terminal state (`passed`, `not-passed`, `blocked`, `unverified`) gives the terminal label, tests variant and detail; a `remediating` state gives the client-only display state `revised`, label `Check failed · repair requested` / `验收未通过 · 已请求修复`, and its `detail`; otherwise it stays `Reviewing evidence…`. `revised` is synthesized only by the client; `remediating` stays internal, has no activities and is never a row, and each component renders exactly one row (not a list). Its root `data-fortisloop-status` and `data-fortisloop-row` reflect the current row/outcome state; slot roots also carry `data-fortisloop-slot` (1..8). Each row keeps its reviewing entry's verifier-child activities. There is no separate FortisLoop terminal status row. When the turn closes, earlier failed attempt slots stay visible at their chronological boundaries; only the closing last attempt slot (`state.closed && boundaries === slot`) becomes `visibility: 'hidden'`, while the built-in `conversation.chat.turnTail` entry renders just that last attempt's updated outcome (success/failure prompt and its activities), not the full history. `tailView` is the outcome of the last `reviewing` entry, or the last valid status fallback for legacy/terminal-only history; a closed turn whose last attempt is still `reviewing` with no terminal or remediating outcome renders no stale reviewing row. Hiding the last slot preserves DSH's native lastContent/fork reply-action anchoring on the final assistant step, and `turnTail` is excluded from that calculation; the deliberate tradeoff is that the last attempt moves to the reply tail at close while earlier failed attempts remain between native repair rows. Plain rows are muted text with no icon; a row with captured activities is a collapsed button with `aria-expanded` that expands to indented child rows such as `Thinking · …` or `Run command · …`. Each child row is itself a disclosure: 24px high, with a leading kind icon, a muted title, a 2px separator dot and a truncated summary capped at 240 characters. Hovering swaps the icon to a chevron; an open row keeps the rotated chevron visible. An expandable child is a real button with `aria-expanded`, toggled by click, Enter or Space; rows without detail or input stay plain text. A thinking child expands to its bounded redacted reasoning excerpt (up to 8,000 characters) in an indented bordered box; a tool child expands to a code-style `Input` / `Output` card whose redacted excerpts are up to 4,000 characters each and scroll independently. A failed tool result (`state: 'error'`) colors the summary with the error token, and an absent output text means no Output section. Every child and its parent group collapses independently, all initially collapsed. History entries live in memory, bounded to the latest 32 turns per session, cleared when the session is disposed or the plugin unloads, and lost when DSH restarts. The completed-turn entry is fetched once for that closed turn, and the tail is excluded from DSH's last-content calculation so the reply action icons stay anchored on the closing assistant step. Headless and other surfaces show log lines instead.
-- **Why is there no `Remediating` / `正在修复` row in the reply?** The reply shows per-attempt verification rows; a failed attempt followed by a remediation request updates in place to the client-only `revised` state, `Check failed · repair requested` / `验收未通过 · 已请求修复`, with its detail. `remediating` itself remains internal, has no activities and is never a row; its route-history/log entry still exists with detail only. Main-Agent remediation thinking and tool calls stay in DSH's native process summary, so FortisLoop neither duplicates them nor collects them as status activities.
-- **Which DSH versions are supported?** DeepSeek Harness 0.3.0-rc.5 only, as pinned by `engines.dsh`. No compatibility with other DSH versions is claimed.
-- **Is DSH-FortisLoop published, and is it on npm?** Version `0.1.0-beta.1` is published as a GitHub prerelease in [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop); install the tarball and checksum from the [v0.1.0-beta.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1). It is not published on npm, and no npm publish workflow exists; the release assets are the GitHub Release tarball and checksum.
+- **它是测试运行器或第二个主 Agent 吗？** 不是。默认 Agent Loop、主模型参数、工具权限、审批与沙箱保持用户配置。每个验收轮次，插件都会通过配置档案可选的 `subagents` 服务（`spawn` provider）启动一个新的验收子 Agent。该子 Agent 有自己的上下文，继承父 Agent 的预设、模型路由与工具；提示词限制它只做只读查看与非修改性检查，禁止编辑、修改配置、发送消息或向用户提问。这不是独立的无工具沙箱。若 `subagents` 或其 `spawn` provider 不可用，该轮验收以 `unverified` 结束（`request-failed`）。
+- **DSH 自己的 Subagents 面板里会出现验收器吗？** 会。它是一个真实的本地 DSH 子 Agent，通过配置档案可选的 `subagents` 服务及 `spawn` provider 启动，parent 为主 Agent。它像通过该 provider 启动的其他开发子 Agent 一样继承父 Agent 的预设、模型路由与工具，提示词把继承的工具限制为只读检查，而不是独立无工具沙箱。它不会在主对话回复中添加子 Agent 工具调用或卡片；其动作只作为 FortisLoop 的 `reviewing` 活动行出现。由于 DSH 会登记本地子 Agent，DSH 自己的 Session 面板 **Subagents** 区域（以及子对话的子级面包屑）会在该子 Agent 存在期间自动以标签 `FortisLoop independent verification` 列出它。公开子 Agent API 没有从目录隐藏的开关，因此不承诺在该原生面板中隐藏。若要隐藏，须绕过 subagent manager 使用内部直接 Agent，而它不会自动继承正常的子 Agent 审批/策略种子；当前实现优先保证所要求的同工具/权限行为与回复界面整洁。
+- **验收通过能证明工作正确吗？** 不能。验收通过只表示在验收规则下，可见证据支持用户的请求。模型判断与证据归类都可能出错。
+- **能用手动提示复现失败→修复循环吗？** 对真实模型不能保证：即使提示词要求它不要先运行测试，它也可能在第一轮就自己运行测试，因此手动提示不保证产生 `revise` → 修复循环。确定性的失败→修复证据由脚本化的 `pnpm test:host` 测试套件提供；见[贡献指南](CONTRIBUTING.md#tests-and-checks)。
+- **超时或回复无效后会怎样？** 状态为未验证，原流程继续，本轮不会被标记为通过。未验证是本轮终态，不会在此基础上重试；每轮的预算上限是八次验收子 Agent 运行，而不是无限循环。
+- **一轮最多能验收几次？** 初始验收子 Agent 运行算第 1 轮；只要预算还在，`revise` 会发送一次引导，并在下一次停止后启动另一次验收子 Agent 运行。每轮最多八次验收子 Agent 运行（验收轮次）和七条引导消息。第八轮仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束；`pass`、`blocked`、`unverified` 是终态。因新的用户输入而被取消或失效的验收仍消耗该次轮次；同一个存活轮次会用剩余预算继续。
+- **哪些轮次会被验收？** 由真实用户输入发起的普通主 Agent 轮次。子 Agent、侧聊、没有真实用户消息的定时或 goal 自动续跑轮次、被取消或异常退出的轮次，以及输出被截断的轮次都会跳过。用户只要求分析的轮次不强制要求测试或修改文件。
+- **在哪里看到 FortisLoop 状态？** 在 Web 界面，客户端注册八个逐次尝试的 Conversation 槽位定义，类型为 `fortisloop-status-1` 到 `fortisloop-status-8`（前缀 `fortisloop-status`，`MAX_REVIEW_SLOTS = 8`），每个都有一个带键的 `conversation.chat.node` 渲染器；第九个注册是已完成轮次的 `conversation.chat.turnTail` 条目（id `fortisloop-status`，order 90）。槽位只在其实试的停止边界实体化：带有非空 content 且没有 tool-call 块的 `assistant/message` 是停止候选，随后的 `step/end` 递增 `boundaries`；当 `boundaries === slot` 时，它锚定在 `step/end.seq + 0.06`。因此槽位 N 的行位于第 N 次主 Agent 回复之后、后续修复事件之前，原生主 Agent 修复过程行位于验收尝试之间。每个槽位都设置 `groupTree: 'turn'`，使其成为 DSH 原生过程摘要（`正在分析请求`）的 Turn 级同级，而不是其内部子项。每个槽位在打开期间立即并每 800 ms 轮询该确切轮次的历史，关闭后停止轮询；已关闭但仍可见的较早槽位再读取一次，`turnTail` 条目在已完成回复挂载时读取一次。内联槽位 N 选择第 N 个 `reviewing` 历史条目（从 1 开始），并从紧随其后直到下一个 `reviewing` 条目的状态解析其结果：终态（`passed`、`not-passed`、`blocked`、`unverified`）给出终态标签、tests 变体与 detail；`remediating` 状态给出客户端专有显示状态 `revised`，标签为 `验收未通过 · 已请求修复` / `Check failed · repair requested`，并带其 `detail`；否则保持 `正在验收…`。`revised` 只由客户端合成；`remediating` 保持内部，没有活动，也绝不是一行；每个组件只渲染一行（不是列表）。其根的 `data-fortisloop-status` 与 `data-fortisloop-row` 反映当前行/结果状态；槽位根还带 `data-fortisloop-slot`（1..8）。每行保留其 reviewing 条目的验收子 Agent 采集活动。不存在单独的 FortisLoop 终态状态行。轮次关闭时，较早的失败尝试槽位仍在各自的时间边界可见；只有关闭中的最后一个尝试槽位（`state.closed && boundaries === slot`）变为 `visibility: 'hidden'`，而内置 `conversation.chat.turnTail` 条目只渲染该最后一次尝试的更新结果（成功/失败提示与其活动），而不是完整历史。`tailView` 是最后一个 `reviewing` 条目的结果，或者在旧式/仅终态历史下回退到最后有效状态；关闭时最后一次尝试仍为 `reviewing` 且没有终态或修复结果时，不会渲染过期的 reviewing 行。隐藏最后一个槽位可保留 DSH 原生 lastContent/fork 回复操作锚定在最终助手步骤上，`turnTail` 被排除在该计算之外；有意的权衡是最后一次尝试在关闭时移到回复尾部，而较早的失败尝试留在原生修复行之间。普通行是没有图标的弱化文本；带有已采集活动的行是带 `aria-expanded` 的折叠按钮，展开后显示缩进的 `思考 · …`、`运行命令 · …` 等子行。每个子行本身也是折叠项：24px 高，带类型图标、弱化标题、2px 分隔点与最多 240 字符的截断摘要。悬停时图标换成 chevron；展开后保留旋转的 chevron。可展开的子行是带 `aria-expanded` 的真实按钮，可用点击、Enter 或空格切换；没有详情或输入的行保持纯文本。思考子行展开为缩进的带边框框，显示最多 8,000 字符的受限脱敏推理摘录；工具子行展开为代码样式的 `输入` / `输出` 卡片，每段脱敏摘录最多 4,000 字符并各自滚动。工具结果为失败（`state: 'error'`）时摘要使用错误颜色；没有输出文本就没有“输出”区块。每个子行与其所属分组可独立折叠，默认全部折叠。历史记录只保存在内存中，每个会话最多保留最近 32 个轮次，会话销毁或插件卸载时清除，DSH 重启后丢失。已完成轮次的条目只为该已关闭轮次读取一次；尾部被排除在 DSH 的 last-content 计算之外，因此回复操作图标仍锚定在结束回复的助手步骤上。Headless 与其他场景改用日志行。
+- **为什么回复里没有 `Remediating` / `正在修复` 行？** 回复显示逐次尝试的验收行；失败尝试之后若有修复请求，会就地更新为客户端专有的 `revised` 状态，即 `验收未通过 · 已请求修复` / `Check failed · repair requested`，并带其 detail。`remediating` 本身保持内部，没有活动，也绝不是一行；其路由历史/日志记录仍只有 detail。主 Agent 修复的思考与工具调用留在 DSH 原生过程摘要中，因此 FortisLoop 既不重复它们，也不把它们收集为状态活动。
+- **支持哪些 DSH 版本？** `engines.dsh` 声明 `^0.3.0-alpha.1 || 0.4.0-alpha.1`；最低支持并验证的版本是 0.3.0-alpha.1。宿主集成测试（6/6）在 DSH 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.5 与 0.4.0-alpha.1 上通过；0.4.0-alpha.1 是唯一显式纳入的 0.4 alpha，其他 0.4 alpha 不作兼容声明。更早的 DSH 0.2.x 不兼容或未验证，不受支持；详见[兼容性](docs/usage.md#compatibility)。Node.js `^24.22.3 || >=26.13.1` 保持不变（不包含 Node 25）。
+- **DSH-FortisLoop 发布了吗，能在 npm 上安装吗？** `0.1.0-beta.1` 已在 [Vikrant-Aleph/DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop) 作为 GitHub prerelease 发布；请从 [v0.1.0-beta.1 release 页面](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 安装 tarball 与校验文件。它没有发布到 npm，也不存在 npm 发布工作流；发布资产是 GitHub Release 上的 tarball 与校验文件。
 
-## Documentation
+## 文档导航
 
-| English | 简体中文 | Contents |
-| --- | --- | --- |
-| [Architecture](docs/architecture.md) | [架构](docs/architecture.zh-CN.md) | Event sequence, state transitions, budgets, data boundaries, failure and recovery |
-| [Usage](docs/usage.md) | [使用指南](docs/usage.zh-CN.md) | Install, configuration, status and logs, cost, privacy, limits, troubleshooting, uninstall |
-| [Contributing](CONTRIBUTING.md) | [贡献指南](CONTRIBUTING.zh-CN.md) | Local development, test layers, documentation sync, release steps |
-| [Changelog](CHANGELOG.md) | [更新日志](CHANGELOG.zh-CN.md) | Published prerelease changes and current unreleased entries |
-| [Plugin detail](docs/DETAIL.md) | [插件详情](docs/DETAIL.zh-CN.md) | Concise in-app bundle description |
+| 文档 | 内容 |
+| --- | --- |
+| [架构](docs/architecture.md) | 事件时序、状态转换、预算、数据边界、失败与恢复 |
+| [使用指南](docs/usage.md) | 安装、配置、状态与日志、费用、隐私、限制、排障、卸载 |
+| [贡献指南](CONTRIBUTING.md) | 本地开发、测试分层、文档同步、发版步骤 |
+| [更新日志](CHANGELOG.md) | 已发布的预发布变更与当前未发布条目 |
+| [插件详情](docs/DETAIL.md) | 插件页内的精简说明 |

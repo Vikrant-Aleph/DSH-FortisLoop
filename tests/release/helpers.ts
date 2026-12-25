@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { sha256Hex } from '../../scripts/release-lib.mjs'
+import { CHANGELOG_EN_FILE, CHANGELOG_ZH_FILE, sha256Hex } from '../../scripts/release-lib.mjs'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
-export const CHANGELOG_EN = path.join(REPO_ROOT, 'CHANGELOG.md')
-export const CHANGELOG_ZH = path.join(REPO_ROOT, 'CHANGELOG.zh-CN.md')
+export const CHANGELOG_EN = path.join(REPO_ROOT, CHANGELOG_EN_FILE)
+export const CHANGELOG_ZH = path.join(REPO_ROOT, CHANGELOG_ZH_FILE)
 export const CURRENT_VERSION = '0.1.0-beta.1'
 export const CURRENT_TAG = `v${CURRENT_VERSION}`
 export const CURRENT_RELEASE_DATE = '2026-12-26'
@@ -51,8 +51,8 @@ export async function writeProject(dir: string, fixture: ProjectFixture): Promis
     `${JSON.stringify({ name: fixture.name ?? 'dsh-fortisloop', version }, null, 2)}\n`,
     'utf8',
   )
-  await writeFile(path.join(dir, 'CHANGELOG.md'), fixture.english, 'utf8')
-  await writeFile(path.join(dir, 'CHANGELOG.zh-CN.md'), fixture.chinese, 'utf8')
+  await writeFile(path.join(dir, CHANGELOG_EN_FILE), fixture.english, 'utf8')
+  await writeFile(path.join(dir, CHANGELOG_ZH_FILE), fixture.chinese, 'utf8')
 }
 
 export interface ReleaseAssets {

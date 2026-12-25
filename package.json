@@ -1,13 +1,13 @@
 {
   "name": "dsh-fortisloop",
   "version": "0.1.0-beta.1",
-  "description": "Independent completion checks for DeepSeek Harness, with gap feedback and rechecks within a per-turn budget of up to eight verification rounds.",
+  "description": "DSH-FortisLoop：为 DeepSeek Harness 提供独立验收、缺口反馈与复验的更强健 Agent Loop。 | Independent completion checks for DeepSeek Harness with gap feedback and rechecks.",
   "type": "module",
   "license": "MIT",
   "packageManager": "pnpm@11.28.5",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "0.3.0-rc.5"
+    "dsh": "^0.3.0-alpha.1 || 0.4.0-alpha.1"
   },
   "main": "./dist/index.js",
   "exports": {
@@ -24,19 +24,19 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs/DETAIL.md",
-    "docs/DETAIL.zh-CN.md",
+    "docs/DETAIL.en.md",
     "docs/architecture.md",
-    "docs/architecture.zh-CN.md",
+    "docs/architecture.en.md",
     "docs/usage.md",
-    "docs/usage.zh-CN.md",
+    "docs/usage.en.md",
     "CONTRIBUTING.md",
-    "CONTRIBUTING.zh-CN.md",
+    "CONTRIBUTING.en.md",
     "assets/fortisloop.svg",
     "icon.svg",
     "README.md",
-    "README.zh-CN.md",
+    "README.en.md",
     "CHANGELOG.md",
-    "CHANGELOG.zh-CN.md",
+    "CHANGELOG.en.md",
     "LICENSE"
   ],
   "dsh": {

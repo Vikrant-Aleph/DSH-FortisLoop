@@ -1,20 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-labelledby="fortisloop-title fortisloop-desc">
-  <title id="fortisloop-title">FortisLoop</title>
-  <desc id="fortisloop-desc">Two interlocked closed loops form a shield: an ocean-blue execution loop and an emerald acceptance loop.</desc>
-  <defs>
-    <mask id="fortisloop-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-      <rect width="64" height="64" fill="#fff"/>
-      <path d="M 30.3 8.88 C 31.65 9.61 32.64 10.58 33.28 11.76" fill="none" stroke="#000" stroke-width="10.6" stroke-linecap="round"/>
-    </mask>
-  </defs>
-  <g transform="translate(2 2.2) scale(0.5)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="#FFFFFF">
-      <path stroke-width="8.4" d="M 22.5 7.3 C 16 7.3 10.8 8.6 9 12.5 C 7.4 16.2 7.4 23 7.8 30 C 8.5 39 12.5 48.2 23 55.6 C 27 58 31 58.8 33.8 58.8 C 36.9 51 38.2 41 36.6 32.6 C 35.5 27 35.3 19 34 13.8 C 33.2 9.7 29.4 7.3 22.5 7.3 Z"/>
-      <path stroke-width="8.4" mask="url(#fortisloop-gap)" d="M 41.5 7.3 C 48 7.3 53.2 8.6 55 12.5 C 56.6 16.2 56.6 23 56.2 30 C 55.5 39 51.5 48.2 41 55.6 C 37 58 33 58.8 30.2 58.8 C 27.1 51 25.8 41 27.4 32.6 C 28.5 27 28.7 19 30 13.8 C 30.8 9.7 34.6 7.3 41.5 7.3 Z"/>
-    </g>
-    <path stroke="#2366A0" stroke-width="5.2" d="M 22.5 7.3 C 16 7.3 10.8 8.6 9 12.5 C 7.4 16.2 7.4 23 7.8 30 C 8.5 39 12.5 48.2 23 55.6 C 27 58 31 58.8 33.8 58.8 C 36.9 51 38.2 41 36.6 32.6 C 35.5 27 35.3 19 34 13.8 C 33.2 9.7 29.4 7.3 22.5 7.3 Z"/>
-    <g mask="url(#fortisloop-gap)">
-      <path stroke="#0A9782" stroke-width="5.2" d="M 41.5 7.3 C 48 7.3 53.2 8.6 55 12.5 C 56.6 16.2 56.6 23 56.2 30 C 55.5 39 51.5 48.2 41 55.6 C 37 58 33 58.8 30.2 58.8 C 27.1 51 25.8 41 27.4 32.6 C 28.5 27 28.7 19 30 13.8 C 30.8 9.7 34.6 7.3 41.5 7.3 Z"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="560" viewBox="25 31 560 560" role="img" aria-labelledby="name">
+  <title id="name">DSH-FortisLoop</title>
+  <path id="body" fill="#2366A0" fill-rule="evenodd" d="
+    M170 508
+    C97 462 51 387 51 301
+    C51 161 171 46 311 46
+    C421 46 514 129 519 226
+    C521 264 505 278 467 268
+    C427 257 393 234 363 209
+    C350 198 333 192 312 192
+    C242 192 123 268 123 388
+    C123 431 140 474 170 508Z
+    M124 257
+    C170 216 199 169 200 148
+    C201 137 192 129 179 123
+    C244 85 340 92 400 139
+    C301 142 199 199 124 257Z
+    M484 217 A16 16 0 1 0 452 217 A16 16 0 1 0 484 217Z"/>
+  <g fill="#0A9782">
+    <path id="fin" d="M196 190 Q228 145 210 127 C250 110 302 110 349 129 C297 134 236 163 196 190Z"/>
+    <path id="ribbon-tail" d="M133 405
+      C175 455 229 486 292 486
+      C408 486 545 375 526 270
+      C545 298 555 328 555 358
+      C555 459 442 569 313 569
+      C217 569 147 501 133 405Z"/>
   </g>
 </svg>

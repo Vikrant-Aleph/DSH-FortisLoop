@@ -303,13 +303,13 @@ describe('release plan and offline preview', () => {
 
     const onlyPackage = await newTempDir()
     await writeFile(path.join(onlyPackage, 'package.json'), '{"name":"dsh-fortisloop","version":"0.1.0"}')
-    await expect(buildReleasePlan({ cwd: onlyPackage })).rejects.toThrow(/Cannot read CHANGELOG\.md/)
+    await expect(buildReleasePlan({ cwd: onlyPackage })).rejects.toThrow(/Cannot read CHANGELOG\.en\.md/)
 
     const noZh = await newTempDir()
     const pair = changelogPair('0.1.0', '- x', '- x')
     await writeFile(path.join(noZh, 'package.json'), '{"name":"dsh-fortisloop","version":"0.1.0"}')
-    await writeFile(path.join(noZh, 'CHANGELOG.md'), pair.english)
-    await expect(buildReleasePlan({ cwd: noZh })).rejects.toThrow(/Cannot read CHANGELOG\.zh-CN\.md/)
+    await writeFile(path.join(noZh, 'CHANGELOG.en.md'), pair.english)
+    await expect(buildReleasePlan({ cwd: noZh })).rejects.toThrow(/Cannot read CHANGELOG\.md/)
 
     const noVersion = await newTempDir()
     await writeFile(path.join(noVersion, 'package.json'), '{"name":"dsh-fortisloop"}')

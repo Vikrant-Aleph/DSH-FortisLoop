@@ -483,41 +483,41 @@ describe('publishRelease validation failures never call gh', () => {
       {
         name: 'missing target in both languages',
         mutate: async (project) => {
+          await writeFile(path.join(project.dir, 'CHANGELOG.en.md'), onlyUnreleased)
           await writeFile(path.join(project.dir, 'CHANGELOG.md'), onlyUnreleased)
-          await writeFile(path.join(project.dir, 'CHANGELOG.zh-CN.md'), onlyUnreleased)
         },
-        error: /Release notes for version 0\.1\.0 are missing from CHANGELOG\.md and CHANGELOG\.zh-CN\.md/,
+        error: /Release notes for version 0\.1\.0 are missing from CHANGELOG\.en\.md and CHANGELOG\.md/,
       },
       {
         name: 'inconsistent headings',
         mutate: async (project) => {
           await writeFile(
-            path.join(project.dir, 'CHANGELOG.md'),
-            `${await readFile(path.join(project.dir, 'CHANGELOG.md'), 'utf8')}\n## [0.2.0]\n\n- English only.\n`,
+            path.join(project.dir, 'CHANGELOG.en.md'),
+            `${await readFile(path.join(project.dir, 'CHANGELOG.en.md'), 'utf8')}\n## [0.2.0]\n\n- English only.\n`,
           )
         },
-        error: /Changelog headings are inconsistent between CHANGELOG\.md and CHANGELOG\.zh-CN\.md/,
+        error: /Changelog headings are inconsistent between CHANGELOG\.en\.md and CHANGELOG\.md/,
       },
       {
         name: 'empty target section',
         mutate: async (project) => {
           await writeFile(
-            path.join(project.dir, 'CHANGELOG.md'),
+            path.join(project.dir, 'CHANGELOG.en.md'),
             '# Changelog\n\n## [Unreleased]\n\nNone.\n\n## [0.1.0]\n\n',
           )
           await writeFile(
-            path.join(project.dir, 'CHANGELOG.zh-CN.md'),
+            path.join(project.dir, 'CHANGELOG.md'),
             '# 更新日志\n\n## [Unreleased]\n\n无。\n\n## [0.1.0]\n\n',
           )
         },
-        error: /Changelog section \[0\.1\.0\] is empty in CHANGELOG\.md/,
+        error: /Changelog section \[0\.1\.0\] is empty in CHANGELOG\.en\.md/,
       },
       {
         name: 'duplicate target section',
         mutate: async (project) => {
           await writeFile(
-            path.join(project.dir, 'CHANGELOG.md'),
-            `${await readFile(path.join(project.dir, 'CHANGELOG.md'), 'utf8')}\n## [0.1.0]\n\n- Again.\n`,
+            path.join(project.dir, 'CHANGELOG.en.md'),
+            `${await readFile(path.join(project.dir, 'CHANGELOG.en.md'), 'utf8')}\n## [0.1.0]\n\n- Again.\n`,
           )
         },
         error: /Duplicate changelog heading for \[0\.1\.0\]/,
@@ -545,7 +545,7 @@ describe('publishRelease validation failures never call gh', () => {
           await writeFile(project.notesPath, `${project.notes}edited\n`)
         },
         error:
-          /Release notes file .* is stale or differs from the notes generated from CHANGELOG\.md and CHANGELOG\.zh-CN\.md/,
+          /Release notes file .* is stale or differs from the notes generated from CHANGELOG\.en\.md and CHANGELOG\.md/,
       },
       {
         name: 'missing notes file',

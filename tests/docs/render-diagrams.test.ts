@@ -57,28 +57,29 @@ describe('Mermaid renderer helpers', () => {
   it('collects exactly four jobs from the two READMEs with deterministic preview names', () => {
     const jobs = readDiagramJobs(root)
     expect(jobs.map((job) => job.previewName)).toEqual([
+      'zh-figure-1.png',
+      'zh-figure-2.png',
       'en-figure-1.png',
       'en-figure-2.png',
-      'zh-CN-figure-1.png',
-      'zh-CN-figure-2.png',
     ])
     expect(jobs.map((job) => `${job.readmeFile}#${job.index + 1}`)).toEqual([
       'README.md#1',
       'README.md#2',
-      'README.zh-CN.md#1',
-      'README.zh-CN.md#2',
+      'README.en.md#1',
+      'README.en.md#2',
     ])
     for (const job of jobs) {
       expect(job.source).not.toContain('```')
       expect(job.source.length).toBeGreaterThan(20)
     }
-    expect(jobs[0]?.source).toContain('User task')
-    expect(jobs[1]?.source).toContain('Independent check')
-    expect(jobs[1]?.source).toContain('F ~~~ S')
-    expect(jobs[3]?.source).toContain('独立验收')
-    expect(jobs[3]?.source).toContain('R ~~~ U')
-    expect(artifactName('README.md', 0)).toBe('en-figure-1.png')
-    expect(artifactName('README.zh-CN.md', 1)).toBe('zh-CN-figure-2.png')
+    expect(jobs[0]?.source).toContain('用户任务')
+    expect(jobs[1]?.source).toContain('独立验收')
+    expect(jobs[1]?.source).toContain('R ~~~ U')
+    expect(jobs[2]?.source).toContain('User task')
+    expect(jobs[3]?.source).toContain('Independent check')
+    expect(jobs[3]?.source).toContain('F ~~~ S')
+    expect(artifactName('README.md', 0)).toBe('zh-figure-1.png')
+    expect(artifactName('README.en.md', 1)).toBe('en-figure-2.png')
     expect(artifactName('README.ja.md', 0)).toBe('README.ja-figure-1.png')
   })
 
@@ -168,10 +169,10 @@ describe('Mermaid renderer helpers', () => {
         },
       })
       expect(rendered.map((result) => result.previewName)).toEqual([
+        'zh-figure-1.png',
+        'zh-figure-2.png',
         'en-figure-1.png',
         'en-figure-2.png',
-        'zh-CN-figure-1.png',
-        'zh-CN-figure-2.png',
       ])
       expect(calls).toHaveLength(4)
       for (const report of rendered) {
@@ -185,8 +186,8 @@ describe('Mermaid renderer helpers', () => {
       expect(fs.readdirSync(outputDir).sort()).toEqual([
         'en-figure-1.png',
         'en-figure-2.png',
-        'zh-CN-figure-1.png',
-        'zh-CN-figure-2.png',
+        'zh-figure-1.png',
+        'zh-figure-2.png',
       ])
       expect(calls[0]).toEqual(expect.arrayContaining(['-i', '-o', '-p', '-b', 'white', '-s', '2']))
       expect(calls[0]?.some((argument) => argument.endsWith('puppeteer-config.json'))).toBe(true)
