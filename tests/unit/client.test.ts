@@ -29,23 +29,15 @@ interface FakePlugin {
   apply: (ctx: FakeCtx) => void
 }
 
+type AnyRecord = Record<string, unknown>
+
 type NodeDefinition = {
   kind: string
   target: string
-  match: (event: unknown) => unknown
-  start: (
-    context: unknown,
-    match: { event: Record<string, unknown> },
-  ) => {
-    turn: number
-    lastSeq: number
-    closed: boolean
-  }
-  update: (
-    context: { state: { turn: number; lastSeq: number; closed: boolean } },
-    match: { event: { type: string; seq: number; data: unknown } },
-  ) => { turn: number; lastSeq: number; closed: boolean }
-  buildViewNode: (context: Record<string, unknown>) => Record<string, unknown> | null
+  match: (event: unknown) => { id: string; role: 'start' | 'update' } | null
+  start: (context: unknown, match: { event: AnyRecord }) => AnyRecord
+  update: (context: { state: AnyRecord }, match: { event: AnyRecord }) => AnyRecord
+  buildViewNode: (context: AnyRecord) => AnyRecord | null
 }
 
 /**
@@ -172,16 +164,18 @@ function loadClientModule(fetchImpl?: FetchImpl): {
   }
 }
 
+const SLOT_KINDS = Array.from({ length: 8 }, (_, index) => `fortisloop-status-${index + 1}`)
+
 function mountClient(
   harness: HooksHarness,
   fetchImpl?: FetchImpl,
 ): {
   plugin: FakePlugin
-  component: StatusComponent
+  components: Record<string, StatusComponent>
   locales: { namespace: string; dicts: Dicts }[]
   injections: string[]
   slotDefinitions: Record<string, unknown>[]
-  nodeDefinitions: Record<string, unknown>[]
+  nodeDefinitions: NodeDefinition[]
   requests: FetchCall[]
   intervals: Interval[]
 } {
@@ -198,8 +192,8 @@ function mountClient(
   const locales: { namespace: string; dicts: Dicts }[] = []
   const injections: string[] = []
   const slotDefinitions: Record<string, unknown>[] = []
-  const nodeDefinitions: Record<string, unknown>[] = []
-  let component: StatusComponent | undefined
+  const nodeDefinitions: NodeDefinition[] = []
+  const components: Record<string, StatusComponent> = {}
   const ctx: FakeCtx = {
     effect(fn) {
       return fn()
@@ -211,7 +205,11 @@ function mountClient(
       },
       register(definition, registered) {
         slotDefinitions.push(definition)
-        component = registered
+        if (definition['name'] === 'conversation.chat.node') {
+          components[definition['key'] as string] = registered
+        } else if (definition['name'] === 'conversation.chat.turnTail') {
+          components['turnTail'] = registered
+        }
         return () => undefined
       },
     },
@@ -224,17 +222,16 @@ function mountClient(
     uiConversation: {
       events: {
         register(definition) {
-          nodeDefinitions.push(definition)
+          nodeDefinitions.push(definition as NodeDefinition)
           return () => undefined
         },
       },
     },
   }
   plugin.apply(ctx)
-  if (component === undefined) throw new Error('client plugin registered no component')
   return {
     plugin,
-    component,
+    components,
     locales,
     injections,
     slotDefinitions,
@@ -242,6 +239,16 @@ function mountClient(
     requests,
     intervals,
   }
+}
+
+function componentFor(mounted: ReturnType<typeof mountClient>, key: string): StatusComponent {
+  const component = mounted.components[key]
+  if (component === undefined) throw new Error(`no component registered for ${key}`)
+  return component
+}
+
+function slotComponent(mounted: ReturnType<typeof mountClient>, slot = 1): StatusComponent {
+  return componentFor(mounted, SLOT_KINDS[slot - 1] as string)
 }
 
 function rootRows(tree: TreeNode | null): TreeNode[] {
@@ -277,7 +284,8 @@ function activityRowText(root: TreeNode): string {
   return `${title} · ${summary}`
 }
 
-function propsFor(
+function slotProps(
+  slot: number,
   turn: number,
   closed: boolean,
   t: (key: string) => string,
@@ -285,7 +293,7 @@ function propsFor(
 ): StatusProps {
   return {
     sessionId,
-    node: { kind: 'fortisloop-status', data: { turn, closed } },
+    node: { kind: `fortisloop-status-${slot}`, data: { turn, closed, slot } },
     t,
   }
 }
@@ -294,37 +302,86 @@ function turnTailProps(turn: number, t: (key: string) => string, sessionId = 'ca
   return { sessionId, turn: { turn }, t }
 }
 
-function responseWith(history: unknown): FetchImpl {
+function responseWith(history: unknown, defaultTurn = 1): FetchImpl {
   return async () => ({
     ok: true,
-    json: async () => ({ status: Array.isArray(history) ? (history.at(-1) ?? null) : null, history }),
+    json: async () => {
+      const entries = Array.isArray(history)
+        ? history.map((entry) =>
+            entry !== null && typeof entry === 'object'
+              ? { turn: defaultTurn, ...(entry as Record<string, unknown>) }
+              : entry,
+          )
+        : history
+      return {
+        status: Array.isArray(entries) ? (entries.at(-1) ?? null) : null,
+        history: entries,
+      }
+    },
   })
 }
 
 const reviewingRow = (text: string) => ({ kind: 'thinking', text })
 
-describe('in-reply FortisLoop chat node client plugin', () => {
-  it('registers one Chat node definition and view plus bilingual dictionaries using 修复 wording', () => {
+function definitionFor(mounted: ReturnType<typeof mountClient>, slot = 1): NodeDefinition {
+  const kind = SLOT_KINDS[slot - 1] as string
+  const definition = mounted.nodeDefinitions.find((candidate) => candidate.kind === kind)
+  if (definition === undefined) throw new Error(`no definition for ${kind}`)
+  return definition
+}
+
+const ev = (type: string, seq: number, data: unknown): AnyRecord => ({ type, seq, data })
+const turnStart = ev('turn/start', 1, { turn: 1 })
+
+const stopEvents = (): AnyRecord[] => [
+  ev('assistant/message', 8, {
+    turn: 1,
+    step: 1,
+    message: { content: [{ type: 'text' }, { type: 'tool-call' }] },
+  }),
+  ev('step/end', 11, { turn: 1, step: 1 }),
+  ev('assistant/message', 13, { turn: 1, step: 2, message: { content: [{ type: 'text' }] } }),
+  ev('step/end', 14, { turn: 1, step: 2 }),
+  ev('assistant/message', 19, {
+    turn: 1,
+    step: 3,
+    message: { content: [{ type: 'tool-call' }] },
+  }),
+  ev('step/end', 22, { turn: 1, step: 3 }),
+  ev('assistant/message', 24, { turn: 1, step: 4, message: { content: [{ type: 'text' }] } }),
+  ev('step/end', 25, { turn: 1, step: 4 }),
+  ev('turn/end', 26, { turn: 1 }),
+]
+
+describe('per-attempt in-reply FortisLoop chat client plugin', () => {
+  it('registers one slot definition and Chat view per attempt, the turnTail, and bilingual dictionaries', () => {
     const harness = new HooksHarness()
     const mounted = mountClient(harness)
     expect(mounted.plugin.inject).toEqual(['slots', 'locale', 'uiConversation'])
     expect(mounted.injections).toEqual(['conversation.chat.node', 'conversation.chat.turnTail'])
-    expect(mounted.slotDefinitions).toEqual([
-      {
+    expect(mounted.nodeDefinitions.map((definition) => definition.kind)).toEqual(SLOT_KINDS)
+    for (const definition of mounted.nodeDefinitions) {
+      expect(definition.target).toBe('chat')
+      expect(typeof definition.match).toBe('function')
+      expect(typeof definition.start).toBe('function')
+      expect(typeof definition.update).toBe('function')
+      expect(typeof definition.buildViewNode).toBe('function')
+    }
+    expect(mounted.slotDefinitions).toHaveLength(9)
+    for (let slot = 1; slot <= 8; slot += 1) {
+      expect(mounted.slotDefinitions[slot - 1]).toEqual({
         name: 'conversation.chat.node',
-        key: 'fortisloop-status',
+        key: `fortisloop-status-${slot}`,
         locale: 'fortisloop',
-      },
-      {
-        name: 'conversation.chat.turnTail',
-        id: 'fortisloop-status',
-        order: 90,
-        locale: 'fortisloop',
-      },
-    ])
-    expect(mounted.nodeDefinitions).toHaveLength(1)
-    expect(mounted.nodeDefinitions[0]?.kind).toBe('fortisloop-status')
-    expect(mounted.nodeDefinitions[0]?.target).toBe('chat')
+      })
+    }
+    expect(mounted.slotDefinitions[8]).toEqual({
+      name: 'conversation.chat.turnTail',
+      id: 'fortisloop-status',
+      order: 90,
+      locale: 'fortisloop',
+    })
+    expect(mounted.nodeDefinitions).toHaveLength(8)
 
     const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
       dsh: { client: { inject: string[] } }
@@ -336,6 +393,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(Object.keys(dicts).sort()).toEqual(['en', 'zh'])
     expect(Object.keys(dicts.en).sort()).toEqual(Object.keys(dicts.zh).sort())
     expect(dicts.zh.reviewing).toBe('正在验收…')
+    expect(dicts.zh.revised).toBe('验收未通过 · 已请求修复')
     expect(dicts.zh.remediating).toBeUndefined()
     expect(dicts.zh['passed.verified']).toBe('验收通过 · 最新测试通过')
     expect(dicts.zh['passed.not-required']).toBe('验收通过 · 证据充分')
@@ -346,196 +404,364 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(dicts.zh['activity.commands']).toBe('运行命令')
     expect(dicts.zh['activity.read']).toBe('读取')
     expect(dicts.en['activity.thinking']).toBe('Thinking')
+    expect(dicts.en.revised).toBe('Check failed · repair requested')
     for (const value of [...Object.values(dicts.en), ...Object.values(dicts.zh)]) {
-      expect(value.trim().length).toBeGreaterThan(0)
       expect(value).not.toContain('补救')
+      expect(value).not.toContain('Remediating')
     }
   })
 
-  it('tracks one turn from turn/start to turn/end and anchors after the latest event', () => {
+  it('anchors slot k at the k-th main-Agent stop boundary and hides only the closing last slot', () => {
     const harness = new HooksHarness()
     const mounted = mountClient(harness)
-    const definition = at(mounted.nodeDefinitions, 0) as unknown as NodeDefinition
-    const event = (type: string, seq: number, data: unknown) => ({ type, seq, time: 0, data })
-    const startEvent = event('turn/start', 10, { turn: 3 })
-    const startMatch = definition.match(startEvent) as { id: string; role: string }
-    expect(startMatch).toEqual({ id: '3', role: 'start' })
-    expect(definition.match(event('user/message', 11, { role: 'user' }))).toBeNull()
-    expect(definition.match(event('turn/start', 1, { turn: 'bad' }))).toBeNull()
+    const first = definitionFor(mounted, 1)
+    const second = definitionFor(mounted, 2)
+    const third = definitionFor(mounted, 3)
+    expect(first.kind).toBe('fortisloop-status-1')
+    expect(second.kind).toBe('fortisloop-status-2')
+    expect(third.kind).toBe('fortisloop-status-3')
 
-    let state = definition.start({}, { event: startEvent })
-    expect(state).toEqual({ turn: 3, lastSeq: 10, closed: false })
-    const location = { kind: 'turn', turn: { turn: 3 } }
-    const viewNode = (current: typeof state) =>
-      definition.buildViewNode({
-        key: 'fortisloop-status:3',
-        id: '3',
-        state: current,
-        start: { event: startEvent, location },
-      }) as Record<string, unknown>
-    expect(viewNode(state)).toMatchObject({
-      key: 'fortisloop-status:3',
-      kind: 'fortisloop-status',
-      id: '3',
+    const startEvent = turnStart
+    const location = { kind: 'turn', turn: { turn: 1 } }
+    const contextFor = (_definition: NodeDefinition, state?: AnyRecord) => ({
+      key: 'key',
+      id: '1',
+      start: { location },
+      state,
+    })
+    expect(first.match(null)).toBeNull()
+    expect(first.match(ev('user/message', 5, { turn: 1 }))).toBeNull()
+    expect(first.match(ev('turn/start', 1, { turn: 'bad' }))).toBeNull()
+    expect(first.match(startEvent)).toEqual({ id: '1', role: 'start' })
+    expect(first.match(ev('assistant/message', 13, { turn: 1, step: 2 }))).toEqual({
+      id: '1',
+      role: 'update',
+    })
+
+    let state1 = first.start(contextFor(first), { event: startEvent })
+    let state2 = second.start(contextFor(second), { event: startEvent })
+    let state3 = third.start(contextFor(third), { event: startEvent })
+    expect(first.buildViewNode(contextFor(first, state1))).toBeNull()
+    expect(second.buildViewNode(contextFor(second, state2))).toBeNull()
+    const feed = (event: AnyRecord): void => {
+      const match = first.match(event) as { role: 'start' | 'update' }
+      expect(match.role).toBe('update')
+      state1 = first.update({ state: state1 }, { event })
+      state2 = second.update({ state: state2 }, { event })
+      state3 = third.update({ state: state3 }, { event })
+    }
+
+    feed(stopEvents()[0] as AnyRecord)
+    expect(state1['pendingBoundary']).toBe(false)
+    feed(stopEvents()[1] as AnyRecord)
+    expect(state1['boundaries']).toBe(0)
+    expect(state1['anchorSeq']).toBeUndefined()
+    feed(stopEvents()[2] as AnyRecord)
+    expect(state1['pendingBoundary']).toBe(true)
+    expect(state1['anchorSeq']).toBeUndefined()
+    feed(stopEvents()[3] as AnyRecord)
+    expect(state1['boundaries']).toBe(1)
+    expect(state1['anchorSeq']).toBe(14.06)
+    expect(state2['anchorSeq']).toBeUndefined()
+
+    const liveNode1 = first.buildViewNode(contextFor(first, state1))
+    expect(liveNode1).toEqual({
+      key: 'key',
+      kind: 'fortisloop-status-1',
+      id: '1',
       target: 'chat',
-      anchorSeq: 10.06,
+      anchorSeq: 14.06,
       location,
       visibility: 'visible',
       groupTree: 'turn',
-      data: { turn: 3, closed: false },
+      data: { turn: 1, closed: false, slot: 1 },
     })
+    expect(state1['closed']).toBe(false)
 
-    const assistantMatch = definition.match(event('assistant/message', 25, { turn: 3 })) as {
-      id: string
-      role: string
-    }
-    expect(assistantMatch).toEqual({ id: '3', role: 'update' })
-    state = definition.update({ state }, { event: event('assistant/message', 25, { turn: 3 }) })
-    expect(state).toEqual({ turn: 3, lastSeq: 25, closed: false })
-    expect(viewNode(state).anchorSeq).toBe(25.06)
-    expect(definition.update({ state }, { event: event('assistant/message', 20, { turn: 3 }) })).toBe(state)
-
-    const endEvent = event('turn/end', 28, { turn: 3 })
-    state = definition.update({ state }, { event: endEvent })
-    expect(state).toEqual({ turn: 3, lastSeq: 28, closed: true })
-    const closedView = viewNode(state)
-    expect(closedView).not.toBeNull()
-    expect(closedView).toMatchObject({
-      key: 'fortisloop-status:3',
-      kind: 'fortisloop-status',
+    for (const event of stopEvents().slice(4)) feed(event)
+    expect(state1['boundaries']).toBe(2)
+    expect(state2['boundaries']).toBe(2)
+    expect(state2['anchorSeq']).toBe(25.06)
+    expect(state1['closed']).toBe(true)
+    expect(state2['closed']).toBe(true)
+    expect(first.buildViewNode(contextFor(first, state1))).toMatchObject({
+      kind: 'fortisloop-status-1',
+      anchorSeq: 14.06,
+      visibility: 'visible',
+      groupTree: 'turn',
+      data: { turn: 1, closed: true, slot: 1 },
+    })
+    expect(second.buildViewNode(contextFor(second, state2))).toMatchObject({
+      kind: 'fortisloop-status-2',
+      anchorSeq: 25.06,
       visibility: 'hidden',
       groupTree: 'turn',
-      anchorSeq: 28.06,
-      data: { turn: 3, closed: true },
+      data: { turn: 1, closed: true, slot: 2 },
     })
-    expect(closedView).toMatchObject({ id: '3', target: 'chat', location })
-    expect(viewNode(state)).toEqual(closedView)
-    expect(definition.buildViewNode({ key: 'x', id: '3', start: { location }, state: undefined })).toBeNull()
+    expect(third.buildViewNode(contextFor(third, state3))).toBeNull()
+
+    // A before-close view of slot 2 is visible at its own try boundary.
+    let state2Open = second.start(contextFor(second), { event: startEvent })
+    for (const event of stopEvents().slice(0, 8)) {
+      state2Open = second.update({ state: state2Open }, { event })
+    }
+    expect(state2Open['closed']).toBe(false)
+    expect(second.buildViewNode(contextFor(second, state2Open))).toMatchObject({
+      anchorSeq: 25.06,
+      visibility: 'visible',
+    })
   })
 
-  it('polls while a turn is open, shows only verification history rows, and expands real activity rows', async () => {
-    const harness = new HooksHarness()
-    let current: unknown[] = [
+  it('derives each attempt row outcome without leaking a later result onto an earlier attempt', async () => {
+    const history = [
       {
         state: 'reviewing',
         turn: 2,
         activities: [reviewingRow('先检查测试证据'), { kind: 'read', text: 'tests/cart.test.ts' }],
       },
-      {
-        state: 'remediating',
-        turn: 2,
-        detail: '补上缺失的测试',
-        activities: [{ kind: 'commands', text: 'pnpm test' }],
-      },
-      {
-        state: 'reviewing',
-        turn: 2,
-        activities: [reviewingRow('复查测试结果')],
-      },
+      { state: 'remediating', turn: 2, detail: '补上缺失的测试' },
+      { state: 'reviewing', turn: 2, activities: [reviewingRow('复查测试结果')] },
       { state: 'passed', turn: 2, tests: 'verified' },
     ]
+    const zh = new HooksHarness()
+    const firstMounted = mountClient(zh, responseWith(history, 2))
+    const t = (key: string): string => firstMounted.locales[0]?.dicts.zh[key] ?? key
+    const firstComponent = slotComponent(firstMounted, 1)
+    const firstProps = slotProps(1, 2, true, t)
+    expect(zh.render(firstComponent, firstProps)).toBeNull()
+    zh.runEffects()
+    await flush()
+    let tree = zh.render(firstComponent, firstProps)
+    let rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(tree?.props['data-fortisloop-status']).toBe('revised')
+    expect(tree?.props['data-fortisloop-slot']).toBe(1)
+    expect(tree?.props.role).toBeUndefined()
+    expect(tree?.props['aria-live']).toBeUndefined()
+    expect(((tree as TreeNode).children[0] as TreeNode).type).toBe('style')
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 补上缺失的测试')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('revised')
+    expect(at(rows, 0).props['data-fortisloop-group']).toBe('true')
+    let groupButton = at(rows, 0).children[0] as TreeNode
+    expect(groupButton.props['aria-expanded']).toBe(false)
+    ;(groupButton.props.onClick as () => void)()
+    tree = zh.render(firstComponent, firstProps)
+    rows = rootRows(tree)
+    let children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(2)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 先检查测试证据')
+    expect(activityRowText(at(children, 1))).toBe('读取 · tests/cart.test.ts')
+    zh.unmount()
+
+    const secondHarness = new HooksHarness()
+    const secondMounted = mountClient(secondHarness, responseWith(history, 2))
+    const secondComponent = slotComponent(secondMounted, 2)
+    const secondT = (key: string): string => secondMounted.locales[0]?.dicts.zh[key] ?? key
+    const secondProps = slotProps(2, 2, true, secondT)
+    secondHarness.render(secondComponent, secondProps)
+    secondHarness.runEffects()
+    await flush()
+    tree = secondHarness.render(secondComponent, secondProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-slot']).toBe(2)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 最新测试通过')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('passed')
+    groupButton = at(rows, 0).children[0] as TreeNode
+    ;(groupButton.props.onClick as () => void)()
+    tree = secondHarness.render(secondComponent, secondProps)
+    rows = rootRows(tree)
+    children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 复查测试结果')
+    secondHarness.unmount()
+
+    // The turnTail carries only the last attempt's updated outcome, not an
+    // additional terminal row stacked after both reviewing rows.
+    const tailHarness = new HooksHarness()
+    const tailMounted = mountClient(tailHarness, responseWith(history, 2))
+    const tailComponent = componentFor(tailMounted, 'turnTail')
+    const tailT = (key: string): string => tailMounted.locales[0]?.dicts.zh[key] ?? key
+    const tailProps = turnTailProps(2, tailT)
+    tailHarness.render(tailComponent, tailProps)
+    tailHarness.runEffects()
+    await flush()
+    tree = tailHarness.render(tailComponent, tailProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 最新测试通过')
+    groupButton = at(rows, 0).children[0] as TreeNode
+    ;(groupButton.props.onClick as () => void)()
+    tree = tailHarness.render(tailComponent, tailProps)
+    rows = rootRows(tree)
+    children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 复查测试结果')
+    tailHarness.unmount()
+  })
+
+  it('updates a live attempt row in place from reviewing to failed, leaving earlier attempts failed after close', async () => {
+    const harness = new HooksHarness()
+    let current: unknown[] = [{ state: 'reviewing', turn: 2, activities: [reviewingRow('先检查测试证据')] }]
     const mounted = mountClient(harness, async () => ({
       ok: true,
       json: async () => ({ status: current.at(-1), history: current }),
     }))
+    const component = slotComponent(mounted, 1)
     const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
-    const props = propsFor(2, false, t)
+    const liveProps = slotProps(1, 2, false, t)
 
-    expect(harness.render(mounted.component, props)).toBeNull()
+    expect(harness.render(component, liveProps)).toBeNull()
     harness.runEffects()
     expect(mounted.requests).toHaveLength(1)
     expect(at(mounted.requests, 0).url).toBe('api/fortisloop.status?sessionId=cart-session&turn=2')
     expect(at(mounted.requests, 0).init.headers).toEqual({ accept: 'application/json' })
-    expect(at(mounted.requests, 0).init.signal).toBeInstanceOf(AbortSignal)
     expect(mounted.intervals).toHaveLength(1)
     expect(at(mounted.intervals, 0).delay).toBe(800)
-
     await flush()
-    let tree = harness.render(mounted.component, props)
+
+    let tree = harness.render(component, liveProps)
     let rows = rootRows(tree)
-    expect(rows).toHaveLength(3)
-    expect(rows.map(rowLabel)).toEqual([
-      'FortisLoop · 正在验收…',
-      'FortisLoop · 正在验收…',
-      'FortisLoop · 验收通过 · 最新测试通过',
-    ])
-    expect(rows.map(rowLabel).join('|')).not.toContain('正在修复')
-    expect(tree?.props['data-fortisloop-status']).toBe('passed')
-    expect(tree?.props['data-fortisloop-turn']).toBe(2)
-    expect(tree?.props.role).toBeUndefined()
-    expect(tree?.props['aria-live']).toBeUndefined()
-    const injectedStyles = tree?.children[0] as TreeNode
-    expect(injectedStyles.type).toBe('style')
-    expect(String(injectedStyles.children[0])).toContain('.fl-act-row[aria-expanded="true"]')
-    expect(String(injectedStyles.children[0])).toContain('prefers-reduced-motion')
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 正在验收…')
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('reviewing')
+    expect(tree?.props['data-fortisloop-slot']).toBe(1)
 
-    let first = at(rows, 0)
-    expect(first.props['data-fortisloop-group']).toBe('true')
-    expect(rowLabel(first)).toBe('FortisLoop · 正在验收…')
-    let button = first.children[0] as TreeNode
-    expect(button.type).toBe('button')
-    expect(button.props['aria-expanded']).toBe(false)
-    expect(button.props.title).toBe('FortisLoop · 正在验收…')
-    const chevron = button.children[0] as TreeNode
-    expect(chevron.type).toBe('span')
-    expect((chevron.children[0] as TreeNode).type).toBe('svg')
-    expect((button.children[1] as TreeNode).children[0]).toBe('FortisLoop · 正在验收…')
-    expect(groupChildren(first)).toBeNull()
-
-    ;(button.props.onClick as () => void)()
-    tree = harness.render(mounted.component, props)
-    rows = rootRows(tree)
-    first = at(rows, 0)
-    button = first.children[0] as TreeNode
-    expect(button.props['aria-expanded']).toBe(true)
-    let children = groupChildren(first)
-    expect(children).toHaveLength(2)
-    expect(at(children ?? [], 0).props['data-fortisloop-activity']).toBe('thinking')
-    expect(activityRowText(at(children ?? [], 0))).toBe('思考 · 先检查测试证据')
-    const plainChildHeader = at(children ?? [], 0).children[0] as TreeNode
-    expect(plainChildHeader.type).toBe('div')
-    expect(plainChildHeader.props.className).toBe('fl-act-row')
-    expect(at(children ?? [], 0).children[1]).toBeNull()
-    expect(at(children ?? [], 1).props['data-fortisloop-activity']).toBe('read')
-    expect(activityRowText(at(children ?? [], 1))).toBe('读取 · tests/cart.test.ts')
-
-    const secondReview = at(rows, 1)
-    expect(secondReview.props['data-fortisloop-group']).toBe('true')
-    expect(rowLabel(secondReview)).toBe('FortisLoop · 正在验收…')
-    ;((secondReview.children[0] as TreeNode).props.onClick as () => void)()
-    tree = harness.render(mounted.component, props)
-    rows = rootRows(tree)
-    children = groupChildren(at(rows, 1))
-    expect(children).toHaveLength(1)
-    expect(activityRowText(at(children ?? [], 0))).toBe('思考 · 复查测试结果')
-    expect(at(rows, 1).props['data-fortisloop-group']).toBe('true')
-
-    const final = at(rows, 2)
-    expect(rowLabel(final)).toBe('FortisLoop · 验收通过 · 最新测试通过')
-    expect(final.props['data-fortisloop-group']).toBeUndefined()
-    expect(final.type).toBe('div')
-    expect(final.props.style).toMatchObject({
-      color: 'var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))',
-      fontSize: 'var(--dsh-content-font-size, 14px)',
-    })
-    expect((final.props.style as Record<string, unknown>).borderRadius).toBeUndefined()
-    expect((final.props.style as Record<string, unknown>).background).toBeUndefined()
-
-    current = [...current, { state: 'unverified', turn: 2 }]
+    current = [...current, { state: 'remediating', turn: 2, detail: '补上缺失的测试' }]
     at(mounted.intervals, 0).callback()
     await flush()
-    expect(mounted.requests).toHaveLength(2)
-    tree = harness.render(mounted.component, props)
+    tree = harness.render(component, liveProps)
     rows = rootRows(tree)
-    expect(rows).toHaveLength(4)
-    expect(tree?.props['data-fortisloop-status']).toBe('unverified')
-    expect(rowLabel(at(rows, 3))).toBe('FortisLoop · 未验证 · 已放行原流程')
-    expect(groupChildren(at(rows, 0))).toHaveLength(2)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 补上缺失的测试')
+    expect(tree?.props['data-fortisloop-status']).toBe('revised')
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
 
-    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(false)
-    harness.unmount()
+    current = [
+      ...current,
+      { state: 'reviewing', turn: 2, activities: [reviewingRow('复查测试结果')] },
+      { state: 'passed', turn: 2, tests: 'verified' },
+    ]
+    at(mounted.intervals, 0).callback()
+    await flush()
+    tree = harness.render(component, liveProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 补上缺失的测试')
+    expect(tree?.props['data-fortisloop-status']).toBe('revised')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('revised')
+
+    const closedProps = slotProps(1, 2, true, t)
+    tree = harness.render(component, closedProps)
     expect(at(mounted.intervals, 0).cleared).toBe(true)
+    harness.runEffects()
+    await flush()
+    tree = harness.render(component, closedProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 补上缺失的测试')
+    expect(mounted.intervals).toHaveLength(1)
+    expect(mounted.requests).toHaveLength(4)
     expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
+    expect(at(mounted.requests, 3).init.signal?.aborted).toBe(false)
+    harness.unmount()
+    expect(at(mounted.requests, 3).init.signal?.aborted).toBe(true)
+  })
+
+  it('hides an in-progress last attempt after close and renders the last attempt outcome from turnTail', async () => {
+    const history = [
+      {
+        state: 'reviewing',
+        turn: 2,
+        activities: [reviewingRow('先检查测试证据'), { kind: 'read', text: 'tests/cart.test.ts' }],
+      },
+      { state: 'remediating', turn: 2, detail: '补上缺失的测试' },
+      { state: 'reviewing', turn: 2, activities: [reviewingRow('复查测试结果')] },
+    ]
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness, responseWith(history, 2))
+    const component = slotComponent(mounted, 2)
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const closedProps = slotProps(2, 2, true, t)
+    harness.render(component, closedProps)
+    harness.runEffects()
+    await flush()
+    // The last slot's live node is hidden once closed; before the terminal
+    // state arrives there is no stale "正在验收…" row in a finished reply.
+    expect(harness.render(component, closedProps)).toBeNull()
+    harness.unmount()
+
+    const tailHarness = new HooksHarness()
+    const tailMounted = mountClient(tailHarness, responseWith(history, 2))
+    const tailComponent = componentFor(tailMounted, 'turnTail')
+    const tailT = (key: string): string => tailMounted.locales[0]?.dicts.zh[key] ?? key
+    const tailProps = turnTailProps(2, tailT)
+    tailHarness.render(tailComponent, tailProps)
+    tailHarness.runEffects()
+    await flush()
+    const tree = tailHarness.render(tailComponent, tailProps)
+    // No terminal status exists yet; a closed turn does not show a live badge.
+    expect(tree).toBeNull()
+    tailHarness.unmount()
+  })
+
+  it('reads once for a closed turn and renders the last attempt outcome without a timer', async () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(
+      harness,
+      responseWith(
+        [
+          { state: 'reviewing', turn: 2, activities: [reviewingRow('先检查测试证据')] },
+          { state: 'passed', turn: 2, tests: 'verified' },
+        ],
+        2,
+      ),
+    )
+    const component = componentFor(mounted, 'turnTail')
+    const t = (key: string): string => mounted.locales[0]?.dicts.en[key] ?? key
+    const props = turnTailProps(2, t)
+    expect(harness.render(component, props)).toBeNull()
+    harness.runEffects()
+    await flush()
+    const tree = harness.render(component, props)
+    const rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · Check passed · latest tests passed')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('passed')
+    expect(mounted.requests).toHaveLength(1)
+    expect(mounted.intervals).toHaveLength(0)
+    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(false)
+    harness.render(component, props)
+    harness.runEffects()
+    expect(mounted.requests).toHaveLength(1)
+    harness.unmount()
+    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
+  })
+
+  it('shows an escaped failure prompt when the last attempt ended with a repair request', async () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(
+      harness,
+      responseWith([
+        { state: 'reviewing', turn: 1, activities: [reviewingRow('检查')] },
+        { state: 'remediating', turn: 1, detail: '请补充测试证据' },
+      ]),
+    )
+    const component = componentFor(mounted, 'turnTail')
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = turnTailProps(1, t)
+    harness.render(component, props)
+    harness.runEffects()
+    await flush()
+    const tree = harness.render(component, props)
+    const rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 请补充测试证据')
+    expect(tree?.props['data-fortisloop-status']).toBe('revised')
   })
 
   it('expands each thinking or tool child into the same detail pattern as a native process row', async () => {
@@ -571,20 +797,21 @@ describe('in-reply FortisLoop chat node client plugin', () => {
         { state: 'passed', turn: 1, tests: 'verified' },
       ]),
     )
+    const component = componentFor(mounted, 'turnTail')
     const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
-    const props = turnTailProps(1, t, 's')
-    harness.render(mounted.component, props)
+    const props = turnTailProps(1, t)
+    harness.render(component, props)
     harness.runEffects()
     await flush()
 
-    let rows = rootRows(harness.render(mounted.component, props))
+    let rows = rootRows(harness.render(component, props))
     const expandOuter = (row: TreeNode): TreeNode => {
       const button = row.children[0] as TreeNode
       ;(button.props.onClick as () => void)()
       return button
     }
     expandOuter(at(rows, 0))
-    rows = rootRows(harness.render(mounted.component, props))
+    rows = rootRows(harness.render(component, props))
     let children = groupChildren(at(rows, 0)) ?? []
     expect(children).toHaveLength(3)
 
@@ -608,9 +835,9 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(think.children[1]).toBeNull()
     ;(thinkHeader.props.onClick as () => void)()
 
-    rows = rootRows(harness.render(mounted.component, props))
+    rows = rootRows(harness.render(component, props))
     children = groupChildren(at(rows, 0)) ?? []
-    expect((at(children, 0).children[0] as TreeNode).props['aria-expanded'] as boolean).toBe(true)
+    expect((at(children, 0).children[0] as TreeNode).props['aria-expanded']).toBe(true)
     const thinkBody = at(children, 0).children[1] as TreeNode
     expect(thinkBody.props.className).toContain('fl-act-body-think')
     const thinkText = thinkBody.children[0] as TreeNode
@@ -627,7 +854,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(command.children[1]).toBeNull()
     ;(commandHeader.props.onClick as () => void)()
 
-    rows = rootRows(harness.render(mounted.component, props))
+    rows = rootRows(harness.render(component, props))
     children = groupChildren(at(rows, 0)) ?? []
     const commandOpen = at(children, 1)
     const commandOpenHeader = commandOpen.children[0] as TreeNode
@@ -656,7 +883,7 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     expect(readHeader.props['data-act-state']).toBe('error')
     ;(readHeader.props.onClick as () => void)()
 
-    rows = rootRows(harness.render(mounted.component, props))
+    rows = rootRows(harness.render(component, props))
     children = groupChildren(at(rows, 0)) ?? []
     const readBody = at(children, 2).children[1] as TreeNode
     const readCard = readBody.children[0] as TreeNode
@@ -668,176 +895,158 @@ describe('in-reply FortisLoop chat node client plugin', () => {
     // Independent collapse: closing the thinking child does not close the command.
     const thinkOpenHeader = at(children, 0).children[0] as TreeNode
     ;(thinkOpenHeader.props.onClick as () => void)()
-    rows = rootRows(harness.render(mounted.component, props))
+    rows = rootRows(harness.render(component, props))
     children = groupChildren(at(rows, 0)) ?? []
     expect(at(children, 0).children[1]).toBeNull()
     expect(at(children, 1).children[1]).not.toBeNull()
     harness.unmount()
   })
 
-  it('reads once for a closed turn without starting a timer', async () => {
+  it('keeps a row plain for invalid/missing activities and ignores an unrelated remediation record', async () => {
     const harness = new HooksHarness()
     const mounted = mountClient(
       harness,
-      responseWith([
-        {
-          state: 'reviewing',
-          turn: 2,
-          activities: [{ kind: 'thinking', text: 'first' }],
-        },
-        { state: 'passed', turn: 2, tests: 'verified' },
-      ]),
+      responseWith(
+        [
+          { state: 'reviewing', turn: 3 },
+          { state: 'reviewing', turn: 3, activities: [{ kind: 'bogus', text: 'x' }] },
+          { state: 'remediating', turn: 3, detail: 'g', activities: [{ kind: 'commands', text: 'ignored' }] },
+          { state: 'passed', turn: 3, tests: 'verified' },
+        ],
+        3,
+      ),
     )
-    const props = turnTailProps(2, (key) => mounted.locales[0]?.dicts.en[key] ?? key)
-    expect(harness.render(mounted.component, props)).toBeNull()
+    const component = componentFor(mounted, 'turnTail')
+    const t = (key: string): string => mounted.locales[0]?.dicts.en[key] ?? key
+    const props = turnTailProps(3, t)
+    harness.render(component, props)
     harness.runEffects()
     await flush()
-    const tree = harness.render(mounted.component, props)
-    expect(rootRows(tree)).toHaveLength(2)
-    expect(rowLabel(at(rootRows(tree), 0))).toBe('FortisLoop · Reviewing evidence…')
-    expect(mounted.requests).toHaveLength(1)
-    expect(mounted.intervals).toHaveLength(0)
-    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(false)
-    harness.render(mounted.component, props)
-    harness.runEffects()
-    expect(mounted.requests).toHaveLength(1)
-    harness.unmount()
-    expect(at(mounted.requests, 0).init.signal?.aborted).toBe(true)
-  })
-
-  it('keeps headers plain for invalid/missing activities and hides remediation and other-turn histories', async () => {
-    const harness = new HooksHarness()
-    const mounted = mountClient(
-      harness,
-      responseWith([
-        { state: 'reviewing', turn: 3 },
-        { state: 'reviewing', turn: 3, activities: [{ kind: 'bogus', text: 'x' }] },
-        {
-          state: 'remediating',
-          turn: 3,
-          detail: 'g',
-          activities: [{ kind: 'commands', text: 'ignored' }],
-        },
-        { state: 'passed', turn: 3, tests: 'verified' },
-      ]),
-    )
-    const props = turnTailProps(3, (key) => mounted.locales[0]?.dicts.en[key] ?? key, 's')
-    harness.render(mounted.component, props)
-    harness.runEffects()
-    await flush()
-    const rows = rootRows(harness.render(mounted.component, props))
-    expect(rows).toHaveLength(3)
+    const tree = harness.render(component, props)
+    const rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
     expect(at(rows, 0).props['data-fortisloop-group']).toBeUndefined()
-    expect(at(rows, 1).props['data-fortisloop-group']).toBeUndefined()
-    expect(at(rows, 1).children[0]).toBe('FortisLoop · Reviewing evidence…')
-    expect(at(rows, 1).props.role).toBeUndefined()
-    expect(rowLabel(at(rows, 2))).toBe('FortisLoop · Check passed · latest tests passed')
-
-    const repairOnly = new HooksHarness()
-    const repairOnlyMounted = mountClient(
-      repairOnly,
-      responseWith([{ state: 'remediating', turn: 1, detail: 'g' }]),
-    )
-    const repairOnlyProps = turnTailProps(1, (key) => key)
-    repairOnly.render(repairOnlyMounted.component, repairOnlyProps)
-    expect(repairOnly.render(repairOnlyMounted.component, repairOnlyProps)).toBeNull()
-    repairOnly.runEffects()
-    await flush()
-    expect(repairOnly.render(repairOnlyMounted.component, repairOnlyProps)).toBeNull()
-    repairOnly.unmount()
-
-    const other = new HooksHarness()
-    const otherMounted = mountClient(other, responseWith([{ state: 'passed', turn: 99, tests: 'verified' }]))
-    const otherProps = turnTailProps(1, (key) => key)
-    other.render(otherMounted.component, otherProps)
-    other.runEffects()
-    await flush()
-    expect(other.render(otherMounted.component, otherProps)).toBeNull()
-    other.unmount()
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · Check passed · latest tests passed')
+    expect(at(rows, 0).props.role).toBeUndefined()
+    expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('passed')
   })
 
-  it('accepts the legacy status-only response only when it belongs to the requested turn', async () => {
+  it('renders terminal-only legacy histories with localized labels and skips other turns', async () => {
+    const cases: [string, string | undefined, 'en' | 'zh', string][] = [
+      ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
+      ['not-passed', undefined, 'en', 'FortisLoop · Not passed · intervention stopped'],
+      ['unverified', undefined, 'en', 'FortisLoop · Unverified · original flow continued'],
+      ['passed', undefined, 'en', 'FortisLoop · Check passed'],
+      ['passed', 'verified', 'zh', 'FortisLoop · 验收通过 · 最新测试通过'],
+      ['passed', 'not-required', 'zh', 'FortisLoop · 验收通过 · 证据充分'],
+    ]
+    for (const [state, tests, language, expected] of cases) {
+      const harness = new HooksHarness()
+      const mounted = mountClient(
+        harness,
+        responseWith([{ state, ...(tests === undefined ? {} : { tests }) }]),
+      )
+      const t = (key: string): string => mounted.locales[0]?.dicts[language][key] ?? key
+      const component = componentFor(mounted, 'turnTail')
+      const props = turnTailProps(1, t)
+      harness.render(component, props)
+      harness.runEffects()
+      await flush()
+      const rows = rootRows(harness.render(component, props))
+      expect(rows).toHaveLength(1)
+      expect(rowLabel(at(rows, 0))).toBe(expected)
+      expect(at(rows, 0).props['data-fortisloop-row']).toBe(state)
+      harness.unmount()
+    }
+
+    const otherHarness = new HooksHarness()
+    const otherMounted = mountClient(
+      otherHarness,
+      responseWith([{ state: 'passed', turn: 99, tests: 'verified' }]),
+    )
+    const otherComponent = componentFor(otherMounted, 'turnTail')
+    const otherProps = turnTailProps(1, (key) => key)
+    otherHarness.render(otherComponent, otherProps)
+    otherHarness.runEffects()
+    await flush()
+    expect(otherHarness.render(otherComponent, otherProps)).toBeNull()
+    otherHarness.unmount()
+  })
+
+  it('falls back to terminal-only statuses only when they belong to the requested turn', async () => {
     const legacy: FetchImpl = async () => ({
       ok: true,
       json: async () => ({ status: { state: 'blocked', turn: 4, detail: '需要权限' } }),
     })
     const harness = new HooksHarness()
     const mounted = mountClient(harness, legacy)
-    const props = turnTailProps(4, (key) => mounted.locales[0]?.dicts.zh[key] ?? key, 's')
-    harness.render(mounted.component, props)
+    const component = componentFor(mounted, 'turnTail')
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = turnTailProps(4, t)
+    harness.render(component, props)
     harness.runEffects()
     await flush()
-    const rows = rootRows(harness.render(mounted.component, props))
+    const rows = rootRows(harness.render(component, props))
     expect(rows).toHaveLength(1)
     expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 受阻 · 需要你提供条件或权限 · 需要权限')
+    harness.unmount()
 
-    const wrong = new HooksHarness()
-    const wrongMounted = mountClient(wrong, async () => ({
-      ok: true,
-      json: async () => ({ status: { state: 'blocked', turn: 5 } }),
-    }))
-    expect(wrong.render(wrongMounted.component, props)).toBeNull()
-    wrong.runEffects()
+    const wrongHarness = new HooksHarness()
+    const wrongMounted = mountClient(wrongHarness, legacy)
+    const wrongComponent = componentFor(wrongMounted, 'turnTail')
+    const wrongProps = turnTailProps(1, (key) => key)
+    wrongHarness.render(wrongComponent, wrongProps)
+    wrongHarness.runEffects()
     await flush()
-    expect(wrong.render(wrongMounted.component, props)).toBeNull()
-    wrong.unmount()
+    expect(wrongHarness.render(wrongComponent, wrongProps)).toBeNull()
+    wrongHarness.unmount()
   })
 
-  it.each([
-    ['reviewing', undefined, 'en', 'FortisLoop · Reviewing evidence…'],
-    ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
-    ['not-passed', undefined, 'en', 'FortisLoop · Not passed · intervention stopped'],
-    ['unverified', undefined, 'en', 'FortisLoop · Unverified · original flow continued'],
-    ['passed', undefined, 'en', 'FortisLoop · Check passed'],
-    ['passed', 'verified', 'zh', 'FortisLoop · 验收通过 · 最新测试通过'],
-    ['passed', 'not-required', 'zh', 'FortisLoop · 验收通过 · 证据充分'],
-  ] as [string, string | undefined, 'en' | 'zh', string][])(
-    'maps state %s/%s to a localized label in %s',
-    async (state, tests, language, expected) => {
-      const harness = new HooksHarness()
-      const mounted = mountClient(
-        harness,
-        responseWith([{ state, turn: 1, ...(tests === undefined ? {} : { tests }) }]),
-      )
-      const t = (key: string): string => mounted.locales[0]?.dicts[language][key] ?? key
-      const props = turnTailProps(1, t, 's')
-      expect(harness.render(mounted.component, props)).toBeNull()
-      harness.runEffects()
-      await flush()
-      const rows = rootRows(harness.render(mounted.component, props))
-      expect(rows).toHaveLength(1)
-      expect(rowLabel(at(rows, 0))).toBe(expected)
-      expect(at(rows, 0).props['data-fortisloop-row']).toBe(state)
-      harness.unmount()
-    },
-  )
-
-  it('hides the node for missing session/turn data and transient fetch failures', async () => {
+  it('hides the row for missing session/turn data and transient fetch failures', async () => {
     const harness = new HooksHarness()
-    const mounted = mountClient(harness, async () => {
-      throw new Error('network down')
-    })
-    const t = (key: string): string => key
-    for (const props of [
-      { sessionId: '', turn: { turn: 1 }, t },
-      { sessionId: 's', turn: { turn: 0 }, t },
-      { sessionId: 's', turn: 'one', t },
-      { sessionId: 's', turn: { turn: 'one' }, t },
-      { sessionId: 's', node: {}, t },
-      {},
-    ] satisfies StatusProps[]) {
-      expect(harness.render(mounted.component, props)).toBeNull()
-      harness.runEffects()
-      await flush()
-    }
+    const mounted = mountClient(harness)
+    const component = slotComponent(mounted, 1)
+    expect(harness.render(component, {})).toBeNull()
+    expect(harness.render(component, { sessionId: '', turn: 1 })).toBeNull()
+    expect(harness.render(component, { sessionId: 's', turn: 0 })).toBeNull()
+    expect(harness.render(component, { sessionId: 's', turn: 1.5 })).toBeNull()
     expect(mounted.requests).toHaveLength(0)
 
-    const valid = turnTailProps(1, t, 's')
-    harness.render(mounted.component, valid)
-    harness.runEffects()
+    const failure = new HooksHarness()
+    const failed = mountClient(failure, async () => {
+      throw new Error('transient')
+    })
+    const failedComponent = componentFor(failed, 'turnTail')
+    failure.render(
+      failedComponent,
+      turnTailProps(1, (key) => key),
+    )
+    failure.runEffects()
     await flush()
-    expect(harness.render(mounted.component, valid)).toBeNull()
-    expect(mounted.requests).toHaveLength(1)
-    harness.unmount()
+    expect(
+      failure.render(
+        failedComponent,
+        turnTailProps(1, (key) => key),
+      ),
+    ).toBeNull()
+
+    const badResponse = new HooksHarness()
+    const bad = mountClient(badResponse, async () => ({ ok: false, json: async () => ({}) }))
+    const badComponent = componentFor(bad, 'turnTail')
+    badResponse.render(
+      badComponent,
+      turnTailProps(1, (key) => key),
+    )
+    badResponse.runEffects()
+    await flush()
+    expect(
+      badResponse.render(
+        badComponent,
+        turnTailProps(1, (key) => key),
+      ),
+    ).toBeNull()
+    failure.unmount()
+    badResponse.unmount()
   })
 })

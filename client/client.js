@@ -2,11 +2,13 @@
  * DSH-FortisLoop in-reply status history.
  *
  * A browser plugin loaded by the DSH client module loader. It registers one
- * Conversation Definition that contributes a plain chat row to each turn, and
- * a keyed view for that row. While the turn is open the view polls the one
- * turn's small status history from the authenticated Host route; after the
- * turn closes it reads once. Every published transition stays as a muted row
- * in that reply, without an icon or any live-region semantics of its own.
+ * Conversation Definition per possible verification attempt and a keyed Chat
+ * view for each slot. A slot materializes at its attempt's stop boundary so
+ * native main-Agent repair steps can remain between verification rows. While
+ * open, the views poll the turn's small status history; a failed attempt's row
+ * updates in place to its failure prompt, and the last attempt's outcome is
+ * rendered by the turnTail entry rather than as an extra final row. The rows
+ * are muted, without an icon or any live-region semantics of their own.
  */
 
 window.__ModuleLoader__.load({
@@ -15,7 +17,12 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'fortisloop'
-    const NODE_KIND = 'fortisloop-status'
+    const NODE_KIND_PREFIX = 'fortisloop-status'
+    const MAX_REVIEW_SLOTS = 8
+    const REVIEW_SLOT_KINDS = Array.from(
+      { length: MAX_REVIEW_SLOTS },
+      (_, index) => `${NODE_KIND_PREFIX}-${index + 1}`,
+    )
     const STATUS_PATH = 'api/fortisloop.status'
     const POLL_MS = 800
     const ACTIVITY_KINDS = new Set([
@@ -34,6 +41,7 @@ window.__ModuleLoader__.load({
     const DICTIONARIES = {
       en: {
         reviewing: 'Reviewing evidence…',
+        revised: 'Check failed · repair requested',
         'passed.verified': 'Check passed · latest tests passed',
         'passed.not-required': 'Check passed · evidence supports completion',
         passed: 'Check passed',
@@ -55,6 +63,7 @@ window.__ModuleLoader__.load({
       },
       zh: {
         reviewing: '正在验收…',
+        revised: '验收未通过 · 已请求修复',
         'passed.verified': '验收通过 · 最新测试通过',
         'passed.not-required': '验收通过 · 证据充分',
         passed: '验收通过',
@@ -325,11 +334,20 @@ window.__ModuleLoader__.load({
         if (status.tests === 'not-required') return 'passed.not-required'
         return 'passed'
       }
-      if (status.state === 'reviewing') return status.state
+      if (status.state === 'reviewing' || status.state === 'revised') return status.state
       if (status.state === 'not-passed' || status.state === 'blocked' || status.state === 'unverified') {
         return status.state
       }
       return null
+    }
+
+    function statusText(status, t) {
+      const key = statusKey(status)
+      if (key === null) return null
+      const label = typeof t === 'function' ? t(key) : key
+      const detail =
+        typeof status.detail === 'string' && status.detail.length > 0 ? ` · ${status.detail}` : ''
+      return `FortisLoop · ${label}${detail}`
     }
 
     function statusUrl(sessionId, turn) {
@@ -393,67 +411,216 @@ window.__ModuleLoader__.load({
       return typeof turn === 'number' && Number.isSafeInteger(turn) ? turn : null
     }
 
-    /** One row context per turn; its anchor follows the latest turn event. */
-    const FORTISLOOP_STATUS_DEFINITION = {
-      kind: NODE_KIND,
-      target: 'chat',
-      match(event) {
-        if (event === null || typeof event !== 'object') return null
-        if (event.type === 'turn/start') {
-          const turn = event.data !== null && typeof event.data === 'object' ? event.data.turn : undefined
-          if (typeof turn !== 'number' || !Number.isSafeInteger(turn)) return null
-          return { id: String(turn), role: 'start' }
-        }
-        const turn = turnCoordinate(event)
-        return turn === null ? null : { id: String(turn), role: 'update' }
-      },
-      start(_context, match) {
-        return { turn: match.event.data.turn, lastSeq: match.event.seq, closed: false }
-      },
-      update(context, match) {
-        const event = match.event
-        const lastSeq = Math.max(event.seq, context.state.lastSeq)
-        const closed = context.state.closed || event.type === 'turn/end'
-        if (lastSeq === context.state.lastSeq && closed === context.state.closed) return context.state
-        return { ...context.state, lastSeq, closed }
-      },
-      buildViewNode(context) {
-        const state = context.state
-        if (state === undefined || context.start === undefined) return null
-        // Never withdraw a materialized node: the assembler rejects null after
-        // it previously built this key. A closed turn keeps the node registered
-        // as hidden; visible history then comes from the turnTail entry, and
-        // built-in lastContent/action logic stays anchored on the assistant.
-        return {
-          key: context.key,
-          kind: NODE_KIND,
-          id: context.id,
-          target: 'chat',
-          anchorSeq: state.lastSeq + 0.06,
-          location: context.start.location,
-          visibility: state.closed ? 'hidden' : 'visible',
-          // Native process rows (reasoning, tool calls) are folded into the
-          // Turn's process disclosure. This row is a peer of that disclosure,
-          // not one of its members, both while the turn is live and in the
-          // hidden closed-turn state.
-          groupTree: 'turn',
-          data: { turn: state.turn, closed: state.closed },
-        }
-      },
+    function isStopAssistantMessage(event) {
+      if (event === null || typeof event !== 'object' || event.type !== 'assistant/message') return false
+      const data = event.data
+      if (data === null || typeof data !== 'object') return false
+      const message = data.message
+      const content =
+        message !== null && typeof message === 'object' && Array.isArray(message.content)
+          ? message.content
+          : []
+      if (content.length === 0) return false
+      return !content.some(
+        (block) =>
+          block !== null &&
+          typeof block === 'object' &&
+          (block.type === 'tool-call' || block.type === 'tool_call'),
+      )
     }
+
+    const TERMINAL_STATES = new Set(['passed', 'not-passed', 'blocked', 'unverified'])
+
+    function validActivitiesOf(status) {
+      if (status === null || typeof status !== 'object' || !Array.isArray(status.activities)) return []
+      return status.activities.filter(
+        (activity) =>
+          activity !== null &&
+          typeof activity === 'object' &&
+          typeof activity.kind === 'string' &&
+          ACTIVITY_KINDS.has(activity.kind) &&
+          typeof activity.text === 'string' &&
+          activity.text.length > 0,
+      )
+    }
+
+    /**
+     * Resolve one reviewing entry to the attempt's current outcome: still
+     * reviewing, a failed attempt that requested a repair, or the terminal
+     * verification result. Scanning stops at the next reviewing entry so a
+     * later attempt's result never leaks onto an earlier row.
+     */
+    function outcomeFor(history, reviewIndex) {
+      if (!Array.isArray(history) || reviewIndex < 0 || reviewIndex >= history.length) return null
+      const review = history[reviewIndex]
+      if (review === null || typeof review !== 'object' || review.state !== 'reviewing') return null
+      const activities = validActivitiesOf(review)
+      let terminal
+      let repair
+      for (let index = reviewIndex + 1; index < history.length; index += 1) {
+        const next = history[index]
+        if (next === null || typeof next !== 'object') continue
+        if (next.state === 'reviewing') break
+        if (TERMINAL_STATES.has(next.state) && terminal === undefined) terminal = next
+        else if (next.state === 'remediating' && repair === undefined) repair = next
+      }
+      if (terminal !== undefined) return { status: terminal, activities, rowState: terminal.state }
+      if (repair !== undefined) {
+        return {
+          status: {
+            state: 'revised',
+            turn: review.turn,
+            ...(typeof repair.detail === 'string' && repair.detail.length > 0
+              ? { detail: repair.detail }
+              : {}),
+          },
+          activities,
+          rowState: 'revised',
+        }
+      }
+      return { status: review, activities, rowState: review.state }
+    }
+
+    function reviewIndexAt(history, slot) {
+      if (!Array.isArray(history)) return -1
+      let ordinal = 0
+      for (let index = 0; index < history.length; index += 1) {
+        const entry = history[index]
+        if (entry !== null && typeof entry === 'object' && entry.state === 'reviewing') {
+          ordinal += 1
+          if (ordinal === slot) return index
+        }
+      }
+      return -1
+    }
+
+    /** The turnTail shows the outcome of the turn's last verification attempt. */
+    function tailView(history) {
+      if (!Array.isArray(history) || history.length === 0) return null
+      let lastReviewIndex = -1
+      for (let index = 0; index < history.length; index += 1) {
+        const entry = history[index]
+        if (entry !== null && typeof entry === 'object' && entry.state === 'reviewing') {
+          lastReviewIndex = index
+        }
+      }
+      if (lastReviewIndex >= 0) return outcomeFor(history, lastReviewIndex)
+      for (let index = history.length - 1; index >= 0; index -= 1) {
+        const entry = history[index]
+        if (entry !== null && typeof entry === 'object' && statusKey(entry) !== null) {
+          return { status: entry, activities: validActivitiesOf(entry), rowState: entry.state }
+        }
+      }
+      return null
+    }
+
+    /**
+     * One inline slot per verification attempt. A slot's anchor is the
+     * step/end after that attempt's last main-Agent stop message, so native
+     * main-Agent repair process nodes after it stay between this row and the
+     * next verification row. The last slot stays hidden once the turn closes;
+     * the turnTail entry renders its updated outcome so native reply actions
+     * keep anchoring on the final assistant step.
+     */
+    function createReviewNodeDefinition(slot) {
+      const kind = REVIEW_SLOT_KINDS[slot - 1] ?? `${NODE_KIND_PREFIX}-${slot}`
+      return {
+        kind,
+        target: 'chat',
+        match(event) {
+          if (event === null || typeof event !== 'object') return null
+          if (event.type === 'turn/start') {
+            const turn = event.data !== null && typeof event.data === 'object' ? event.data.turn : undefined
+            if (typeof turn !== 'number' || !Number.isSafeInteger(turn)) return null
+            return { id: String(turn), role: 'start' }
+          }
+          const turn = turnCoordinate(event)
+          return turn === null ? null : { id: String(turn), role: 'update' }
+        },
+        start(_context, match) {
+          return {
+            turn: match.event.data.turn,
+            lastSeq: match.event.seq,
+            closed: false,
+            boundaries: 0,
+            pendingBoundary: false,
+            anchorSeq: undefined,
+          }
+        },
+        update(context, match) {
+          const event = match.event
+          const state = context.state
+          const lastSeq = Math.max(event.seq, state.lastSeq)
+          const closed = state.closed || event.type === 'turn/end'
+          let next = {
+            ...state,
+            lastSeq,
+            closed,
+          }
+          let changed = lastSeq !== state.lastSeq || closed !== state.closed
+          if (isStopAssistantMessage(event)) {
+            next = { ...next, pendingBoundary: true }
+            changed = true
+          } else if (event.type === 'step/end' && state.pendingBoundary) {
+            const boundaries = state.boundaries + 1
+            next = { ...next, pendingBoundary: false, boundaries }
+            if (boundaries === slot && next.anchorSeq === undefined) {
+              next = { ...next, anchorSeq: event.seq + 0.06 }
+            }
+            changed = true
+          }
+          return changed ? next : state
+        },
+        buildViewNode(context) {
+          const state = context.state
+          if (state === undefined || context.start === undefined || state.anchorSeq === undefined) {
+            return null
+          }
+          // Never withdraw a materialized slot: it stays visible closed unless
+          // it is the last attempt, whose outcome belongs to the turnTail row.
+          const lastAttemptClosed = state.closed && state.boundaries === slot
+          return {
+            key: context.key,
+            kind,
+            id: context.id,
+            target: 'chat',
+            anchorSeq: state.anchorSeq,
+            location: context.start.location,
+            visibility: lastAttemptClosed ? 'hidden' : 'visible',
+            groupTree: 'turn',
+            data: { turn: state.turn, closed: state.closed, slot },
+          }
+        },
+      }
+    }
+
+    const FORTISLOOP_STATUS_DEFINITIONS = REVIEW_SLOT_KINDS.map((_, index) =>
+      createReviewNodeDefinition(index + 1),
+    )
 
     function FortisLoopStatus(props) {
       const sessionId = props.sessionId
       const t = props.t
       const node = props.node
-      const data = node !== null && typeof node === 'object' ? node.data : undefined
+      const hasNode = node !== null && node !== undefined && typeof node === 'object'
+      const data = hasNode ? node.data : undefined
       const nodeTurn =
         data !== null && typeof data === 'object' && typeof data.turn === 'number' ? data.turn : undefined
+      const slot =
+        data !== null &&
+        typeof data === 'object' &&
+        typeof data.slot === 'number' &&
+        Number.isSafeInteger(data.slot) &&
+        data.slot >= 1 &&
+        data.slot <= MAX_REVIEW_SLOTS
+          ? data.slot
+          : undefined
       const turn = nodeTurn ?? turnNumberOf(props.turn)
       // A closed-turn entry comes from the turnTail slot rather than a live node.
-      const closed = data === undefined || data === null ? true : data.closed === true
+      const closed = hasNode ? data.closed === true : true
+      const inline = hasNode && slot !== undefined
       const [history, setHistory] = React.useState([])
-      const [expanded, setExpanded] = React.useState({})
+      const [expanded, setExpanded] = React.useState(false)
       const [expandedActivities, setExpandedActivities] = React.useState({})
 
       React.useEffect(() => {
@@ -499,127 +666,109 @@ window.__ModuleLoader__.load({
       }, [sessionId, turn, closed])
 
       if (!Array.isArray(history) || history.length === 0) return null
-      const rows = []
-      let lastVisibleState
-      for (let index = 0; index < history.length; index += 1) {
-        const status = history[index]
-        // Main-Agent repair steps stay in DSH's native process summary. The
-        // FortisLoop reply rows display only the independent verifier's
-        // reviewing groups and its terminal outcomes.
-        if (status.state === 'remediating') continue
-        const key = statusKey(status)
-        if (key === null) continue
-        lastVisibleState = status.state
-        const label = typeof t === 'function' ? t(key) : key
-        const detail =
-          typeof status.detail === 'string' && status.detail.length > 0 ? ` · ${status.detail}` : ''
-        const text = `FortisLoop · ${label}${detail}`
-        const activities = Array.isArray(status.activities)
-          ? status.activities.filter(
-              (activity) =>
-                activity !== null &&
-                typeof activity === 'object' &&
-                typeof activity.kind === 'string' &&
-                ACTIVITY_KINDS.has(activity.kind) &&
-                typeof activity.text === 'string' &&
-                activity.text.length > 0,
-            )
-          : []
-        if (activities.length === 0) {
-          rows.push(
-            h(
-              'div',
-              {
-                key: `${index}:${status.state}`,
-                'data-fortisloop-row': status.state,
-                title: text,
-                style: ROW_STYLE,
-              },
-              text,
-            ),
-          )
-          continue
-        }
-        const open = expanded[index] === true
+      if (hasNode && !inline) return null
+      let view = null
+      if (inline) {
+        const reviewIndex = reviewIndexAt(history, slot)
+        view = reviewIndex < 0 ? null : outcomeFor(history, reviewIndex)
+      } else {
+        view = tailView(history)
+      }
+      if (view === null) return null
+      if (closed && view.rowState === 'reviewing') return null
+      const text = statusText(view.status, t)
+      if (text === null) return null
+      const activities = view.activities
+      const open = expanded === true
+      let row
+      if (activities.length === 0) {
+        row = h(
+          'div',
+          {
+            key: 'row',
+            'data-fortisloop-row': view.rowState,
+            title: text,
+            style: ROW_STYLE,
+          },
+          text,
+        )
+      } else {
         const children = open
           ? h(
               'div',
               { key: 'children', style: CHILDREN_STYLE },
               ...activities.map((activity, childIndex) => {
-                const activityKey = `${index}:${childIndex}`
                 return renderActivity(
                   activity,
                   `${childIndex}:${activity.kind}`,
-                  expandedActivities[activityKey] === true,
+                  expandedActivities[childIndex] === true,
                   t,
                   () =>
                     setExpandedActivities((previous) => ({
                       ...previous,
-                      [activityKey]: !previous[activityKey],
+                      [childIndex]: !previous[childIndex],
                     })),
                 )
               }),
             )
           : null
-        rows.push(
+        row = h(
+          'div',
+          {
+            key: 'row',
+            'data-fortisloop-row': view.rowState,
+            'data-fortisloop-group': 'true',
+            style: GROUP_STYLE,
+          },
           h(
-            'div',
+            'button',
             {
-              key: `${index}:${status.state}`,
-              'data-fortisloop-row': status.state,
-              'data-fortisloop-group': 'true',
-              style: GROUP_STYLE,
+              type: 'button',
+              'aria-expanded': open,
+              'data-fortisloop-toggle': view.rowState,
+              title: text,
+              style: HEADER_STYLE,
+              onClick: () => setExpanded((previous) => !previous),
             },
             h(
-              'button',
-              {
-                type: 'button',
-                'aria-expanded': open,
-                'data-fortisloop-toggle': status.state,
-                title: text,
-                style: HEADER_STYLE,
-                onClick: () => setExpanded((previous) => ({ ...previous, [index]: !previous[index] })),
-              },
+              'span',
+              { key: 'chevron', 'aria-hidden': true, style: CHEVRON_BOX_STYLE },
               h(
-                'span',
-                { key: 'chevron', 'aria-hidden': true, style: CHEVRON_BOX_STYLE },
-                h(
-                  'svg',
-                  {
-                    viewBox: '0 0 16 16',
-                    width: '14',
-                    height: '14',
-                    fill: 'none',
-                    stroke: 'currentColor',
-                    strokeWidth: 1.4,
-                    'aria-hidden': true,
-                    focusable: 'false',
-                    style: {
-                      display: 'block',
-                      width: 'calc(14px + var(--dsh-content-font-delta, 0px))',
-                      height: 'calc(14px + var(--dsh-content-font-delta, 0px))',
-                      transform: open ? 'rotate(180deg)' : undefined,
-                    },
+                'svg',
+                {
+                  viewBox: '0 0 16 16',
+                  width: '14',
+                  height: '14',
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 1.4,
+                  'aria-hidden': true,
+                  focusable: 'false',
+                  style: {
+                    display: 'block',
+                    width: 'calc(14px + var(--dsh-content-font-delta, 0px))',
+                    height: 'calc(14px + var(--dsh-content-font-delta, 0px))',
+                    transform: open ? 'rotate(180deg)' : undefined,
                   },
-                  h('path', { d: 'M4 6l4 4 4-4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-                ),
+                },
+                h('path', { d: 'M4 6l4 4 4-4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
               ),
-              h('span', { key: 'label', style: LABEL_STYLE }, text),
             ),
-            children,
+            h('span', { key: 'label', style: LABEL_STYLE }, text),
           ),
+          children,
         )
       }
-      if (rows.length === 0) return null
       return h(
         'div',
         {
-          'data-fortisloop-status': lastVisibleState,
+          'data-fortisloop-status': view.rowState,
           'data-fortisloop-turn': turn,
+          ...(inline ? { 'data-fortisloop-slot': slot } : {}),
           style: ROWS_STYLE,
         },
         h('style', { key: 'style' }, ACTIVITY_CSS),
-        ...rows,
+        row,
       )
     }
 
@@ -627,17 +776,24 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'uiConversation'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'fortisloop: locale')
-        ctx.uiConversation.events.register(FORTISLOOP_STATUS_DEFINITION)
-        ctx.slots.inject('conversation.chat.node', () =>
-          ctx.slots.register(
-            {
-              name: 'conversation.chat.node',
-              key: NODE_KIND,
-              locale: NS,
-            },
-            FortisLoopStatus,
-          ),
-        )
+        for (const definition of FORTISLOOP_STATUS_DEFINITIONS) {
+          ctx.uiConversation.events.register(definition)
+        }
+        ctx.slots.inject('conversation.chat.node', () => {
+          const disposers = REVIEW_SLOT_KINDS.map((kind) =>
+            ctx.slots.register(
+              {
+                name: 'conversation.chat.node',
+                key: kind,
+                locale: NS,
+              },
+              FortisLoopStatus,
+            ),
+          )
+          return () => {
+            for (const dispose of disposers) dispose()
+          }
+        })
         ctx.slots.inject('conversation.chat.turnTail', () =>
           ctx.slots.register(
             {

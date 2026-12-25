@@ -248,9 +248,14 @@ describe('documentation contract', () => {
     ).not.toEqual([])
     expect(
       findStaleStatusPhrases(
-        'a live node polls every 800 ms and the closed turn uses conversation.chat.turnTail; groupTree: turn',
+        'fortisloop-status-1 through fortisloop-status-8 anchor at step/end; revised shows the failed attempt; groupTree: turn',
       ),
     ).toEqual([])
+    expect(
+      findStaleStatusPhrases(
+        'anchorSeq = lastSeq + 0.06; anchored after the latest turn event; the live custom FortisLoop Chat node; while the turn node is open; the same retained history; the tail entry renders the same component in closed mode; every published history row for the turn',
+      ),
+    ).not.toEqual([])
     expect(
       findStaleStatusPhrases(
         'Remediating · gaps sent to the agent; 正在修复 · 已请求补充证据; including the live `reviewing` and `remediating` rows; 包括实时的 `reviewing` 与 `remediating` 行',
@@ -312,6 +317,21 @@ describe('documentation contract', () => {
       expect(enReadme, token).toContain(token)
       expect(zhReadme, token).toContain(token)
     }
+    for (const token of [
+      'fortisloop-status-1',
+      'fortisloop-status-8',
+      'MAX_REVIEW_SLOTS = 8',
+      'step/end',
+      'boundaries',
+      'revised',
+      'Check failed · repair requested',
+      '验收未通过 · 已请求修复',
+      'data-fortisloop-slot',
+      'tailView',
+    ]) {
+      expect(enReadme, token).toContain(token)
+      expect(zhReadme, token).toContain(token)
+    }
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
 
@@ -349,6 +369,20 @@ describe('documentation contract', () => {
       expect(text, file).toContain('FortisLoop independent verification')
       expect(text, file).toContain('data-fortisloop-status')
       expect(text, file).toContain('reviewing')
+      for (const token of [
+        'fortisloop-status-1',
+        'fortisloop-status-8',
+        'MAX_REVIEW_SLOTS = 8',
+        'step/end',
+        'boundaries',
+        'revised',
+        'Check failed · repair requested',
+        '验收未通过 · 已请求修复',
+        'data-fortisloop-slot',
+        'tailView',
+      ]) {
+        expect(text, file).toContain(token)
+      }
       expect(text, file).not.toContain('正在补救')
     }
     for (const file of ['docs/architecture.md', 'docs/architecture.zh-CN.md']) {
@@ -360,13 +394,13 @@ describe('documentation contract', () => {
       expect(text, file).toContain('session/event')
       expect(text, file).toContain('snapshotEvents()')
     }
-    expect(read('docs/architecture.md')).toContain('only verification-agent rows')
+    expect(read('docs/architecture.md')).toContain('only verification-agent work')
     expect(read('docs/architecture.md')).toContain('Turn-level')
     expect(read('docs/architecture.md')).toContain('Internal only (not rendered)')
-    expect(read('docs/usage.md')).toContain('only verification-agent rows')
+    expect(read('docs/usage.md')).toContain('only verification-agent work')
     expect(read('docs/usage.md')).toContain('Turn-level')
     expect(read('docs/usage.md')).toContain('Internal only (not rendered)')
-    expect(read('docs/architecture.zh-CN.md')).toContain('只渲染验收子 Agent')
+    expect(read('docs/architecture.zh-CN.md')).toContain('只显示验收子 Agent')
     expect(read('docs/architecture.zh-CN.md')).toContain('Turn 级')
     expect(read('docs/architecture.zh-CN.md')).toContain('仅内部（不渲染）')
     expect(read('docs/usage.zh-CN.md')).toContain('只显示验收子 Agent')
@@ -389,6 +423,20 @@ describe('documentation contract', () => {
       expect(text, file).toContain("groupTree: 'turn'")
       expect(text, file).toContain('正在分析请求')
       expect(text, file).toContain('FortisLoop independent verification')
+      for (const token of [
+        'fortisloop-status-1',
+        'fortisloop-status-8',
+        'MAX_REVIEW_SLOTS = 8',
+        'step/end',
+        'boundaries',
+        'revised',
+        'Check failed · repair requested',
+        '验收未通过 · 已请求修复',
+        'data-fortisloop-slot',
+        'tailView',
+      ]) {
+        expect(text, file).toContain(token)
+      }
     }
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md']) {
       const text = read(file)
@@ -415,6 +463,20 @@ describe('documentation contract', () => {
       expect(text, file).toContain('FortisLoop independent verification')
       expect(text, file).toContain('reviewing')
       expect(text, file).toContain('remediating')
+      for (const token of [
+        'fortisloop-status-1',
+        'fortisloop-status-8',
+        'MAX_REVIEW_SLOTS = 8',
+        'step/end',
+        'boundaries',
+        'revised',
+        'Check failed · repair requested',
+        '验收未通过 · 已请求修复',
+        'data-fortisloop-slot',
+        'tailView',
+      ]) {
+        expect(text, file).toContain(token)
+      }
     }
     for (const file of ['docs/usage.zh-CN.md', 'docs/architecture.zh-CN.md', 'docs/DETAIL.zh-CN.md']) {
       expect(read(file), file).toContain('修复')

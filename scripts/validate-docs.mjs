@@ -72,11 +72,11 @@ const STALE_BUDGET_FILES = [
 ]
 
 /**
- * UI wording from the superseded footer-only design. The current surface is
- * hybrid: a live custom Chat node polls every 800 ms while a turn is open; at
- * turn/end that node is hidden and the built-in turnTail entry renders the
- * retained history once. The Chinese UI says 修复 rather than 补救. CHANGELOG
- * files are release-owned and are intentionally not scanned here.
+ * UI wording from superseded single-node designs. The current surface has up
+ * to eight chronological per-attempt Chat slot nodes; only the closing last
+ * attempt slot is hidden, and the turnTail entry renders just that last
+ * attempt's outcome. The Chinese UI says 修复 rather than 补救. CHANGELOG files
+ * are release-owned and are intentionally not scanned here.
  */
 export const STALE_STATUS_PATTERNS = [
   /conversation\.composer\.dock/i,
@@ -98,7 +98,6 @@ export const STALE_STATUS_PATTERNS = [
   /fetched once when that reply renders/i,
   /reads? once when (?:the|that) (?:row|reply) (?:mounts|renders)/i,
   /does not refresh repeatedly/i,
-  /terminal[- ]only/i,
   /completed[- ]turn row/i,
   /not shown live/i,
   /no live (?:node|row|status|refresh)/i,
@@ -117,6 +116,30 @@ export const STALE_STATUS_PATTERNS = [
   /including the transient reviewing and remediating rows/i,
   /包括实时的 `reviewing` 与 `remediating` 行/,
   /每个已发布行——包括瞬态的正在验收与正在修复行/,
+  /anchorSeq = lastSeq \+ 0\.06/i,
+  /anchored after the latest turn event/i,
+  /位于最新轮次事件之后/,
+  /Conversation event definition of kind `fortisloop-status`/i,
+  /节点类型为 `fortisloop-status`/,
+  /When the turn closes, `buildViewNode` keeps the same key, id, location, and anchor/i,
+  /轮次关闭时 `buildViewNode` 保持相同 key、id、location、anchor/i,
+  /same retained(?: top-level)? history/i,
+  /renders the same retained/i,
+  /renders the same retained history for that closed turn/i,
+  /tail entry renders the same component in closed mode/i,
+  /尾部条目以关闭模式渲染同一组件/,
+  /keeps the full history/i,
+  /保留完整历史与最终结果/,
+  /same retained top-level history/i,
+  /相同的顶层行与最终结果/,
+  /same retained top-level verification history/i,
+  /保留的顶层验收历史/,
+  /a live custom FortisLoop Chat node/i,
+  /实时自定义 FortisLoop Chat 节点/,
+  /While the turn node is open/i,
+  /只要实时轮次节点仍打开/,
+  /Every published history row for the turn/i,
+  /该轮所有已发布历史记录按从旧到新/,
 ]
 
 const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
@@ -241,6 +264,16 @@ const README_CONTRACT = {
       "groupTree: 'turn'",
       '正在分析请求',
       'FortisLoop independent verification',
+      'fortisloop-status-1',
+      'fortisloop-status-8',
+      'MAX_REVIEW_SLOTS = 8',
+      'step/end',
+      'boundaries',
+      'revised',
+      'Check failed · repair requested',
+      '验收未通过 · 已请求修复',
+      'data-fortisloop-slot',
+      'tailView',
     ],
   },
   'README.zh-CN.md': {
@@ -280,6 +313,16 @@ const README_CONTRACT = {
       "groupTree: 'turn'",
       '正在分析请求',
       'FortisLoop independent verification',
+      'fortisloop-status-1',
+      'fortisloop-status-8',
+      'MAX_REVIEW_SLOTS = 8',
+      'step/end',
+      'boundaries',
+      'revised',
+      'Check failed · repair requested',
+      '验收未通过 · 已请求修复',
+      'data-fortisloop-slot',
+      'tailView',
     ],
   },
 }
@@ -850,6 +893,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'FortisLoop independent verification',
     'reviewing',
     'remediating',
+    'fortisloop-status-1',
+    'fortisloop-status-8',
+    'MAX_REVIEW_SLOTS = 8',
+    'step/end',
+    'boundaries',
+    'revised',
+    'Check failed · repair requested',
+    '验收未通过 · 已请求修复',
+    'data-fortisloop-slot',
+    'tailView',
     '@deepseek-ai/dsh-client-ui-chat',
     'fortisloop-status',
   ]) {
@@ -903,6 +956,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'FortisLoop independent verification',
     'data-fortisloop-status',
     'reviewing',
+    'fortisloop-status-1',
+    'fortisloop-status-8',
+    'MAX_REVIEW_SLOTS = 8',
+    'step/end',
+    'boundaries',
+    'revised',
+    'Check failed · repair requested',
+    '验收未通过 · 已请求修复',
+    'data-fortisloop-slot',
+    'tailView',
     '200',
     'detail',
     'FortisLoop',
@@ -959,6 +1022,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'FortisLoop independent verification',
     'data-fortisloop-status',
     'reviewing',
+    'fortisloop-status-1',
+    'fortisloop-status-8',
+    'MAX_REVIEW_SLOTS = 8',
+    'step/end',
+    'boundaries',
+    'revised',
+    'Check failed · repair requested',
+    '验收未通过 · 已请求修复',
+    'data-fortisloop-slot',
+    'tailView',
   ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
@@ -972,7 +1045,7 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
       issue(issues, `docs/architecture.zh-CN.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
-    'only verification-agent rows',
+    'only verification-agent work',
     'Internal only (not rendered)',
     "groupTree: 'turn'",
     '正在分析请求',
@@ -992,7 +1065,7 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     if (!zhUsage.includes(token)) issue(issues, `docs/usage.zh-CN.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
-    '只渲染验收子 Agent',
+    '只显示验收子 Agent',
     "groupTree: 'turn'",
     '正在分析请求',
     'Turn 级',
