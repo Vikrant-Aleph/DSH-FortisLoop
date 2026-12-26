@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+﻿import { describe, expect, it } from 'vitest'
 import { DEFAULT_ENABLED, resolveConfig } from '../../src/core/config.js'
 
 describe('resolveConfig', () => {

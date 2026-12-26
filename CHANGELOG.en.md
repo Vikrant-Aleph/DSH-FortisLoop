@@ -1,18 +1,32 @@
 # Changelog
 
-All notable changes to DSH-FortisLoop are documented in this file. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and release versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Release notes for a version are extracted
-from the matching `## [<version>]` sections of this file and `CHANGELOG.md`.
+English | [Chinese](CHANGELOG.md)
+
+`Unreleased` describes changes not yet shipped. If you installed the GitHub prerelease, see the dated entry below or [check your package source](docs/usage.en.md#compatibility).
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The release script extracts matching version sections from both changelogs.
 
 ## [Unreleased]
 
+No unreleased changes.
+
+## [0.1.0-beta.2] - 2026-12-27
+
 ### Changed
 
-- DSH compatibility range widened after the published `v0.1.0-beta.1` release: `engines.dsh` is now `^0.3.0-alpha.1 || 0.4.0-alpha.1` (minimum verified version `0.3.0-alpha.1`; the host suite passed 6/6 on `0.3.0-alpha.1`, `0.3.0-rc.1`, `0.3.0-rc.5`, and `0.4.0-alpha.1`). Node `^24.22.3 || >=26.13.1` is unchanged. The published `v0.1.0-beta.1` release still carries `engines.dsh: 0.3.0-rc.5` and does not include this compatibility refresh.
-- Brand and package metadata: the project and package icon is replaced with the new 560×560 DSH-FortisLoop SVG; the npm package description and GitHub repository description are bilingual.
-- Documentation: the default documentation is Chinese (`README.md`, `docs/usage.md`, `docs/architecture.md`, `docs/DETAIL.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`), with English translations in the corresponding `.en.md` files; all English documentation contains no Han characters. The bilingual project introduction lives in the repository and npm descriptions (the Chinese README is Chinese-only).
-- Verification no longer has a plugin-imposed timeout, so long-running verification is allowed to finish; cancellation, session disposal, new user input, and plugin unload still end it. The `timeoutMs` configuration option (and its former 120-second default) and the `timeout` unverified code were removed.
+- DSH compatibility range widened to `^0.3.0-alpha.1 || 0.4.0-alpha.1`. Node.js remains `^24.22.3 || >=26.13.1`. The published `v0.1.0-beta.1` supports only `0.3.0-rc.5` and does not include this compatibility refresh. The current host suite has 7 tests (7/7 passed on `0.3.0-rc.5`). Checks on `0.3.0-alpha.1`, `0.3.0-rc.1`, and `0.4.0-alpha.1` used earlier builds.
+- Each review uses a fixed system prompt and a single tool-less direct model request through DSH's shared LLM service. The reviewer no longer starts a subagent or inherits its preset and tools.
+- Active bundles default to `enabled: true`. The limits are now two reviews per task (initial check and recheck) and one automatic remediation feedback message, counted per turn. Clarification does not use the repair allowance. There is no plugin-imposed timeout or deadline. The legacy `timeoutMs` setting is ignored.
+
+### Review and feedback
+
+- The JSON response has five fields: `verdict`, `summary`, `evidence`, `issues`, and `clarifications`. Verdicts are `PASS`, `INCOMPLETE`, `UNVERIFIED`, `NEEDS_CLARIFICATION`, and `BLOCKED`. Blocked results explain the obstacle and how to remove it. Plugin-side `ERROR` covers request, response validation, and feedback delivery failures separately.
+- A review can retain earlier tool records, applicable tests, and answer text for the same task. It can read files named by change tools, apply redaction and length limits, and mark excerpts `truncated`. When tests are required, results before the last recognized change no longer count. The test gate turns `PASS` into `UNVERIFIED` if usable passing evidence is missing, or into `INCOMPLETE` if the latest test failed.
+- Only gaps, missing evidence, and clarification requests trigger `<fortisloop-verification>` feedback. It carries `Status` and `Attempt` with numbered findings and suggested actions or questions and options. Clarification asks once and waits for the user. The host pending-question signal is respected. Question deduplication and prior answers carry across turns of the same task. A recognized new request clears old clarification state.
+
+### Package and documentation
+
+- The project and package now use a 560×560 SVG icon and bilingual descriptions. Simplified Chinese is the default for documentation, with English translations in `.en.md` files. The README and guides now follow installation, usage, troubleshooting, and development tasks.
 
 ## [0.1.0-beta.1] - 2026-12-26
 

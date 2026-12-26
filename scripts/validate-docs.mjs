@@ -14,20 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extractMermaidBlocks } from './render-diagrams.mjs'
 import { validateSvg } from './verify-pack.mjs'
 
-export const DOC_FILES = [
-  'README.en.md',
-  'README.md',
-  'docs/architecture.en.md',
-  'docs/architecture.md',
-  'docs/usage.en.md',
-  'docs/usage.md',
-  'docs/DETAIL.en.md',
-  'docs/DETAIL.md',
-  'CONTRIBUTING.en.md',
-  'CONTRIBUTING.md',
-]
-
-export const BILINGUAL_PAIRS = [
+const CURRENT_GUIDES = [
   ['README.en.md', 'README.md'],
   ['docs/architecture.en.md', 'docs/architecture.md'],
   ['docs/usage.en.md', 'docs/usage.md'],
@@ -35,50 +22,36 @@ export const BILINGUAL_PAIRS = [
   ['docs/DETAIL.en.md', 'docs/DETAIL.md'],
 ]
 
-export const ENGLISH_DOC_FILES = [
-  'README.en.md',
-  'CONTRIBUTING.en.md',
-  'docs/usage.en.md',
-  'docs/architecture.en.md',
-  'docs/DETAIL.en.md',
-  'CHANGELOG.en.md',
+// Only current guides are subject to retired terminology checks. Changelogs
+// and comparisons deliberately quote historical states and budgets.
+export const DOC_FILES = CURRENT_GUIDES.flat()
+export const BILINGUAL_PAIRS = [
+  ...CURRENT_GUIDES,
+  ['CHANGELOG.en.md', 'CHANGELOG.md'],
+  ['eval/offline/README.en.md', 'eval/offline/README.md'],
+  ['eval/offline/RESULTS.en.md', 'eval/offline/RESULTS.md'],
 ]
+const ALL_DOC_FILES = BILINGUAL_PAIRS.flat()
+export const ENGLISH_DOC_FILES = BILINGUAL_PAIRS.map(([english]) => english)
 
 /**
- * Language from the superseded single-remediation design. The budget is now
- * eight verification requests and seven steer messages per turn; docs must not
- * keep describing the older cap. These are intentionally specific phrases so
- * legitimate prose such as "one steering message per round" is not flagged.
+ * Reject retired budgets in current user guides. Historical release notes and
+ * the offline comparison must still be able to describe the old limits.
  */
 export const STALE_BUDGET_PATTERNS = [
-  /at most two verification requests/i,
-  /max 2 verification/i,
-  /max 2 reviews?/i,
-  /at most two reviews/i,
-  /one chance/i,
-  /only once/i,
-  /one remediation chance/i,
-  /one steering opportunity/i,
-  /at most one recheck/i,
-  /two[- ]reviews?/i,
-  /two verification requests/i,
-  /仅一次/,
-  /最多两次/,
-  /一次补救机会/,
-  /唯一一次/,
-  /一次机会/,
-  /两次验收/,
-  /复验一次/,
-  /只补救一次/,
+  /up to eight\b/i,
+  /eight (?:verifier |verification )?(?:runs?|reviews?|rounds?|attempts?|checks?)/i,
+  /eighth? (?:verifier |verification )?(?:run|review|round|attempt|check)/i,
+  /最多\s*(?:八|8)\s*次(?:验收|核对)?/,
+  /(?:八|8)\s*次(?:验收|核对)/,
+  /第\s*(?:八|8)\s*(?:轮|次)/,
+  /seven (?:steers|steering messages|feedback messages)/i,
+  /7\s*(?:steers|steering messages|feedback messages)/i,
+  /(?:七|7)\s*条(?:引导|反馈)/,
+  /(?:only|at most) one (?:review|verification)|仅一次验收|最多一次验收/i,
 ]
 
-const STALE_BUDGET_FILES = [
-  ...DOC_FILES,
-  'CHANGELOG.en.md',
-  'CHANGELOG.md',
-  'locale/en.json',
-  'locale/zh.json',
-]
+const STALE_BUDGET_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /**
  * UI wording from superseded single-node designs. The current surface has up
@@ -89,153 +62,98 @@ const STALE_BUDGET_FILES = [
  */
 export const STALE_STATUS_PATTERNS = [
   /conversation\.composer\.dock/i,
-  /\bcomposer\b/i,
   /\bstatus strip\b/i,
-  /below[- ]the[- ]composer/i,
-  /below[- ]composer/i,
-  /输入区下方/,
   /状态条/,
   /every 2 seconds/i,
   /每 2 秒/,
   /正在补救/,
   /补救/,
-  /no\s+`?turnTail`?/i,
-  /不存在\s*`?turnTail`?/,
-  /没有\s*`?turnTail`?/,
-  /no (?:separate )?footer/i,
-  /没有页脚/,
-  /fetched once when that reply renders/i,
-  /reads? once when (?:the|that) (?:row|reply) (?:mounts|renders)/i,
-  /does not refresh repeatedly/i,
-  /completed[- ]turn row/i,
-  /not shown live/i,
-  /no live (?:node|row|status|refresh)/i,
-  /仅显示终态/,
-  /不实时显示/,
-  /只在.*回复渲染时获取一次/,
-  /不持续刷新/,
-  /不会持续刷新/,
-  /只在轮次结束后/,
-  /Why is there no status strip\?/i,
-  /为什么没有看到状态条？/,
   /Remediating · gaps sent to the agent/i,
   /正在修复 · 已请求补充证据/,
   /including the live `reviewing` and `remediating` rows/i,
-  /including `reviewing` and `remediating` entries/i,
-  /including the transient reviewing and remediating rows/i,
   /包括实时的 `reviewing` 与 `remediating` 行/,
-  /每个已发布行——包括瞬态的正在验收与正在修复行/,
+  /not-passed/i,
+  /Not passed · intervention stopped/i,
+  /未通过 · 已停止干预/,
+  /remediating/i,
+  /revised/i,
+  /Check failed · repair requested/i,
+  /验收未通过 · 已请求修复/,
+  /Unverified · original flow continues/i,
+  /未验证 · 已放行原流程/,
+  /Check passed · latest tests passed/i,
+  /验收通过 · 最新测试通过/i,
+  /Check passed · evidence supports completion/i,
+  /验收通过 · 证据充分/i,
+  /已停止干预/,
+  /Why is there no status strip\?/i,
+  /为什么没有看到状态条？/,
   /anchorSeq = lastSeq \+ 0\.06/i,
   /anchored after the latest turn event/i,
   /位于最新轮次事件之后/,
   /Conversation event definition of kind `fortisloop-status`/i,
   /节点类型为 `fortisloop-status`/,
-  /When the turn closes, `buildViewNode` keeps the same key, id, location, and anchor/i,
-  /轮次关闭时 `buildViewNode` 保持相同 key、id、location、anchor/i,
   /same retained(?: top-level)? history/i,
-  /renders the same retained/i,
-  /renders the same retained history for that closed turn/i,
-  /tail entry renders the same component in closed mode/i,
   /尾部条目以关闭模式渲染同一组件/,
-  /keeps the full history/i,
   /保留完整历史与最终结果/,
-  /same retained top-level history/i,
-  /相同的顶层行与最终结果/,
-  /same retained top-level verification history/i,
-  /保留的顶层验收历史/,
-  /a live custom FortisLoop Chat node/i,
   /实时自定义 FortisLoop Chat 节点/,
-  /While the turn node is open/i,
-  /只要实时轮次节点仍打开/,
-  /Every published history row for the turn/i,
-  /该轮所有已发布历史记录按从旧到新/,
 ]
 
 const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /**
- * Old verifier wiring: a direct tool-less LLM stream on the parent session.
- * The current Host path starts a fresh verifier subagent through the optional
- * `subagents` service (`spawn` provider) and has no hidden fallback.
+ * Retired subagent wiring and timeouts. The Host now uses a separate,
+ * tool-less request through the shared LLM service.
  */
 export const STALE_VERIFIER_PATTERNS = [
-  /ctx\.llm\.stream/i,
-  /\btemperature\s*[:=]?\s*0\b/i,
-  /\bmaxTokens\b/,
-  /\b(?:1,024|1024)\b/,
-  /\b16,000\b/,
-  /purpose\s*[:=]\s*['"]?fortisloop-review/i,
-  /\bno tools\b/i,
-  /tool-less (?:model )?(?:request|reviewer)/i,
-  /\b15 seconds?\b/i,
-  /15 秒/,
-  /\b15000\b/,
-  /20 seconds for each verification request/i,
+  /verifier subagent/i,
+  /verification subagent/i,
+  /验收子 ?Agent/,
+  /FortisLoop independent verification/,
+  /startActivation/,
+  /getProvider\(['"]spawn['"]\)/,
+  /\`subagents\`/,
+  /\`spawn\` (?:provider|提供方)/i,
+  /(?:subagents|spawn) (?:service|provider)/i,
+  /read-only (?:inspection|verifier|subagent)/i,
+  /只读(?:查看|验收|子 ?Agent)/,
+  /timeoutMs[^\n]{0,20}15000|15000[^\n]{0,20}timeoutMs/i,
+  /(?:默认|default)[^\n]{0,40}(?:超时|timeout)[^\n]{0,30}(?:15\s*秒|15 seconds|15,?000|15000)/i,
+  /验收运行到完成或失败.*(?:或被取消|不被取消)/,
+  /\b(?:5|6)\s*\/\s*(?:5|6)\b/,
+  /宿主集成测试[（(]\s*5\s*\/\s*5\s*[）)]|Host integration suite\s*\(5\/5\)/,
+  /五项宿主|5\s*项宿主|五项.*宿主.*测试|five[- ]test Host integration|five host integration/i,
 ]
 
 /**
- * Retired flat-summary activity wording. Activity rows are now expandable
- * disclosures: the summary is capped at 240 characters and the authenticated
- * owner UI may reveal bounded, redacted reasoning or tool input/output
- * excerpts. Raw full tool output is still never sent as a whole, but saying
- * that no tool output is disclosed at all is now wrong.
+ * Retired verifier-child activity claims. The current Host sends a tool-less
+ * request and collects no verifier activities; the legacy client renderer is
+ * retained only for old data and must not be advertised.
  */
 export const STALE_ACTIVITY_PATTERNS = [
-  /at most 180 characters?/i,
-  /180[- ]character/i,
-  /180\s*(?:characters?|字符)/i,
-  /最多\s*180\s*字符/,
-  /compact, redacted, single-line excerpts/i,
-  /redacted, single-line excerpts/i,
-  /never include full tool output/i,
-  /no full tool output/i,
-  /不含完整工具输出/,
-  /raw tool output, prompts, and final assistant prose are not rows/i,
-  /原始工具输出、提示词与最终助手正文都不是活动行/,
-  /activity text is redacted, one-line/i,
-  /活动文本经过脱敏、单行/,
-  /never (?:contain|include) activities,\s*raw prompts/i,
-  /contains? no activities,\s*raw prompts/i,
-  /they contain no activities,\s*raw prompts/i,
-  /activities and history are not in the log line/i,
-  /活动与历史不在日志行中/,
-  /绝不含活动、原始提示/,
-  /不含活动、原始提示/,
-  /only `reviewing` and `remediating` history entries may carry/i,
-  /activity rows exist only on `reviewing` and `remediating` history entries/i,
-  /活动行只出现在 `reviewing` 与 `remediating` 历史记录/,
-  /只有 `reviewing` 与 `remediating` 历史记录可能携带/,
-  /reviewing or repair group/i,
-  /repair group/i,
-  /修复组/,
-  /repair activities/i,
-  /修复活动/,
-  /repair children/i,
-  /repairCollectors/i,
-  /reportRepair/i,
-  /repair collector/i,
-  /修复活动采集器/,
-  /both the verifier child's real session events and the main Agent's repair events use this collector/i,
-  /main-Agent repair events use this collector/i,
-  /主 Agent 的修复事件都使用这个采集器/,
-  /after a steer, the Host captures the main Agent/i,
-  /引导后，Host 采集主 Agent/,
-  /native DSH process summaries may duplicate them/i,
-  /原生 DSH 过程摘要也可能显示这些动作/,
+  /verifier[- ]child activities?/i,
+  /captures? (?:the )?verifier-child activities/i,
+  /验收子 Agent 的?活动/,
+  /验收子 Agent.*活动行/,
+  /可展开的?验收子 Agent 活动/,
+  /活动提取|activity extraction/,
+  /fl-act-\*/,
+  /240\s*字符|at most 240 characters/i,
+  /可展开的活动子行|expandable activity rows/i,
 ]
 
 /**
- * Retired pre-release wording from before the first GitHub prerelease. The
- * repository and the v0.1.0-beta.1 GitHub prerelease now exist; npm publication
- * is still not part of the process. Patterns stay specific so legitimate
- * phrases such as "not on npm" are allowed.
+ * Retired pre-release wording from before the first GitHub prerelease. Published
+ * prereleases and their historical requirements are part of the docs; npm
+ * publication is still not part of the process. Patterns stay specific so
+ * legitimate phrases such as "not on npm" are allowed.
  */
 export const STALE_RELEASE_PATTERNS = [
   /has not been released to npm or as a GitHub Release/i,
   /尚未发布到 npm 或 GitHub Release/,
   /there is no registry or hosted-release install source yet/i,
   /没有 npm 仓库或托管 Release/,
-  /DSH-FortisLoop v0\.1\.0(?!-beta\.1)/,
+  /DSH-FortisLoop v0\.1\.0(?!-)/,
   /dsh-fortisloop-0\.1\.0\.tgz/,
   /First-release steps \(v0\.1\.0\)/i,
   /首次发布步骤（v0\.1\.0）/,
@@ -263,15 +181,15 @@ export const STALE_RELEASE_PATTERNS = [
 ]
 
 export const EN_INTRO =
-  "DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent."
+  'Before the main Agent finishes a turn, FortisLoop independently checks your request against the available evidence. If you asked for regression tests and the Agent changed code after running them, the earlier results no longer count.'
 export const ZH_INTRO =
-  'DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对你的要求和执行证据。安装后默认开启。比如你要求运行回归测试，主 Agent 却只改了代码，FortisLoop 会指出缺少的测试记录并把缺口交还给主 Agent；每轮最多八次验收，每次修复后都会在预算内复验。'
-export const EN_TAGLINE = 'A stronger, more dependable Agent Loop.'
-export const ZH_TAGLINE = '为 DeepSeek Harness 打造更强健、更可靠的 Agent 循环。'
+  '主 Agent 准备结束一轮任务时，FortisLoop 会独立核对你的要求和执行记录。比如，你要求运行回归测试，Agent 跑完测试后又改了代码。此时，之前的通过记录不能证明最后一次修改也通过了测试。'
+export const EN_TAGLINE = 'An independent completion check for DeepSeek Harness.'
+export const ZH_TAGLINE = '在 DeepSeek Harness 结束任务前，独立检查交付结果。'
 export const EN_DESCRIPTION =
-  'Independent completion checks for DeepSeek Harness, with gap feedback and rechecks within a per-turn budget of up to eight verification rounds.'
+  'Independent, evidence-based completion checks for DeepSeek Harness, with five business verdicts, gap feedback, clarification, and bounded rechecks.'
 export const ZH_DESCRIPTION =
-  '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，在每轮最多八次验收的预算内反馈缺口并复验。'
+  '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，给出五种证据驱动的业务结论，并在有限预算内反馈缺口、请求澄清与复验。'
 
 const README_CONTRACT = {
   'README.en.md': {
@@ -294,12 +212,13 @@ const README_CONTRACT = {
     switchLink: '[Chinese](README.md)',
     statusQuestion: 'Where is the FortisLoop status shown?',
     statusRowTokens: [
-      'Check failed · repair requested',
-      'Check passed · latest tests passed',
-      'Check passed · evidence supports completion',
-      'Not passed · intervention stopped',
-      'Unverified · original flow continues',
-      'FortisLoop independent verification',
+      'Reviewing evidence…',
+      'Check passed',
+      'Incomplete · gaps remain',
+      'Unverified · evidence is insufficient',
+      'Needs clarification · waiting for your answer',
+      'Blocked · needs your input or permission',
+      'Independent verification did not complete',
     ],
   },
   'README.md': {
@@ -322,12 +241,13 @@ const README_CONTRACT = {
     switchLink: '[English](README.en.md)',
     statusQuestion: '在哪里看到 FortisLoop 状态？',
     statusRowTokens: [
-      '验收未通过 · 已请求修复',
-      '验收通过 · 最新测试通过',
-      '验收通过 · 证据充分',
-      '未通过 · 已停止干预',
-      '未验证 · 已放行原流程',
-      'FortisLoop independent verification',
+      '正在验收…',
+      '验收通过',
+      '仍有遗漏 · 需要修复',
+      '未验证 · 证据不足',
+      '需要澄清 · 等待你的回答',
+      '受阻 · 需要你提供条件或权限',
+      '独立验收未完成',
     ],
   },
 }
@@ -347,13 +267,14 @@ const FIGURE_LABELS = {
       'Not eligible · original flow ends unchanged',
       'Independent check',
       'Check passed',
-      'Feedback gap · continue within budget',
-      'Not passed · intervention stopped',
-      'Blocked · explain and end',
-      'Unverified · original flow continues - not a pass',
-      'Actionable gap with budget remaining',
-      'Eighth round still needs repair or steering budget exhausted',
-      'Verification failed or could not finish - request failure, invalid conclusion, unavailable verifier',
+      'Incomplete · gaps remain',
+      'Unverified · evidence is insufficient',
+      'Needs clarification · waiting for your answer',
+      'Blocked · needs your input or permission',
+      'Independent verification did not complete',
+      'Feedback gap · main Agent repairs',
+      'Feedback and recheck within budget',
+      'Failed or could not finish',
     ],
     foreign: '用户任务',
   },
@@ -364,13 +285,14 @@ const FIGURE_LABELS = {
       '不进入验收 · 原流程照常结束',
       '独立验收',
       '验收通过',
-      '反馈缺口 · 预算内继续',
-      '未通过 · 停止干预',
-      '受阻 · 说明原因并结束',
-      '未验证 · 原流程继续（不算通过）',
-      '验收发现可补的缺口且预算尚余',
-      '第八次仍需修复或引导预算耗尽',
-      '验收失败或无法完成 - 请求失败、无效结论、验收不可用',
+      '仍有遗漏 · 需要修复',
+      '未验证 · 证据不足',
+      '需要澄清 · 等待你的回答',
+      '受阻 · 需要你提供条件或权限',
+      '独立验收未完成',
+      '反馈缺口 · 主 Agent 修复',
+      '预算内发反馈并复验',
+      '失败或无法完成',
     ],
     foreign: 'User task',
   },
@@ -503,20 +425,20 @@ export function remoteUrls(markdown) {
   return [...new Set(source.match(/https?:\/\/[^\s<>"')]+/g) ?? [])]
 }
 
-/** Return the stale single-remediation phrases still present in a text. */
+/** Return obsolete budget claims still present in a text. */
 export function findStaleBudgetPhrases(text) {
   const normalized = String(text).replace(/\r\n?/g, '\n')
   return STALE_BUDGET_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) => String(pattern))
 }
 
-/** Scan docs, both changelogs, and locale metadata for superseded budget prose. */
+/** Scan current guides and locale metadata for superseded budget prose. */
 export function validateStaleBudgetWording(root, files = STALE_BUDGET_FILES) {
   const issues = []
   for (const file of files) {
     if (!exists(root, file)) continue
     const hits = findStaleBudgetPhrases(readText(root, file))
     if (hits.length > 0) {
-      issue(issues, `${file} still contains superseded single-remediation wording: ${hits.join(', ')}`)
+      issue(issues, `${file} still contains superseded budget wording: ${hits.join(', ')}`)
     }
   }
   return issues
@@ -541,7 +463,7 @@ export function validateStaleStatusWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
-/** Return the superseded direct-LLM verifier phrases still present in a text. */
+/** Return retired verifier wiring or timeout claims still present in a text. */
 export function findStaleVerifierPhrases(text) {
   const normalized = String(text).replace(/\r\n?/g, '\n')
   return STALE_VERIFIER_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
@@ -604,33 +526,6 @@ export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
-const RETIRED_TIMEOUT_PATTERNS = [
-  /timeoutMs/,
-  /\b120000\b/,
-  /\b600000\b/,
-  /\b60000\b/,
-  /1[–.-]600000/,
-  /120\s*(?:秒|seconds)/i,
-  /`timeout`/,
-  /code=timeout/,
-  /single (?:timer|deadline)|单个计时器|单个截止时间|单个截止期限/i,
-]
-
-/** Current docs must not reintroduce a plugin verification timeout, deadline config, or timeout code. */
-export function validateNoVerificationTimeoutWording(root, files = DOC_FILES) {
-  const issues = []
-  for (const file of files) {
-    if (!exists(root, file)) continue
-    const text = readText(root, file)
-    for (const pattern of RETIRED_TIMEOUT_PATTERNS) {
-      if (pattern.test(text)) {
-        issue(issues, `${file} still contains retired verification-timeout wording: ${pattern}`)
-      }
-    }
-  }
-  return issues
-}
-
 /** Return every Han character (U+3400–U+9FFF) in a text. */
 export function findHanCharacters(text) {
   return String(text).match(/[\u3400-\u9fff]/g) ?? []
@@ -653,7 +548,7 @@ export function validateEnglishDocsHaveNoHan(root, files = ENGLISH_DOC_FILES) {
 }
 
 /** Check every relative Markdown/HTML destination and fragment in the given files. */
-export function validateRelativeLinks(root, files = DOC_FILES) {
+export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
   const issues = []
   for (const file of files) {
     if (!exists(root, file)) {
@@ -695,7 +590,11 @@ export function validateRelativeLinks(root, files = DOC_FILES) {
 }
 
 const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const OFFICIAL_RELEASE_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1'
+const CURRENT_VERSION = '0.1.0-beta.2'
+const CURRENT_TAG = `v${CURRENT_VERSION}`
+const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
+const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.1`
 const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
 
 /** Structural and content checks for one README (language-dependent). */
@@ -762,7 +661,10 @@ export function validateReadme(root, file) {
       EN_INTRO,
       EN_TAGLINE,
       'Check failed · repair requested',
-      'Reviewing evidence…',
+      '验收未通过 · 已请求修复',
+      '未通过 · 已停止干预',
+      '未验证 · 已放行原流程',
+      'Check passed · latest tests passed',
       'Remediating',
     ]) {
       if (text.includes(forbidden)) {
@@ -814,7 +716,7 @@ export function validateReadme(root, file) {
       'classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C',
       'class V,F review',
       'class R retry',
-      'class N,K,U,Z endNode',
+      'class I,U,K,L,X,Z endNode',
       'R --> B',
     ]) {
       if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
@@ -860,7 +762,9 @@ export function validateReadme(root, file) {
     '^24.22.3 || >=26.13.1',
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
-    'dsh-fortisloop-0.1.0-beta.1.tgz',
+    '0.1.0-beta.2',
+    CURRENT_TAG,
+    CURRENT_TARBALL,
     OFFICIAL_REPOSITORY_URL,
     OFFICIAL_RELEASE_URL,
     'git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git',
@@ -868,10 +772,12 @@ export function validateReadme(root, file) {
     'pnpm install --frozen-lockfile',
     'pnpm build',
     'pnpm pack',
-    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
-    'npx @deepseek-ai/dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
+    `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+    `npx @deepseek-ai/dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
     '`enabled`',
     '`true`',
+    '`timeoutMs`',
+    '`llm`',
     'assets/fortisloop.svg',
     'docs/DETAIL',
     'docs/usage',
@@ -888,10 +794,10 @@ export function validateReadme(root, file) {
     issue(issues, `${file}: expected fact "GitHub 预发布版" is missing`)
   }
   if (file === 'README.en.md' && !text.includes('earlier build')) {
-    issue(issues, `${file}: expected the earlier-build caveat for the published beta.1 asset`)
+    issue(issues, `${file}: expected the earlier-build caveat for v0.1.0-beta.1`)
   }
   if (file === 'README.md' && !text.includes('较早的构建')) {
-    issue(issues, `${file}: expected the earlier-build caveat for the published beta.1 asset`)
+    issue(issues, `${file}: expected the earlier-build caveat for v0.1.0-beta.1`)
   }
   if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
   if (!text.includes(contract.statusQuestion)) {
@@ -931,27 +837,20 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
       continue
     }
     pairHeadings(root, english, chinese, issues)
-    const enHead = readText(root, english).slice(0, 900)
-    const zhHead = readText(root, chinese).slice(0, 900)
+    const enText = readText(root, english)
+    const zhText = readText(root, chinese)
     const enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
     const zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
     const enSwitch = `English | [Chinese](${enTarget})`
     const zhSwitch = `简体中文 | [English](${zhTarget})`
-    if (!enHead.includes(enSwitch))
+    if (!enText.slice(0, 900).includes(enSwitch))
       issue(issues, `${english}: top language switch must be ${JSON.stringify(enSwitch)}`)
-    if (!zhHead.includes(zhSwitch))
+    if (!zhText.slice(0, 900).includes(zhSwitch))
       issue(issues, `${chinese}: top language switch must be ${JSON.stringify(zhSwitch)}`)
-  }
-  const [readmeEn, readmeZh] = BILINGUAL_PAIRS[0]
-  if (exists(root, readmeEn) && exists(root, readmeZh)) {
-    const enText = readText(root, readmeEn)
-    const zhText = readText(root, readmeZh)
-    for (const info of ['powershell', 'yaml']) {
-      const enBlocks = extractFencedBlocks(enText).filter((block) => block.info === info)
-      const zhBlocks = extractFencedBlocks(zhText).filter((block) => block.info === info)
-      if (JSON.stringify(enBlocks) !== JSON.stringify(zhBlocks)) {
-        issue(issues, `README pair: ${info} code blocks must be identical in both languages`)
-      }
+    const commands = (text) =>
+      extractFencedBlocks(text).filter((block) => ['powershell', 'sh', 'yaml'].includes(block.info))
+    if (JSON.stringify(commands(enText)) !== JSON.stringify(commands(zhText))) {
+      issue(issues, `${english} / ${chinese}: command and config blocks must match in both languages`)
     }
   }
   const enContributing = readText(root, 'CONTRIBUTING.en.md')
@@ -972,14 +871,17 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '--out-dir',
     '--verify-tag',
     '--prerelease',
-    'DSH-FortisLoop v0.1.0-beta.1',
+    `DSH-FortisLoop ${CURRENT_TAG}`,
+    CURRENT_TAG,
+    CURRENT_TARBALL,
+    `${CURRENT_TARBALL}.sha256`,
+    '2026-12-27',
     'v0.1.0-beta.1',
     'dsh-fortisloop-0.1.0-beta.1.tgz',
-    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
     '2026-12-26',
-    'GitHub prerelease',
-    OFFICIAL_REPOSITORY_URL,
+    PREVIOUS_RELEASE_URL,
     OFFICIAL_RELEASE_URL,
+    'GitHub prerelease',
     'dist/release',
     '.tmp/release-preview',
     'CHANGELOG.en.md',
@@ -990,49 +892,35 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'dist/core/**',
     'conversation.chat.turnTail',
     'conversation.chat.node',
-    'uiConversation',
     'visibility',
     'hidden',
-    'subagents',
-    'spawn',
-    'startActivation',
-    '@deepseek-ai/dsh-subagent',
-    '@deepseek-ai/dsh-subagent-spawn-in-process',
-    'subagent/catalog',
-    'dispose()',
-    'withoutSubagents',
-    '240',
-    '8,000',
-    '4,000',
-    'Input',
-    'Output',
-    'fl-act-*',
-    'tool:<callId>',
-    "state: 'error'",
-    'detail',
-    'input',
-    'output',
-    "groupTree: 'turn'",
-    'FortisLoop independent verification',
-    'reviewing',
-    'remediating',
     'fortisloop-status-1',
     'fortisloop-status-8',
     'MAX_REVIEW_SLOTS = 8',
     'step/end',
     'boundaries',
-    'revised',
-    'Check failed · repair requested',
+    "groupTree: 'turn'",
     'data-fortisloop-slot',
     'tailView',
-    '@deepseek-ai/dsh-client-ui-chat',
-    'fortisloop-status',
+    'ctx.llm.stream',
+    'timeoutMs',
+    'PASS',
+    'INCOMPLETE',
+    'UNVERIFIED',
+    'NEEDS_CLARIFICATION',
+    'BLOCKED',
+    "inject = ['llm']",
+    'invalid-json',
+    'steer-failed',
+    'FortisLoop review metrics',
+    'FortisLoop main flow usage',
+    'fortisloop-review',
   ]) {
     if (!enContributing.includes(token))
       issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
     if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
   }
-  for (const token of ['## 简体中文', '正在分析请求', '验收未通过 · 已请求修复']) {
+  for (const token of ['## 简体中文', '五字段', '需要澄清', '独立验收未完成']) {
     if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
   }
   for (const stale of ['`files` includes `dist`', '`files` 包含 `dist`']) {
@@ -1044,13 +932,19 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   const zhUsage = readText(root, 'docs/usage.md')
   for (const token of [
     'enabled',
+    'timeoutMs',
+    CURRENT_VERSION,
+    CURRENT_TAG,
+    '2026-12-27',
+    `DSH-FortisLoop ${CURRENT_VERSION}`,
+    CURRENT_TARBALL,
+    `${CURRENT_TARBALL}.sha256`,
+    `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
+    PREVIOUS_RELEASE_URL,
     '2026-12-26',
-    'DSH-FortisLoop 0.1.0-beta.1',
     'dsh-fortisloop-0.1.0-beta.1.tgz',
-    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
-    'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     OFFICIAL_REPOSITORY_URL,
     OFFICIAL_RELEASE_URL,
     '^0.3.0-alpha.1 || 0.4.0-alpha.1',
@@ -1059,16 +953,24 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '0.3.0-rc.5',
     '0.4.0-alpha.1',
     'reviewing',
-    'remediating',
     'passed',
-    'not-passed',
-    'blocked',
+    'incomplete',
     'unverified',
-    'revised',
+    'needs-clarification',
+    'blocked',
+    'error',
     'detail',
-    'tests=verified',
-    'code=',
-    'FortisLoop independent verification',
+    'code',
+    'activities',
+    "inject = ['llm']",
+    'ctx.llm.stream',
+    'FortisLoop review metrics',
+    'FortisLoop main flow usage',
+    'invalid-json',
+    'invalid-verdict',
+    'steer-failed',
+    'testOutcome',
+    'priorClarifications',
     'FortisLoop',
   ]) {
     if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
@@ -1079,10 +981,61 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   const enArchitecture = readText(root, 'docs/architecture.en.md')
   const zhArchitecture = readText(root, 'docs/architecture.md')
   for (const token of [
-    '31,488',
-    '80',
+    'MAX_REVIEWS_PER_TASK = 2',
+    'MAX_STEERS_PER_TASK = 1',
+    'VERIFIER_SYSTEM_PROMPT',
+    'buildVerifierUserMessage',
+    'ctx.llm.stream',
+    'temperature',
+    '4096',
     'fortisloop-review',
-    'data-boundaries',
+    'timeoutMs',
+    'PASS',
+    'INCOMPLETE',
+    'UNVERIFIED',
+    'NEEDS_CLARIFICATION',
+    'BLOCKED',
+    'ERROR',
+    'summary',
+    'evidence',
+    'issues',
+    'clarifications',
+    'missing',
+    'incorrect',
+    'unverified',
+    'blocked',
+    'requirement',
+    'finding',
+    'suggestion',
+    'question',
+    'reason',
+    'options',
+    'recommendation',
+    '32,000',
+    '600',
+    '500',
+    '200',
+    'priorClarifications',
+    'requirements',
+    'context',
+    'objectiveEvidence',
+    'deliverable',
+    'testOutcome',
+    'ask_user_question',
+    'user-question-reply',
+    'sessionProjections',
+    'userQuestions',
+    "inject = ['llm']",
+    'FortisLoop review metrics',
+    'FortisLoop main flow usage',
+    'requests=unknown',
+    'latencyMs=unknown',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'uncachedInputTokens',
+    'outputTokens',
+    'attempt',
+    'unknown',
     'conversation.chat.node',
     'conversation.chat.turnTail',
     'uiConversation',
@@ -1091,36 +1044,17 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'api/fortisloop.status?sessionId=<id>&turn=<n>',
     '@deepseek-ai/dsh-client-ui-chat',
     'dsh.client.inject',
-    'VERIFIER_AGENT_PROMPT',
-    'startActivation',
-    'subagents',
-    'spawn',
-    'activities',
-    'history',
     '800 ms',
-    'snapshotEvents()',
-    'session/event',
     'hidden',
     'visibility',
-    'subagent/catalog',
-    'dispose()',
-    '240',
-    '8,000',
-    '4,000',
-    'createActivityCollector',
-    'tool:<callId>',
-    "state: 'error'",
-    'fl-act-*',
+    'activities',
     "groupTree: 'turn'",
-    'FortisLoop independent verification',
     'data-fortisloop-status',
-    'reviewing',
     'fortisloop-status-1',
     'fortisloop-status-8',
     'MAX_REVIEW_SLOTS = 8',
     'step/end',
     'boundaries',
-    'revised',
     'data-fortisloop-slot',
     'tailView',
   ]) {
@@ -1129,34 +1063,30 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
-  for (const token of ['200', 'detail', 'remediating', 'not-passed', 'blocked', 'data-boundaries']) {
+  for (const token of [
+    'data-boundaries',
+    'needs-clarification',
+    'error',
+    'invalid-verdict',
+    'truncated-output',
+  ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
-    'only verification-agent work',
-    'Internal only (not rendered)',
-    "groupTree: 'turn'",
-    'Turn-level',
-    'native process summary',
-    'Input',
-    'Output',
-    'Check failed · repair requested',
+    'does not claim perfect semantic requirement rewriting',
+    'FortisLoop review metrics',
+    'FortisLoop main flow usage',
   ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
   }
   for (const token of [
-    '只显示验收子 Agent',
-    "groupTree: 'turn'",
-    '正在分析请求',
-    '轮次级',
-    '仅内部（不渲染）',
-    '验收未通过 · 已请求修复',
-    '输入',
-    '输出',
+    '不声称做到了完美的语义需求改写',
+    'FortisLoop review metrics',
+    'FortisLoop main flow usage',
   ]) {
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
@@ -1245,8 +1175,8 @@ export function validateMetadataAndAssets(root) {
   if (exists(root, 'package.json')) {
     const pkg = JSON.parse(readText(root, 'package.json'))
     if (pkg.name !== 'dsh-fortisloop') issue(issues, 'package.json name must be dsh-fortisloop')
-    if (pkg.version !== '0.1.0-beta.1')
-      issue(issues, 'package.json version should be the published prerelease 0.1.0-beta.1')
+    if (pkg.version !== CURRENT_VERSION)
+      issue(issues, `package.json version should be the published prerelease ${CURRENT_VERSION}`)
     if (pkg.engines?.node !== '^24.22.3 || >=26.13.1')
       issue(issues, 'package.json engines.node must be ^24.22.3 || >=26.13.1')
     if (pkg.engines?.dsh !== '^0.3.0-alpha.1 || 0.4.0-alpha.1')
@@ -1269,20 +1199,11 @@ export function validateMetadataAndAssets(root) {
       'client/client.js',
       'cordis.patch.yml',
       'locale/*.json',
-      'docs/DETAIL.md',
-      'docs/DETAIL.en.md',
-      'docs/architecture.md',
-      'docs/architecture.en.md',
-      'docs/usage.md',
-      'docs/usage.en.md',
-      'CONTRIBUTING.md',
-      'CONTRIBUTING.en.md',
+      ...ALL_DOC_FILES,
+      'eval/offline/results.json',
+      'eval/offline-evaluate.mjs',
       'assets/fortisloop.svg',
       'icon.svg',
-      'README.md',
-      'README.en.md',
-      'CHANGELOG.md',
-      'CHANGELOG.en.md',
       'LICENSE',
     ]) {
       if (!Array.isArray(pkg.files) || !pkg.files.includes(required))
@@ -1318,7 +1239,6 @@ export function validateDocs(root) {
   issues.push(...validateStaleVerifierWording(root))
   issues.push(...validateStaleActivityWording(root))
   issues.push(...validateStaleReleaseWording(root))
-  issues.push(...validateNoVerificationTimeoutWording(root))
   issues.push(...validateEnglishDocsHaveNoHan(root))
   return issues
 }
@@ -1350,7 +1270,7 @@ async function main() {
     return
   }
   process.stdout.write(
-    `docs: OK — ${DOC_FILES.length} bilingual documents, relative links and anchors, metadata, and brand assets validated\n`,
+    `docs: OK — ${ALL_DOC_FILES.length} bilingual documents, relative links and anchors, metadata, and brand assets validated\n`,
   )
 }
 

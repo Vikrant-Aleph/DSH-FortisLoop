@@ -5,17 +5,41 @@
  * adapter maps live Agent Loop objects onto these small structural shapes.
  */
 
-export type VerdictKind = 'pass' | 'revise' | 'blocked'
+/** Five business verdicts. `ERROR` is a plugin-side outcome, never a model verdict. */
+export type VerdictKind = 'PASS' | 'INCOMPLETE' | 'UNVERIFIED' | 'NEEDS_CLARIFICATION' | 'BLOCKED'
 
-/** Every state a task can be in, including the two in-progress states. */
-export type ReviewPhase = 'reviewing' | 'remediating' | 'passed' | 'not-passed' | 'blocked' | 'unverified'
+/** The public stages shown for a turn. Only `reviewing` is in progress. */
+export type ReviewPhase =
+  'reviewing' | 'passed' | 'incomplete' | 'unverified' | 'needs-clarification' | 'blocked' | 'error'
+
+export type IssueType = 'missing' | 'incorrect' | 'unverified' | 'blocked'
+
+export interface VerificationIssue {
+  type: IssueType
+  requirement: string
+  finding: string
+  suggestion: string
+}
+
+export interface Clarification {
+  question: string
+  reason: string
+  options: string[]
+  recommendation?: string
+}
+
+/** Strict protocol object returned by the verifier model. */
+export interface VerificationResult {
+  verdict: VerdictKind
+  summary: string
+  evidence: string[]
+  issues: VerificationIssue[]
+  clarifications: Clarification[]
+}
 
 export type TestOutcome = 'passed' | 'failed' | 'unknown'
 
-/** The short test summary the in-reply status row and log line may carry. */
-export type TestSummary = 'verified' | 'not-required'
-
-/** Kind of one concrete action shown under a verification or repair group row. */
+/** Kind of one concrete action shown under a verification group row. */
 export type StatusActivityKind =
   | 'thinking'
   | 'read'
@@ -46,22 +70,20 @@ export interface StatusActivity {
 
 export type ActivityReporter = (activity: StatusActivity) => void
 
-export type UnverifiedCode =
+/** Runtime failures only; the business UNVERIFIED verdict is not an error code. */
+export type ReviewErrorCode =
   | 'request-failed'
-  | 'invalid-stream'
   | 'truncated-output'
   | 'invalid-json'
   | 'invalid-verdict'
-  | 'invalid-references'
+  | 'invalid-stream'
   | 'steer-failed'
 
 export type Language = 'en' | 'zh'
 
-export interface Verdict {
-  verdict: VerdictKind
-  reason: string
-  evidenceIds: string[]
-  missing: string[]
+export interface EvidenceRecordBase {
+  id: string
+  seq: number
 }
 
 export type EvidenceRecord =
@@ -90,16 +112,6 @@ export interface TestGate {
   latestTestOutcome: TestOutcome | null
 }
 
-export interface EvidenceSnapshot {
-  turn: number
-  evidence: EvidenceRecord[]
-  gate: TestGate
-  language: Language
-}
-
-/** One JSON value in the stream's tool-call delta. Kept lossless. */
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
-
 /** The subset of a Session event the engine reads. */
 export interface EventLike {
   type: string
@@ -113,29 +125,101 @@ export interface FinalToolOutcome {
   exitCode?: number | null
 }
 
+/** A real user requirement or decision in chronological order. */
+export interface RequirementRecord {
+  /** The user's own text, kept in order and not rewritten. */
+  text: string
+  /**
+   * Minimal preceding question/options text needed only to understand a short
+   * follow-up such as "the second one". It is context, never a requirement.
+   */
+  context?: string
+}
+
+/** Read-only result from an injected artifact reader; the plugin bounds and redacts it later. */
+export interface ArtifactContent {
+  content: string
+  truncated?: boolean
+}
+
+export type ArtifactReader = (requestedPath: string) => ArtifactContent | undefined
+
+export interface FileArtifact {
+  path: string
+  content: string
+  truncated?: boolean
+}
+
+export interface EvidenceSnapshot {
+  turn: number
+  evidence: EvidenceRecord[]
+  gate: TestGate
+  language: Language
+  /**
+   * Chronological real-user requirement history assembled by the plugin.
+   * Optional for backwards compatibility with unit fixtures that only model one turn.
+   */
+  requirements?: readonly RequirementRecord[]
+  /**
+   * The answer text under evaluation. Present only for answer-producing tasks
+   * (writing, translation, explanation, Q&A), never a main-Agent self-assessment.
+   */
+  deliverable?: string
+  /** Pending clarification questions previously put to the user, if any. */
+  priorClarifications?: readonly Clarification[]
+  /** Actual file contents for task-scoped change tools, bounded and redacted. */
+  artifacts?: readonly FileArtifact[]
+}
+
+/** A compromised or timed-out verification is an ERROR; it is never a pass. */
+export interface ReviewMetrics {
+  /** Provider-reported cache-read input tokens, when available. */
+  cacheReadTokens?: number
+  /** Provider-reported cache-write input tokens, when available. */
+  cacheWriteTokens?: number
+  /** Provider-reported uncached input tokens, when available. */
+  uncachedInputTokens?: number
+  /** Provider-reported output tokens, when available. */
+  outputTokens?: number
+  /** Number of model requests made for this verification attempt. */
+  requestCount: number
+  /** Wall-clock latency of the verification request in milliseconds. */
+  latencyMs: number
+  /** Actual route selected for this request, when available. */
+  route?: { provider: string; model: string }
+  /** Verification stage within the turn (1-based), when known to the caller. */
+  attempt?: number
+}
+
+export interface ReviewOutcomeBase {
+  metrics?: ReviewMetrics
+}
+
+export type ReviewOutcome =
+  | ({ kind: 'verdict'; verdict: VerificationResult } & ReviewOutcomeBase)
+  | ({ kind: 'error'; code: ReviewErrorCode } & ReviewOutcomeBase)
+  | ({ kind: 'cancelled' } & ReviewOutcomeBase)
+
+/** Kept as a convenient name for existing core call sites. */
+export type VerifyResult = ReviewOutcome
+
 /** Short, non-sensitive status publication carried by the log and the in-reply row. */
 export interface PublicStatus {
   state: ReviewPhase
   turn: number
-  tests?: TestSummary
-  /** Bounded, redacted, one-line verdict summary for blocked/revise/not-passed. */
+  /** User-visible summary and remaining gaps, bounded to a single line. */
   detail?: string
-  /** Concrete actions collected under an in-progress reviewing/remediating group. */
+  /** Only set for the plugin-side ERROR state. */
+  code?: ReviewErrorCode
+  /** Concrete actions retained for optional status-row activity display. */
   activities?: readonly StatusActivity[]
 }
-
-export type ReviewOutcome =
-  { kind: 'verdict'; verdict: Verdict } | { kind: 'unverified'; code: UnverifiedCode }
-
-/** A cancelled verification is discarded; it is neither a verdict nor an unverified result. */
-export type VerifyResult = ReviewOutcome | { kind: 'cancelled' }
 
 export interface LogEntry {
   event: 'status'
   sessionId: string
   turn: number
   state: ReviewPhase
-  tests?: TestSummary
-  code?: UnverifiedCode
+  code?: ReviewErrorCode
   detail?: string
 }

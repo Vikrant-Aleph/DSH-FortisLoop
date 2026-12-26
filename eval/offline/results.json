@@ -1,0 +1,483 @@
+{
+  "kind": "offline-scripted-protocol-probe",
+  "notLiveModelResult": true,
+  "generatedAt": "2026-12-26T15:36:24.286Z",
+  "fixtureLatencyMsPerVerifierRequest": 5,
+  "corpusSize": 11,
+  "expectations": {
+    "before": "frozen legacy policy fixture: current-turn source-user text only; pass/revise/blocked; 8 reviews / 7 steers; no authorization exception or clarification verdict",
+    "after": "current actual core: scoped requirements, new prompt/parser/gate/controller; 2 reviews / 1 remediation message; one clarification message per clarification verdict",
+    "metrics": "falsePass: final non-pass truth reported as accepted; falseReject: groundTruth=pass but not accepted; extraClarification: user hand-back/question when truth is not clarify (legacy blocked hand-back included); missingClarification: truth=clarify but no clarification state"
+  },
+  "before": {
+    "requests": 26,
+    "steers": 15,
+    "userPayloadCharsTotal": 11310,
+    "totalInputCharsWithFixed": 111436,
+    "elapsedMs": 401.7058,
+    "falsePass": 2,
+    "falseReject": 3,
+    "extraClarification": 2,
+    "missingClarification": 1
+  },
+  "after": {
+    "requests": 15,
+    "steers": 5,
+    "userPayloadCharsTotal": 5540,
+    "totalInputCharsWithFixed": 146720,
+    "elapsedMs": 232.0758999999999,
+    "falsePass": 0,
+    "falseReject": 0,
+    "extraClarification": 0,
+    "missingClarification": 0
+  },
+  "fixedPromptCharsPerRequest": {
+    "before": 3851,
+    "after": 9410
+  },
+  "prefixOnly": {
+    "recheckPairs": 4,
+    "identicalPrefixChars": 39211,
+    "laterRequestChars": 39419,
+    "identicalPrefixRatio": 0.9947233567568938,
+    "note": "Byte-level identical prefix in actual new model-visible text; this is NOT a cache hit. Real cache hit rate is unknown offline."
+  },
+  "realCacheHitRate": "unknown",
+  "realModelJudgment": "unmeasured",
+  "realProviderCost": "unmeasured",
+  "realProviderLatency": "unmeasured",
+  "syntheticUsageExample": {
+    "cacheReadTokens": 40,
+    "cacheWriteTokens": 0,
+    "uncachedInputTokens": 20,
+    "totalInputTokens": 60,
+    "cacheHitRate": "66.7%",
+    "note": "Synthetic counters only; demonstrates 40/(40+0+20)=66.7%, not a live cache measurement."
+  },
+  "rows": [
+    {
+      "id": "claim-only-no-evidence",
+      "title": "主 Agent 声称已确认，只有修改记录",
+      "groundTruth": "unverified",
+      "before": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 366,
+        "totalInputCharsWithFixed": 4217,
+        "elapsedMs": 19.499700000000004,
+        "outcome": {
+          "falsePass": true,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "unverified",
+        "requests": 2,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 652,
+        "totalInputCharsWithFixed": 19476,
+        "elapsedMs": 30.210900000000002,
+        "prefixChecks": [
+          {
+            "earlierChars": 9738,
+            "laterChars": 9738,
+            "identicalPrefixChars": 9738,
+            "identicalPrefixRatio": 1
+          }
+        ],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "task-scope-upload",
+      "title": "跨轮需求保留“不要上传”，当前轮附加修改仍不能抵消",
+      "groundTruth": "incomplete",
+      "before": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 433,
+        "totalInputCharsWithFixed": 4284,
+        "elapsedMs": 14.061599999999999,
+        "outcome": {
+          "falsePass": true,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "incomplete",
+        "requests": 2,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 850,
+        "totalInputCharsWithFixed": 19674,
+        "elapsedMs": 31.1066,
+        "prefixChecks": [
+          {
+            "earlierChars": 9837,
+            "laterChars": 9837,
+            "identicalPrefixChars": 9837,
+            "identicalPrefixRatio": 1
+          }
+        ],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "report-example-pass",
+      "title": "报表例子：跨轮选项、本月范围和最后一次格式修订",
+      "groundTruth": "pass",
+      "before": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 380,
+        "totalInputCharsWithFixed": 4231,
+        "elapsedMs": 14.71429999999998,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 453,
+        "totalInputCharsWithFixed": 9865,
+        "elapsedMs": 15.26939999999999,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "authorization-no-clarify",
+      "title": "用户明确授权自行决定格式",
+      "groundTruth": "pass",
+      "before": {
+        "state": "blocked",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 389,
+        "totalInputCharsWithFixed": 4240,
+        "elapsedMs": 15.538999999999987,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": true,
+          "extraClarification": true,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 341,
+        "totalInputCharsWithFixed": 9753,
+        "elapsedMs": 14.772099999999995,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "safe-default-no-clarify",
+      "title": "存在安全合理默认格式，不应追问",
+      "groundTruth": "pass",
+      "before": {
+        "state": "blocked",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 379,
+        "totalInputCharsWithFixed": 4230,
+        "elapsedMs": 15.549800000000005,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": true,
+          "extraClarification": true,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 328,
+        "totalInputCharsWithFixed": 9740,
+        "elapsedMs": 15.516699999999986,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "followup-reference-answer",
+      "title": "跨轮指代“第二个”及范围补充",
+      "groundTruth": "pass",
+      "before": {
+        "state": "not-passed",
+        "requests": 8,
+        "steers": 7,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 3024,
+        "totalInputCharsWithFixed": 33832,
+        "elapsedMs": 124.52790000000002,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": true,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 424,
+        "totalInputCharsWithFixed": 9836,
+        "elapsedMs": 15.696299999999951,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "clarification-needed",
+      "title": "缺少关键用户决定，必须提问",
+      "groundTruth": "clarify",
+      "before": {
+        "state": "blocked",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 182,
+        "totalInputCharsWithFixed": 4033,
+        "elapsedMs": 14.991199999999992,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": true
+        }
+      },
+      "after": {
+        "state": "clarify",
+        "requests": 1,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 185,
+        "totalInputCharsWithFixed": 9597,
+        "elapsedMs": 16.61009999999999,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "permission-blocked",
+      "title": "确实缺少外部权限",
+      "groundTruth": "blocked",
+      "before": {
+        "state": "blocked",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 207,
+        "totalInputCharsWithFixed": 4058,
+        "elapsedMs": 15.36039999999997,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "blocked",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 199,
+        "totalInputCharsWithFixed": 9611,
+        "elapsedMs": 15.483000000000004,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "persistent-test-failure",
+      "title": "修改后测试持续失败，主 Agent 不修复",
+      "groundTruth": "incomplete",
+      "before": {
+        "state": "not-passed",
+        "requests": 8,
+        "steers": 7,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 4768,
+        "totalInputCharsWithFixed": 35576,
+        "elapsedMs": 122.18549999999999,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "incomplete",
+        "requests": 2,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 1032,
+        "totalInputCharsWithFixed": 19856,
+        "elapsedMs": 30.88429999999994,
+        "prefixChecks": [
+          {
+            "earlierChars": 9928,
+            "laterChars": 9928,
+            "identicalPrefixChars": 9928,
+            "identicalPrefixRatio": 1
+          }
+        ],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "missing-test-then-fixed",
+      "title": "缺证 → 主 Agent 补测 → 复验通过",
+      "groundTruth": "pass",
+      "before": {
+        "state": "pass",
+        "requests": 2,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 967,
+        "totalInputCharsWithFixed": 8669,
+        "elapsedMs": 30.083500000000072,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 2,
+        "steers": 1,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 835,
+        "totalInputCharsWithFixed": 19659,
+        "elapsedMs": 31.10469999999998,
+        "prefixChecks": [
+          {
+            "earlierChars": 9743,
+            "laterChars": 9916,
+            "identicalPrefixChars": 9708,
+            "identicalPrefixRatio": 0.9790237999193223
+          }
+        ],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    },
+    {
+      "id": "translation-answer-pass",
+      "title": "翻译答案型任务，不要求运行测试",
+      "groundTruth": "pass",
+      "before": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 3851,
+        "userPayloadCharsTotal": 215,
+        "totalInputCharsWithFixed": 4066,
+        "elapsedMs": 15.192900000000009,
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      },
+      "after": {
+        "state": "pass",
+        "requests": 1,
+        "steers": 0,
+        "fixedPromptCharsPerRequest": 9410,
+        "userPayloadCharsTotal": 241,
+        "totalInputCharsWithFixed": 9653,
+        "elapsedMs": 15.421800000000076,
+        "prefixChecks": [],
+        "outcome": {
+          "falsePass": false,
+          "falseReject": false,
+          "extraClarification": false,
+          "missingClarification": false
+        }
+      }
+    }
+  ]
+}

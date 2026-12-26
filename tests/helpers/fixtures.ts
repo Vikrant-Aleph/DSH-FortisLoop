@@ -170,23 +170,65 @@ export class Events {
 
 export function validVerdictJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    verdict: 'pass',
-    reason: 'The reply answers the request.',
-    evidenceIds: ['E1'],
-    missing: [],
+    verdict: 'PASS',
+    summary: 'The reply answers the request.',
+    evidence: ['The final answer addresses the request.'],
+    issues: [],
+    clarifications: [],
     ...overrides,
   })
 }
 
 export function verdictObject(
-  kind: VerdictKind = 'pass',
+  kind: VerdictKind = 'PASS',
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
+  const issue =
+    kind === 'INCOMPLETE'
+      ? [
+          {
+            type: 'incorrect',
+            requirement: 'Fix the regression.',
+            finding: 'The regression remains.',
+            suggestion: 'Fix it and verify.',
+          },
+        ]
+      : kind === 'UNVERIFIED'
+        ? [
+            {
+              type: 'unverified',
+              requirement: 'Confirm the regression test passes.',
+              finding: 'No passing test result is present.',
+              suggestion: 'Run the test first.',
+            },
+          ]
+        : kind === 'BLOCKED'
+          ? [
+              {
+                type: 'blocked',
+                requirement: 'Run the integration test.',
+                finding: 'The environment is unavailable.',
+                suggestion: 'Grant access to the environment.',
+              },
+            ]
+          : []
+  const clarifications =
+    kind === 'NEEDS_CLARIFICATION'
+      ? [
+          {
+            question: 'Which format should be used?',
+            reason: 'The choice changes the result.',
+            options: ['CSV', 'JSON'],
+          },
+        ]
+      : []
   return {
     verdict: kind,
-    reason: kind === 'pass' ? 'Evidence supports the requested result.' : 'There is still a gap.',
-    evidenceIds: ['E1'],
-    missing: kind === 'revise' ? ['Run the regression tests after the latest change.'] : [],
+    summary:
+      kind === 'PASS' ? 'Evidence supports the requested result.' : 'The request is not fully verified.',
+    evidence: ['A recorded test result exists.'],
+    issues: issue,
+    clarifications,
     ...overrides,
   }
 }

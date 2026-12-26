@@ -47,7 +47,10 @@ window.__ModuleLoader__.load({
         passed: 'Check passed',
         'not-passed': 'Not passed · intervention stopped',
         blocked: 'Blocked · needs your input or permission',
-        unverified: 'Unverified · original flow continued',
+        incomplete: 'Incomplete · gaps remain',
+        unverified: 'Unverified · evidence is insufficient',
+        'needs-clarification': 'Needs clarification · waiting for your answer',
+        error: 'Independent verification did not complete',
         'activity.thinking': 'Thinking',
         'activity.commands': 'Run command',
         'activity.read': 'Read',
@@ -69,7 +72,10 @@ window.__ModuleLoader__.load({
         passed: '验收通过',
         'not-passed': '未通过 · 已停止干预',
         blocked: '受阻 · 需要你提供条件或权限',
-        unverified: '未验证 · 已放行原流程',
+        incomplete: '仍有遗漏 · 需要修复',
+        unverified: '未验证 · 证据不足',
+        'needs-clarification': '需要澄清 · 等待你的回答',
+        error: '独立验收未完成',
         'activity.thinking': '思考',
         'activity.commands': '运行命令',
         'activity.read': '读取',
@@ -335,7 +341,14 @@ window.__ModuleLoader__.load({
         return 'passed'
       }
       if (status.state === 'reviewing' || status.state === 'revised') return status.state
-      if (status.state === 'not-passed' || status.state === 'blocked' || status.state === 'unverified') {
+      if (
+        status.state === 'not-passed' ||
+        status.state === 'blocked' ||
+        status.state === 'unverified' ||
+        status.state === 'incomplete' ||
+        status.state === 'needs-clarification' ||
+        status.state === 'error'
+      ) {
         return status.state
       }
       return null
@@ -429,7 +442,15 @@ window.__ModuleLoader__.load({
       )
     }
 
-    const TERMINAL_STATES = new Set(['passed', 'not-passed', 'blocked', 'unverified'])
+    const TERMINAL_STATES = new Set([
+      'passed',
+      'not-passed',
+      'blocked',
+      'unverified',
+      'incomplete',
+      'needs-clarification',
+      'error',
+    ])
 
     function validActivitiesOf(status) {
       if (status === null || typeof status !== 'object' || !Array.isArray(status.activities)) return []

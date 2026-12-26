@@ -1,261 +1,355 @@
 import { describe, expect, it } from 'vitest'
 import { buildEvidenceSnapshot } from '../../src/core/evidence.js'
 import {
+  MAX_CLARIFICATION_OPTION_CHARS,
+  MAX_CLARIFICATION_OPTIONS,
+  MAX_CLARIFICATIONS,
+  MAX_EVIDENCE_ITEMS,
+  MAX_EVIDENCE_ITEM_CHARS,
+  MAX_ISSUES,
+  MAX_ISSUE_TEXT_CHARS,
+  MAX_REVIEW_OUTPUT_CHARS,
+  MAX_SUMMARY_CHARS,
   countTopLevelMembers,
   enforceTestGate,
-  MAX_EVIDENCE_IDS,
-  MAX_MISSING_ITEM_CHARS,
-  MAX_MISSING_ITEMS,
-  MAX_REASON_CHARS,
-  MAX_REVIEW_OUTPUT_CHARS,
+  parseVerificationResult,
   parseVerdict,
-  testSummaryForPass,
 } from '../../src/core/verdict.js'
-import type { EvidenceSnapshot, Verdict } from '../../src/core/types.js'
-import { cartTurn, Events, verdictObject } from '../helpers/fixtures.js'
+import type { EvidenceSnapshot, VerificationResult } from '../../src/core/types.js'
+import { cartTurn, validVerdictJson } from '../helpers/fixtures.js'
 
-const ids = new Set(['E1', 'E2', 'E3', 'E4'])
+const passJson = validVerdictJson()
+const incomplete = {
+  verdict: 'INCOMPLETE',
+  summary: 'The concurrent refresh still returns 401.',
+  evidence: ['The concurrent refresh test returned 401 while an ordinary login passed.'],
+  issues: [
+    {
+      type: 'incorrect',
+      requirement: 'Fix login failure during concurrent refresh.',
+      finding: 'Expected 200, got 401.',
+      suggestion: 'Inspect stale-token invalidation and rerun the failing test.',
+    },
+  ],
+  clarifications: [],
+}
+const unverified = {
+  verdict: 'UNVERIFIED',
+  summary: 'The updated concurrency test result is missing.',
+  evidence: ['A concurrency regression test was added.'],
+  issues: [
+    {
+      type: 'unverified',
+      requirement: 'Confirm the concurrency refresh test passes.',
+      finding: 'No test execution follows the latest change.',
+      suggestion: 'Run the test and inspect its exit code and output.',
+    },
+  ],
+  clarifications: [],
+}
+const clarification = {
+  verdict: 'NEEDS_CLARIFICATION',
+  summary: 'The conflict policy for migration is undecided.',
+  evidence: ['The target has records with the same key; no project policy exists.'],
+  issues: [],
+  clarifications: [
+    {
+      question: 'Which record should be kept for a duplicate key?',
+      reason: 'Overwriting can lose existing target data.',
+      options: ['Keep the target record', 'Overwrite with the source', 'Export conflicts separately'],
+      recommendation: 'Export conflicts separately for manual review.',
+    },
+  ],
+}
+const blocked = {
+  verdict: 'BLOCKED',
+  summary: 'No access to the integration environment.',
+  evidence: ['The integration environment denied access.'],
+  issues: [
+    {
+      type: 'blocked',
+      requirement: 'Run integration tests in the specified environment.',
+      finding: 'The current identity has no access and no authorized alternative exists.',
+      suggestion: 'Grant the current identity access to the integration environment.',
+    },
+  ],
+  clarifications: [],
+}
+const blockedVoice = {
+  verdict: 'BLOCKED',
+  summary: 'No access to the integration environment.',
+  evidence: ['The integration environment denied access.'],
+  issues: [
+    {
+      type: 'blocked',
+      requirement: '运行指定环境的集成测试。',
+      finding: '当前身份无权访问，也没有获授权的替代环境。',
+      suggestion: '请管理员为当前身份开通集成测试环境访问权限。',
+    },
+  ],
+  clarifications: [],
+}
 
-describe('strict verdict parsing', () => {
-  it('accepts the three closed verdict shapes', () => {
-    const pass = parseVerdict(JSON.stringify(verdictObject('pass')), ids)
-    expect(pass).toEqual({
+function parse(value: unknown) {
+  return parseVerificationResult(JSON.stringify(value))
+}
+
+describe('verification result protocol', () => {
+  it('parses all five valid verdict shapes, including the required samples', () => {
+    for (const value of [JSON.parse(passJson), incomplete, unverified, clarification, blockedVoice]) {
+      const result = parse(value)
+      expect(result.ok, JSON.stringify(value)).toBe(true)
+      if (result.ok) expect(result.verdict.verdict).toBe(value.verdict)
+    }
+    const mixedIncomplete = {
+      ...incomplete,
+      issues: [...incomplete.issues, ...unverified.issues],
+    }
+    expect(parse(mixedIncomplete).ok).toBe(true)
+    const open = {
+      ...clarification,
+      clarifications: [{ question: 'Which locale?', reason: 'It changes the result.', options: [] }],
+    }
+    expect(parse(open).ok).toBe(true)
+  })
+
+  it('normalizes surrounding whitespace while preserving field values', () => {
+    const result = parse({
+      ...incomplete,
+      summary: '  Summary  ',
+      evidence: ['  fact  '],
+      issues: [leaveFields(incomplete.issues[0]!, { requirement: '  req  ' })],
+    })
+    expect(result).toEqual({
       ok: true,
       verdict: {
-        verdict: 'pass',
-        reason: 'Evidence supports the requested result.',
-        evidenceIds: ['E1'],
-        missing: [],
+        ...incomplete,
+        summary: 'Summary',
+        evidence: ['fact'],
+        issues: [{ ...incomplete.issues[0], requirement: 'req' }],
       },
     })
-    const revise = parseVerdict(JSON.stringify(verdictObject('revise')), ids)
-    expect(revise.ok && revise.verdict.verdict === 'revise' && revise.verdict.missing.length === 1).toBe(true)
-    const blocked = parseVerdict(
-      JSON.stringify({
-        verdict: 'blocked',
-        reason: 'The user must supply API credentials.',
-        evidenceIds: [],
-        missing: [],
-      }),
-      ids,
-    )
-    expect(blocked.ok && blocked.verdict.verdict === 'blocked' && blocked.verdict.missing.length === 0).toBe(
+  })
+
+  it('rejects ERROR and unknown verdicts as plugin errors, never as a sixth verdict', () => {
+    for (const verdict of ['ERROR', 'pass', '', 1]) {
+      expect(parse({ ...incomplete, verdict }).ok).toBe(false)
+      if (!parse({ ...incomplete, verdict }).ok) {
+        expect((parse({ ...incomplete, verdict }) as { code: string }).code).toBe('invalid-verdict')
+      }
+    }
+  })
+
+  it('rejects non-JSON, non-object, missing fields, unknown fields, and duplicate top-level keys', () => {
+    expect(parseVerificationResult('not json')).toEqual({ ok: false, code: 'invalid-json' })
+    expect(parseVerificationResult('   ')).toEqual({ ok: false, code: 'invalid-json' })
+    expect(parseVerificationResult('[]')).toEqual({ ok: false, code: 'invalid-verdict' })
+    expect(parseVerificationResult('{"verdict":"PASS"}')).toEqual({ ok: false, code: 'invalid-verdict' })
+    expect(parse({ ...incomplete, extra: true }).ok).toBe(false)
+    expect(parse({ ...incomplete, evidence: undefined }).ok).toBe(false)
+    const raw =
+      '{"verdict":"INCOMPLETE","summary":"one","summary":"two","evidence":[],"issues":[],"clarifications":[]}'
+    expect(countTopLevelMembers(raw)).toBe(6)
+    expect(parseVerificationResult(raw).ok).toBe(false)
+    expect(parse({ ...incomplete, issues: [{ ...incomplete.issues[0], extra: 1 }] }).ok).toBe(false)
+    expect(
+      parse({ ...clarification, clarifications: [{ ...clarification.clarifications[0], extra: 1 }] }).ok,
+    ).toBe(false)
+  })
+
+  it('rejects empty strings and wrong value types anywhere in the object', () => {
+    const cases = [
+      { ...incomplete, summary: '   ' },
+      { ...incomplete, summary: 4 },
+      { ...incomplete, evidence: ['ok', ' '] },
+      { ...incomplete, evidence: 'not an array' },
+      { ...incomplete, issues: 'not an array' },
+      { ...incomplete, issues: [{ ...incomplete.issues[0], type: 'unknown' }] },
+      { ...incomplete, issues: [{ ...incomplete.issues[0], finding: '' }] },
+      { ...incomplete, issues: [{ ...incomplete.issues[0], requirement: 2 }] },
+      { ...clarification, clarifications: [{ ...clarification.clarifications[0], reason: '' }] },
+      { ...clarification, clarifications: [{ ...clarification.clarifications[0], options: ['', 'x'] }] },
+      { ...clarification, clarifications: [{ ...clarification.clarifications[0], recommendation: ' ' }] },
+      { ...clarification, clarifications: [{ ...clarification.clarifications[0], options: 'not-array' }] },
+    ]
+    for (const value of cases) expect(parse(value).ok, JSON.stringify(value)).toBe(false)
+    expect(
+      parse({
+        ...clarification,
+        clarifications: [{ ...clarification.clarifications[0], recommendation: 'ok' }],
+      }).ok,
+    ).toBe(true)
+    expect(parse({ ...incomplete, issues: [{ ...incomplete.issues[0], type: 'missing' }] }).ok).toBe(true)
+  })
+
+  it('enforces per-field, array-count and whole-output limits', () => {
+    expect(parse({ ...incomplete, summary: 'x'.repeat(MAX_SUMMARY_CHARS + 1) }).ok).toBe(false)
+    expect(parse({ ...incomplete, summary: 'x'.repeat(MAX_SUMMARY_CHARS) }).ok).toBe(true)
+    expect(
+      parse({ ...incomplete, evidence: Array.from({ length: MAX_EVIDENCE_ITEMS + 1 }, () => 'x') }).ok,
+    ).toBe(false)
+    expect(parse({ ...incomplete, evidence: ['x'.repeat(MAX_EVIDENCE_ITEM_CHARS + 1)] }).ok).toBe(false)
+    expect(
+      parse({ ...incomplete, issues: Array.from({ length: MAX_ISSUES + 1 }, () => incomplete.issues[0]) }).ok,
+    ).toBe(false)
+    expect(
+      parse({
+        ...incomplete,
+        issues: [{ ...incomplete.issues[0], finding: 'x'.repeat(MAX_ISSUE_TEXT_CHARS + 1) }],
+      }).ok,
+    ).toBe(false)
+    expect(
+      parse({
+        ...clarification,
+        clarifications: Array.from({ length: MAX_CLARIFICATIONS + 1 }, () => clarification.clarifications[0]),
+      }).ok,
+    ).toBe(false)
+    expect(
+      parse({
+        ...clarification,
+        clarifications: [
+          {
+            ...clarification.clarifications[0],
+            options: Array.from({ length: MAX_CLARIFICATION_OPTIONS + 1 }, () => 'o'),
+          },
+        ],
+      }).ok,
+    ).toBe(false)
+    expect(
+      parse({
+        ...clarification,
+        clarifications: [
+          { ...clarification.clarifications[0], options: ['x'.repeat(MAX_CLARIFICATION_OPTION_CHARS + 1)] },
+        ],
+      }).ok,
+    ).toBe(false)
+    expect(parseVerificationResult('x'.repeat(MAX_REVIEW_OUTPUT_CHARS + 1))).toEqual({
+      ok: false,
+      code: 'invalid-json',
+    })
+  })
+
+  it('rejects every cross-field contradiction in the verdict table', () => {
+    const invalid: Record<string, unknown>[] = []
+    // PASS with content
+    invalid.push({ ...incomplete, verdict: 'PASS' })
+    // PASS with a clarification
+    invalid.push({ ...incomplete, verdict: 'PASS', issues: [], clarifications: clarification.clarifications })
+    // INCOMPLETE without issues or only non-actionable issue types
+    invalid.push({ ...incomplete, issues: [] })
+    invalid.push({ ...incomplete, issues: [unverified.issues[0]] })
+    invalid.push({ ...incomplete, issues: [blocked.issues[0]] })
+    invalid.push({ ...incomplete, clarifications: clarification.clarifications })
+    // UNVERIFIED must be non-empty and only unverified
+    invalid.push({ ...unverified, issues: [] })
+    invalid.push({ ...unverified, issues: [incomplete.issues[0]] })
+    invalid.push({ ...unverified, issues: [...unverified.issues, blocked.issues[0]] })
+    invalid.push({ ...unverified, clarifications: clarification.clarifications })
+    // NEEDS_CLARIFICATION must be questions only
+    invalid.push({ ...clarification, clarifications: [] })
+    invalid.push({ ...clarification, issues: incomplete.issues })
+    // BLOCKED only blocked issues
+    invalid.push({ ...blocked, issues: [] })
+    invalid.push({ ...blocked, issues: [incomplete.issues[0]] })
+    invalid.push({ ...blocked, clarifications: clarification.clarifications })
+    for (const value of invalid) expect(parse(value).ok, JSON.stringify(value)).toBe(false)
+  })
+
+  it('accepts a structurally valid PASS with empty evidence and no content', () => {
+    expect(parse({ verdict: 'PASS', summary: 'ok', evidence: [], issues: [], clarifications: [] }).ok).toBe(
       true,
     )
   })
 
-  it('allows a revise with no cited evidence but requires a non-empty gap', () => {
-    const revise = parseVerdict(
-      JSON.stringify({
-        verdict: 'revise',
-        reason: 'Missing tests.',
-        evidenceIds: [],
-        missing: ['Run tests.'],
-      }),
-      ids,
-    )
-    expect(revise.ok && revise.verdict.evidenceIds.length === 0).toBe(true)
-    const missingEmpty = parseVerdict(JSON.stringify(verdictObject('revise', { missing: [] })), ids)
-    expect(missingEmpty).toEqual({ ok: false, code: 'invalid-verdict' })
-  })
-
-  it('rejects invalid JSON, oversize output, and non-object top-level values', () => {
-    expect(parseVerdict('', ids)).toEqual({ ok: false, code: 'invalid-json' })
-    expect(parseVerdict('not json', ids)).toEqual({ ok: false, code: 'invalid-json' })
-    expect(parseVerdict('   ', ids)).toEqual({ ok: false, code: 'invalid-json' })
-    const oversized = `{"verdict":"pass","reason":"${'a'.repeat(MAX_REVIEW_OUTPUT_CHARS)}","evidenceIds":["E1"],"missing":[]}`
-    expect(oversized.length).toBeGreaterThan(MAX_REVIEW_OUTPUT_CHARS)
-    expect(parseVerdict(oversized, ids)).toEqual({ ok: false, code: 'invalid-json' })
-    for (const value of ['[]', 'null', '42', '"text"']) {
-      expect(parseVerdict(value, ids)).toEqual({ ok: false, code: 'invalid-verdict' })
-    }
-  })
-
-  it('requires exactly the four keys and rejects duplicate top-level keys', () => {
-    const missing = { verdict: 'pass', reason: 'ok', evidenceIds: ['E1'] }
-    expect(parseVerdict(JSON.stringify(missing), ids)).toEqual({ ok: false, code: 'invalid-verdict' })
-    const extra = { ...verdictObject('pass'), confidence: 1 }
-    expect(parseVerdict(JSON.stringify(extra), ids)).toEqual({ ok: false, code: 'invalid-verdict' })
-    const duplicate =
-      '{"verdict":"pass","reason":"ok","reason":"looks fine","evidenceIds":["E1"],"missing":[]}'
-    expect(parseVerdict(duplicate, ids)).toEqual({ ok: false, code: 'invalid-verdict' })
-    expect(countTopLevelMembers('{"a":1,"b":"x:y","c":{"d":2},"e":[1]}')).toBe(4)
-    expect(countTopLevelMembers('{"a":"brace } not real"}')).toBe(1)
-  })
-
-  it('rejects unknown verdicts and malformed scalar/array fields', () => {
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { verdict: 'unverified' })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { reason: 12 })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { reason: '   \n ' })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: 'E1' })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: [1] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { missing: 'x' })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('revise', { missing: [''] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('revise', { missing: [1] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-  })
-
-  it('rejects forged references, duplicate ids, and oversized id/missing lists', () => {
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: ['E99'] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-references',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: ['E1', 'E1'] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    const manyIds = Array.from({ length: MAX_EVIDENCE_IDS + 1 }, (_value, index) => `E${index + 1}`)
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: manyIds })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { evidenceIds: [] })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-    expect(parseVerdict(JSON.stringify(verdictObject('pass', { missing: ['unexpected gap'] })), ids)).toEqual(
-      { ok: false, code: 'invalid-verdict' },
-    )
-    const tooManyMissing = Array.from({ length: MAX_MISSING_ITEMS + 1 }, (_value, index) => `gap ${index}`)
-    expect(parseVerdict(JSON.stringify(verdictObject('revise', { missing: tooManyMissing })), ids)).toEqual({
-      ok: false,
-      code: 'invalid-verdict',
-    })
-  })
-
-  it('normalises overlong strings to one bounded line instead of forwarding formatting', () => {
-    const longReason = `${'a '.repeat(500)}\n second line`
-    const longGap = `${'b\n'.repeat(300)}`
-    const parsed = parseVerdict(
-      JSON.stringify(verdictObject('revise', { reason: longReason, missing: [longGap] })),
-      ids,
-    )
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    expect(parsed.verdict.reason.length).toBeLessThanOrEqual(MAX_REASON_CHARS)
-    expect(parsed.verdict.reason).not.toContain('\n')
-    expect(parsed.verdict.missing[0]?.length).toBeLessThanOrEqual(MAX_MISSING_ITEM_CHARS)
-    expect(parsed.verdict.missing[0]).not.toContain('\n')
-  })
-
-  it('redacts secrets echoed by the verifier before storing the verdict', () => {
-    const secret = `sk-${'z'.repeat(30)}`
-    const parsed = parseVerdict(
-      JSON.stringify(verdictObject('blocked', { reason: `Needs credential ${secret}`, evidenceIds: [] })),
-      ids,
-    )
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    expect(parsed.verdict.reason).not.toContain(secret)
-    expect(parsed.verdict.reason).toContain('[REDACTED]')
+  it('exports the legacy function name as an alias', () => {
+    expect(parseVerdict(passJson).ok).toBe(true)
   })
 })
 
-describe('deterministic test gate enforcement', () => {
-  function snap(options: { test: boolean; required?: boolean }): EvidenceSnapshot {
-    if (options.required === false) {
-      const events = new Events()
-        .turnStart(1)
-        .user('Explain why the cart total is wrong. Just analyze it.')
-        .assistant(1, 1, 'The total adds shipping before checking quantity.')
-        .build()
-      return buildEvidenceSnapshot(events, 1) as EvidenceSnapshot
+function leaveFields(base: Record<string, unknown>, overrides: Record<string, unknown>) {
+  return { ...base, ...overrides }
+}
+
+describe('deterministic test gate', () => {
+  const pass = {
+    verdict: 'PASS',
+    summary: 'ok',
+    evidence: ['x'],
+    issues: [],
+    clarifications: [],
+  } as VerificationResult
+
+  it('leaves a PASS alone when tests were not requested or the gate is satisfied', () => {
+    const withoutTests = snapshot([
+      { type: 'turn/start', seq: 1, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: 2,
+        data: {
+          role: 'user',
+          content: [{ type: 'text', text: '请总结这段文字。' }],
+          source: { kind: 'user' },
+        },
+      },
+      { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+    ])
+    expect(withoutTests.gate.required).toBe(false)
+    expect(enforceTestGate(pass, withoutTests)).toEqual(pass)
+    const passed = snapshot(cartTurn({ test: true }).build())
+    expect(passed.gate.satisfied).toBe(true)
+    expect(enforceTestGate(pass, passed)).toEqual(pass)
+  })
+
+  it('turns a PASS with missing test evidence into UNVERIFIED and tells the agent to verify first', () => {
+    const missing = snapshot(cartTurn({ test: false }).build())
+    const result = enforceTestGate(pass, missing)
+    expect(result.verdict).toBe('UNVERIFIED')
+    expect(result.clarifications).toEqual([])
+    expect(result.issues).toEqual([expect.objectContaining({ type: 'unverified' })])
+    expect(result.issues[0]?.suggestion).toContain('先运行相关测试')
+    expect(result.issues[0]?.finding).toContain('可采信的测试通过记录')
+  })
+
+  it('turns a PASS with a recorded failing test into INCOMPLETE with an incorrect finding', () => {
+    const failed = snapshot(cartTurn({ test: true, testPasses: false }).build())
+    const result = enforceTestGate(pass, failed)
+    expect(result.verdict).toBe('INCOMPLETE')
+    expect(result.issues).toHaveLength(1)
+    expect(result.issues[0]?.type).toBe('incorrect')
+    expect(result.issues[0]?.finding).toContain('失败')
+    expect(result.clarifications).toEqual([])
+  })
+
+  it('uses English for English evidence snapshots and never changes non-PASS verdicts', () => {
+    const enTurn = snapshot([
+      { type: 'turn/start', seq: 1, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: 2,
+        data: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Fix bug X and run the tests.' }],
+          source: { kind: 'user' },
+        },
+      },
+      { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+    ])
+    const result = enforceTestGate(pass, enTurn)
+    expect(result.verdict).toBe('UNVERIFIED')
+    expect(result.issues[0]?.finding).toContain('no trustworthy')
+    for (const other of [
+      { ...incomplete } as VerificationResult,
+      { ...unverified } as VerificationResult,
+      { ...blocked } as VerificationResult,
+      { ...clarification } as VerificationResult,
+    ]) {
+      expect(enforceTestGate(other, snapshot(cartTurn({ test: false }).build()))).toBe(other)
     }
-    return buildEvidenceSnapshot(cartTurn({ test: options.test }).build(), 1) as EvidenceSnapshot
-  }
-
-  const passVerdict = (snapshot: EvidenceSnapshot): Verdict => ({
-    verdict: 'pass',
-    reason: 'Done.',
-    evidenceIds: [snapshot.evidence[0]?.id ?? 'E1'],
-    missing: [],
-  })
-
-  it('does not trust a pass when tests were requested but no recent passing test exists', () => {
-    const snapshot = snap({ test: false })
-    const enforced = enforceTestGate(passVerdict(snapshot), snapshot)
-    expect(enforced.verdict).toBe('revise')
-    expect(enforced.missing).toHaveLength(1)
-    expect(enforced.missing[0]).toContain('测试')
-    expect(enforced.reason).toContain('没有可采信')
-    expect(enforced.evidenceIds).toEqual(['E1'])
-  })
-
-  it('uses an English gap when the user request is English', () => {
-    const events = new Events()
-      .turnStart(1)
-      .user('Fix the bug and run the tests.')
-      .assistant(1, 1, 'Done.')
-      .build()
-    const snapshot = buildEvidenceSnapshot(events, 1) as EvidenceSnapshot
-    const enforced = enforceTestGate(passVerdict(snapshot), snapshot)
-    expect(enforced.verdict).toBe('revise')
-    expect(enforced.missing[0]).toContain('Run the relevant tests')
-    expect(enforced.reason).toContain('no passing test record')
-  })
-
-  it('accepts a pass when the latest test evidence after the change passed', () => {
-    const snapshot = snap({ test: true })
-    const verdict = passVerdict(snapshot)
-    expect(enforceTestGate(verdict, snapshot)).toBe(verdict)
-    expect(testSummaryForPass(snapshot)).toBe('verified')
-  })
-
-  it('does not require tests for analysis-only tasks and reports the summary accordingly', () => {
-    const snapshot = snap({ test: false, required: false })
-    expect(snapshot.gate.required).toBe(false)
-    const verdict = passVerdict(snapshot)
-    expect(enforceTestGate(verdict, snapshot)).toBe(verdict)
-    expect(testSummaryForPass(snapshot)).toBe('not-required')
-  })
-
-  it('leaves revise and blocked untouched, even when tests were requested', () => {
-    const snapshot = snap({ test: false })
-    const revise: Verdict = {
-      verdict: 'revise',
-      reason: 'Missing tests.',
-      evidenceIds: ['E1'],
-      missing: ['Run tests.'],
-    }
-    expect(enforceTestGate(revise, snapshot)).toBe(revise)
-    const blocked: Verdict = {
-      verdict: 'blocked',
-      reason: 'Needs credentials.',
-      evidenceIds: [],
-      missing: [],
-    }
-    expect(enforceTestGate(blocked, snapshot)).toBe(blocked)
-  })
-
-  it('reports a failing latest test as failing the gate even if an earlier test passed', () => {
-    const snapshot = buildEvidenceSnapshot(
-      cartTurn({ test: true, testPasses: false }).build(),
-      1,
-    ) as EvidenceSnapshot
-    expect(snapshot.gate.satisfied).toBe(false)
-    expect(enforceTestGate(passVerdict(snapshot), snapshot).verdict).toBe('revise')
   })
 })
+
+function snapshot(events: Parameters<typeof buildEvidenceSnapshot>[0]): EvidenceSnapshot {
+  const value = buildEvidenceSnapshot(events, 1)
+  if (value === null) throw new Error('fixture did not build')
+  return value
+}

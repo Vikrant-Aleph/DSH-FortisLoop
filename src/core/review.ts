@@ -1,17 +1,26 @@
 /**
- * One verification request: consume the provider stream, handle cancellation,
- * parse the strict protocol, and apply the
- * deterministic test gate. No Host object is touched in this module.
+ * One independent, read-only verification request. This module only consumes
+ * a provider stream, handles cancellation, parses the
+ * strict five-field protocol, applies the deterministic test gate, and records
+ * provider usage. No Host object or main-Agent context is read here.
  */
 
-import { buildEvidenceMessage, REVIEW_SYSTEM_PROMPT } from './prompt.js'
-import type { EvidenceSnapshot, UnverifiedCode, VerifyResult } from './types.js'
-import { enforceTestGate, MAX_REVIEW_OUTPUT_CHARS, parseVerdict } from './verdict.js'
-
-export { buildEvidenceMessage, REVIEW_SYSTEM_PROMPT }
+import { buildVerifierUserMessage } from './prompt.js'
+import type { EvidenceSnapshot, ReviewErrorCode, ReviewMetrics, VerifyResult } from './types.js'
+import { enforceTestGate, MAX_REVIEW_OUTPUT_CHARS, parseVerificationResult } from './verdict.js'
 
 export type StreamReadResult =
-  { kind: 'text'; text: string } | { kind: 'failed'; code: UnverifiedCode } | { kind: 'cancelled' }
+  | { kind: 'text'; text: string; usage?: UsageSnapshot | undefined }
+  | { kind: 'failed'; code: ReviewErrorCode; usage?: UsageSnapshot | undefined }
+  | { kind: 'cancelled' }
+
+/** Provider-reported usage subset. Counts are disjoint: uncached input, cache read, cache write, output. */
+export interface UsageSnapshot {
+  uncachedInputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  outputTokens?: number
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -19,9 +28,47 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+function tokenCount(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key]
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function readUsage(value: unknown): UsageSnapshot | undefined {
+  const usage = asRecord(value)
+  if (usage === undefined) return undefined
+  const snapshot: UsageSnapshot = {}
+  const input = tokenCount(usage, 'inputTokens')
+  const cacheRead = tokenCount(usage, 'cacheReadTokens')
+  const cacheWrite = tokenCount(usage, 'cacheWriteTokens')
+  const output = tokenCount(usage, 'outputTokens')
+  if (input !== undefined) snapshot.uncachedInputTokens = input
+  if (cacheRead !== undefined) snapshot.cacheReadTokens = cacheRead
+  if (cacheWrite !== undefined) snapshot.cacheWriteTokens = cacheWrite
+  if (output !== undefined) snapshot.outputTokens = output
+  return Object.keys(snapshot).length > 0 ? snapshot : undefined
+}
+
+/** Keep only numeric provider usage facts; never copy arbitrary provider metadata. */
+export function metricsFromUsage(
+  usage: UsageSnapshot | undefined,
+  requestCount: number,
+  latencyMs: number,
+  route?: { provider: string; model: string },
+  attempt?: number,
+): ReviewMetrics {
+  const metrics: ReviewMetrics = { requestCount, latencyMs }
+  if (usage?.uncachedInputTokens !== undefined) metrics.uncachedInputTokens = usage.uncachedInputTokens
+  if (usage?.cacheReadTokens !== undefined) metrics.cacheReadTokens = usage.cacheReadTokens
+  if (usage?.cacheWriteTokens !== undefined) metrics.cacheWriteTokens = usage.cacheWriteTokens
+  if (usage?.outputTokens !== undefined) metrics.outputTokens = usage.outputTokens
+  if (route !== undefined) metrics.route = { ...route }
+  if (attempt !== undefined) metrics.attempt = attempt
+  return metrics
+}
+
 /**
- * Read text deltas only. Reasoning is ignored, a terminal `stop` finish is the
- * only successful end, and anything after the terminal finish is malformed.
+ * Read only text deltas and the terminal finish reason. Reasoning and tool
+ * arguments are ignored and malformed after-finish content is rejected.
  */
 export async function consumeReviewStream(
   stream: AsyncIterable<unknown>,
@@ -29,19 +76,26 @@ export async function consumeReviewStream(
 ): Promise<StreamReadResult> {
   let text = ''
   let finished = false
+  let usage: UsageSnapshot | undefined
   try {
     for await (const item of stream) {
       if (signal.aborted) return { kind: 'cancelled' }
-      if (finished) return { kind: 'failed', code: 'invalid-stream' }
+      if (finished) return { kind: 'failed', code: 'invalid-stream', usage }
       const chunk = asRecord(item)
       if (chunk === undefined || typeof chunk['type'] !== 'string') {
-        return { kind: 'failed', code: 'invalid-stream' }
+        return { kind: 'failed', code: 'invalid-stream', usage }
+      }
+      if (chunk['type'] === 'usage') {
+        usage = readUsage(chunk['usage']) ?? usage
+        continue
       }
       if (chunk['type'] === 'text-delta') {
-        if (typeof chunk['text'] !== 'string') return { kind: 'failed', code: 'invalid-stream' }
+        if (typeof chunk['text'] !== 'string') {
+          return { kind: 'failed', code: 'invalid-stream', usage }
+        }
         text += chunk['text']
         if (text.length > MAX_REVIEW_OUTPUT_CHARS) {
-          return { kind: 'failed', code: 'truncated-output' }
+          return { kind: 'failed', code: 'truncated-output', usage }
         }
         continue
       }
@@ -51,40 +105,54 @@ export async function consumeReviewStream(
       const kind = reason?.['kind']
       if (kind === 'stop') continue
       if (signal.aborted) return { kind: 'cancelled' }
-      if (kind === 'max-tokens') return { kind: 'failed', code: 'truncated-output' }
-      if (kind === 'aborted' || kind === 'error') return { kind: 'failed', code: 'request-failed' }
-      return { kind: 'failed', code: 'invalid-stream' }
+      if (kind === 'max-tokens') {
+        return { kind: 'failed', code: 'truncated-output', usage }
+      }
+      if (kind === 'aborted' || kind === 'error') {
+        return { kind: 'failed', code: 'request-failed', usage }
+      }
+      return { kind: 'failed', code: 'invalid-stream', usage }
     }
   } catch {
-    return signal.aborted ? { kind: 'cancelled' } : { kind: 'failed', code: 'request-failed' }
+    return signal.aborted ? { kind: 'cancelled' } : { kind: 'failed', code: 'request-failed', usage }
   }
   if (signal.aborted) return { kind: 'cancelled' }
-  if (!finished) return { kind: 'failed', code: 'invalid-stream' }
-  if (text.trim().length === 0) return { kind: 'failed', code: 'invalid-json' }
-  return { kind: 'text', text }
+  if (!finished) return { kind: 'failed', code: 'invalid-stream', usage }
+  if (text.trim().length === 0) return { kind: 'failed', code: 'invalid-json', usage }
+  return { kind: 'text', text, usage }
 }
 
 export interface VerificationInput {
   snapshot: EvidenceSnapshot
   signal: AbortSignal
-  /** Create the raw provider stream for one request attempt. */
-  stream: (signal: AbortSignal) => AsyncIterable<unknown>
+  /** Create the raw provider stream for one request. It must be an independent verifier request. */
+  stream: (signal: AbortSignal, prompt: string) => AsyncIterable<unknown>
+  /** Optional route and attempt labels for safe usage telemetry (never sent to the model). */
+  route?: { provider: string; model: string }
+  attempt?: number
 }
 
 /**
- * Run one verification request without a plugin-imposed deadline. A provider
- * failure, malformed stream, invalid JSON, or bad citation yields `unverified`;
- * only explicit cancellation yields `cancelled`.
+ * Run one independent verification request without a plugin-imposed deadline.
+ * Provider failure, malformed stream, invalid JSON, or an invalid result becomes
+ * a plugin-side ERROR outcome; only explicit turn cancellation yields
+ * `cancelled`. Business verdicts stay in `verdict` and are never merged with
+ * runtime errors.
  */
 export async function runVerification(input: VerificationInput): Promise<VerifyResult> {
-  const { snapshot, signal, stream } = input
+  const { snapshot, signal, stream, route, attempt } = input
   if (signal.aborted) return { kind: 'cancelled' }
 
+  const startedAt = Date.now()
   let internal: AbortController
   try {
     internal = new AbortController()
   } catch {
-    return { kind: 'unverified', code: 'request-failed' }
+    return {
+      kind: 'error',
+      code: 'request-failed',
+      metrics: metricsFromUsage(undefined, 0, Date.now() - startedAt, route, attempt),
+    }
   }
   let resolveExternal: ((value: 'external') => void) | undefined
   const externalPromise = new Promise<'external'>((resolve) => {
@@ -95,14 +163,19 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
     resolveExternal?.('external')
   }
   signal.addEventListener('abort', onAbort, { once: true })
-  if (signal.aborted) onAbort()
 
   let iterable: AsyncIterable<unknown>
   try {
-    iterable = stream(internal.signal)
+    iterable = stream(internal.signal, buildVerifierUserMessage(snapshot))
   } catch {
     signal.removeEventListener('abort', onAbort)
-    return signal.aborted ? { kind: 'cancelled' } : { kind: 'unverified', code: 'request-failed' }
+    return signal.aborted
+      ? { kind: 'cancelled' }
+      : {
+          kind: 'error',
+          code: 'request-failed',
+          metrics: metricsFromUsage(undefined, 1, Date.now() - startedAt, route, attempt),
+        }
   }
 
   const work = consumeReviewStream(iterable, internal.signal)
@@ -110,7 +183,7 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
     (result) => ({ kind: 'work' as const, result }),
     (): { kind: 'work'; result: StreamReadResult } => ({
       kind: 'work',
-      result: signal.aborted ? { kind: 'cancelled' } : { kind: 'failed', code: 'request-failed' },
+      result: { kind: 'failed', code: 'request-failed' },
     }),
   )
   let winner: { kind: 'work'; result: StreamReadResult } | { kind: 'external' }
@@ -120,11 +193,24 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
     signal.removeEventListener('abort', onAbort)
   }
 
+  const finishMetrics = (usage?: UsageSnapshot): ReviewMetrics =>
+    metricsFromUsage(usage, 1, Date.now() - startedAt, route, attempt)
   if (winner.kind === 'external' || signal.aborted) return { kind: 'cancelled' }
   if (winner.result.kind === 'cancelled') return { kind: 'cancelled' }
-  if (winner.result.kind === 'failed') return { kind: 'unverified', code: winner.result.code }
+  if (winner.result.kind === 'failed') {
+    return { kind: 'error', code: winner.result.code, metrics: finishMetrics(winner.result.usage) }
+  }
 
-  const parsed = parseVerdict(winner.result.text, new Set(snapshot.evidence.map((record) => record.id)))
-  if (!parsed.ok) return { kind: 'unverified', code: parsed.code }
-  return { kind: 'verdict', verdict: enforceTestGate(parsed.verdict, snapshot) }
+  const parsed = parseVerificationResult(winner.result.text)
+  if (!parsed.ok) {
+    return { kind: 'error', code: parsed.code, metrics: finishMetrics(winner.result.usage) }
+  }
+  return {
+    kind: 'verdict',
+    verdict: enforceTestGate(parsed.verdict, snapshot),
+    metrics: finishMetrics(winner.result.usage),
+  }
 }
+
+/** Re-export used by tests and the Host adapter. */
+export { VERIFIER_SYSTEM_PROMPT } from './prompt.js'

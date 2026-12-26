@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH-FortisLoop",
-    "description": "Independent completion checks for DeepSeek Harness, with gap feedback and rechecks within a per-turn budget of up to eight verification rounds.",
+    "description": "Independent, evidence-based completion checks for DeepSeek Harness, with five business verdicts, gap feedback, clarification, and bounded rechecks.",
     "detail": "docs/DETAIL.en.md"
   }
 }

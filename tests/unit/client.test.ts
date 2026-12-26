@@ -399,7 +399,7 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     expect(dicts.zh['passed.not-required']).toBe('验收通过 · 证据充分')
     expect(dicts.zh['not-passed']).toBe('未通过 · 已停止干预')
     expect(dicts.zh.blocked).toBe('受阻 · 需要你提供条件或权限')
-    expect(dicts.zh.unverified).toBe('未验证 · 已放行原流程')
+    expect(dicts.zh.unverified).toBe('未验证 · 证据不足')
     expect(dicts.zh['activity.thinking']).toBe('思考')
     expect(dicts.zh['activity.commands']).toBe('运行命令')
     expect(dicts.zh['activity.read']).toBe('读取')
@@ -936,7 +936,10 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     const cases: [string, string | undefined, 'en' | 'zh', string][] = [
       ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
       ['not-passed', undefined, 'en', 'FortisLoop · Not passed · intervention stopped'],
-      ['unverified', undefined, 'en', 'FortisLoop · Unverified · original flow continued'],
+      ['unverified', undefined, 'en', 'FortisLoop · Unverified · evidence is insufficient'],
+      ['incomplete', undefined, 'en', 'FortisLoop · Incomplete · gaps remain'],
+      ['needs-clarification', undefined, 'zh', 'FortisLoop · 需要澄清 · 等待你的回答'],
+      ['error', undefined, 'en', 'FortisLoop · Independent verification did not complete'],
       ['passed', undefined, 'en', 'FortisLoop · Check passed'],
       ['passed', 'verified', 'zh', 'FortisLoop · 验收通过 · 最新测试通过'],
       ['passed', 'not-required', 'zh', 'FortisLoop · 验收通过 · 证据充分'],

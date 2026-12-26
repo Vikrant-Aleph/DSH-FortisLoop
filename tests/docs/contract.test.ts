@@ -6,6 +6,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+import { resolveConfig } from '../../src/core/config.js'
 
 import {
   DOC_FILES,
@@ -17,12 +20,12 @@ import {
   ZH_INTRO,
   ZH_TAGLINE,
   extractFencedBlocks,
-  findStaleBudgetPhrases,
-  findHanCharacters,
   findStaleActivityPhrases,
+  findStaleBudgetPhrases,
   findStaleReleasePhrases,
   findStaleStatusPhrases,
   findStaleVerifierPhrases,
+  findHanCharacters,
   headings,
   remoteUrls,
   validateBilingualPairs,
@@ -31,8 +34,8 @@ import {
   validateMetadataAndAssets,
   validateReadme,
   validateRelativeLinks,
-  validateStaleBudgetWording,
   validateStaleActivityWording,
+  validateStaleBudgetWording,
   validateStaleReleaseWording,
   validateStaleStatusWording,
   validateStaleVerifierWording,
@@ -46,13 +49,21 @@ const readJson = (rel: string): Record<string, unknown> =>
 
 const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
+const CURRENT_VERSION = '0.1.0-beta.2'
+const CURRENT_TAG = `v${CURRENT_VERSION}`
+const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
+const PREVIOUS_VERSION = '0.1.0-beta.1'
+const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
+const PREVIOUS_TARBALL = `dsh-fortisloop-${PREVIOUS_VERSION}.tgz`
 const VERIFIED_DSH_VERSIONS = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']
+const DOC_WITH_META = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /** Copy the documentation contract inputs to an isolated directory for mutation tests. */
 function copyDocs(target: string): void {
   fs.mkdirSync(path.join(target, 'docs'), { recursive: true })
   fs.mkdirSync(path.join(target, 'assets'), { recursive: true })
   fs.mkdirSync(path.join(target, 'locale'), { recursive: true })
+  fs.cpSync(path.join(root, 'eval', 'offline'), path.join(target, 'eval', 'offline'), { recursive: true })
   for (const name of fs.readdirSync(path.join(root, 'docs'))) {
     if (name.endsWith('.md')) fs.copyFileSync(path.join(root, 'docs', name), path.join(target, 'docs', name))
   }
@@ -71,6 +82,7 @@ function copyDocs(target: string): void {
     'CHANGELOG.md',
     'package.json',
     'icon.svg',
+    'LICENSE',
   ]) {
     fs.copyFileSync(path.join(root, name), path.join(target, name))
   }
@@ -106,6 +118,8 @@ describe('documentation contract', () => {
       'Check failed · repair requested',
       'Reviewing evidence…',
       'Remediating',
+      '验收未通过 · 已请求修复',
+      '未通过 · 已停止干预',
     ]) {
       expect(read('README.md'), forbidden).not.toContain(forbidden)
     }
@@ -113,9 +127,16 @@ describe('documentation contract', () => {
     expect(read('README.en.md').indexOf(EN_INTRO)).toBeLessThan(
       read('README.en.md').indexOf('## Installation'),
     )
+    for (const file of DOC_FILES) {
+      const text = read(file)
+      expect(text, file).not.toContain('This page is for')
+      expect(text, file).not.toContain('本页面向')
+      expect(text, file).not.toContain('| Audience |')
+      expect(text, file).not.toContain('适合谁')
+    }
   })
 
-  it('keeps exactly two independent Mermaid flowcharts per README and shared structure', () => {
+  it('keeps exactly two independent Mermaid flowcharts with current protocol labels', () => {
     const en = extractMermaidBlocks(read('README.en.md'))
     const zh = extractMermaidBlocks(read('README.md'))
     expect(en).toHaveLength(2)
@@ -137,7 +158,9 @@ describe('documentation contract', () => {
       expect(second).toContain('Q -->|')
       expect(second).toContain('V -->|')
       expect(second).toContain('class A,B,C,D,E,Q base')
-      expect(second).toContain('class N,K,U,Z endNode')
+      expect(second).toContain('class V,F review')
+      expect(second).toContain('class R retry')
+      expect(second).toContain('class I,U,K,L,X,Z endNode')
     }
     for (const label of ['User task', 'Calls a tool?', 'Turn ends']) expect(en[0]).toContain(label)
     for (const label of ['用户任务', '调用工具？', '本轮结束']) expect(zh[0]).toContain(label)
@@ -147,12 +170,14 @@ describe('documentation contract', () => {
       'Enabled and eligible?',
       'Not eligible · original flow ends unchanged',
       'Check passed',
-      'Feedback gap · continue within budget',
-      'Not passed · intervention stopped',
-      'Blocked · explain and end',
-      'Unverified · original flow continues - not a pass',
-      'Actionable gap with budget remaining',
-      'Eighth round still needs repair or steering budget exhausted',
+      'Incomplete · gaps remain',
+      'Unverified · evidence is insufficient',
+      'Needs clarification · waiting for your answer',
+      'Blocked · needs your input or permission',
+      'Independent verification did not complete',
+      'Feedback gap · main Agent repairs',
+      'Feedback and recheck within budget',
+      'Failed or could not finish',
     ]) {
       expect(en[1], label).toContain(label)
     }
@@ -160,39 +185,39 @@ describe('documentation contract', () => {
       '启用且满足验收条件？',
       '不进入验收 · 原流程照常结束',
       '验收通过',
-      '反馈缺口 · 预算内继续',
-      '未通过 · 停止干预',
-      '受阻 · 说明原因并结束',
-      '未验证 · 原流程继续（不算通过）',
-      '验收发现可补的缺口且预算尚余',
-      '第八次仍需修复或引导预算耗尽',
+      '仍有遗漏 · 需要修复',
+      '未验证 · 证据不足',
+      '需要澄清 · 等待你的回答',
+      '受阻 · 需要你提供条件或权限',
+      '独立验收未完成',
+      '反馈缺口 · 主 Agent 修复',
+      '预算内发反馈并复验',
+      '失败或无法完成',
     ]) {
       expect(zh[1], label).toContain(label)
     }
     for (const stale of [
-      'First actionable gap',
-      'Blocked or recheck not passed',
-      'Check could not complete',
+      'Not passed · intervention stopped',
+      'Unverified · original flow continues',
+      'Blocked · explain and end',
+      'Eighth round still needs repair',
+      'Feedback gap · continue within budget',
     ]) {
-      expect(en[1]).not.toContain(stale)
+      expect(en[1], stale).not.toContain(stale)
     }
-    for (const stale of ['首次发现可补缺口', '受阻或复验未过', '验收异常']) {
-      expect(zh[1]).not.toContain(stale)
+    for (const stale of [
+      '未通过 · 已停止干预',
+      '未验证 · 已放行原流程',
+      '受阻 · 说明原因并结束',
+      '第八次仍需修复',
+      '反馈缺口 · 预算内继续',
+    ]) {
+      expect(zh[1], stale).not.toContain(stale)
     }
-    expect(read('README.en.md')).toContain('eight reviews and seven steering messages')
+    expect(read('README.en.md')).toContain('at most two reviews')
     expect(read('README.en.md')).toContain('this is not a pass')
-    expect(read('README.en.md')).toContain('Not passed · intervention stopped')
-    expect(read('README.en.md')).toContain('Blocked · explain and end')
-    expect(read('README.en.md')).toContain('Unverified · original flow continues - not a pass')
-    expect(read('README.md')).toContain('八次验收、七条引导')
-    expect(read('README.md')).toContain('并不代表通过')
-    expect(read('README.md')).toContain('未通过 · 已停止干预')
-    expect(read('README.md')).toContain('受阻 · 说明原因并结束')
-    expect(read('README.md')).toContain('未验证 · 原流程继续（不算通过）')
-    for (const stale of ['not-passed', '`blocked`', '`unverified`', '`revise`', 'request-failed']) {
-      expect(read('README.en.md'), stale).not.toContain(stale)
-      expect(read('README.md'), stale).not.toContain(stale)
-    }
+    expect(read('README.md')).toContain('最多两次验收')
+    expect(read('README.md')).toContain('不算通过')
   })
 
   it('references the local logo in both README title areas with localized alternative text', () => {
@@ -217,7 +242,7 @@ describe('documentation contract', () => {
         expect(url).not.toContain('github.com')
       }
       expect(urls.filter((url) => !url.startsWith('https://img.shields.io/badge/')).sort()).toEqual(
-        ['https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1'].sort(),
+        [`https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/${CURRENT_TAG}`].sort(),
       )
       const joined = urls.join('\n')
       expect(joined).toContain('License-MIT-2366A0')
@@ -227,61 +252,131 @@ describe('documentation contract', () => {
     for (const readme of READMES) expect(read(readme)).not.toMatch(/\bnpm\s+install\b/)
   })
 
-  it('removes superseded single-remediation wording and states the eight-review/seven-steer cap', () => {
-    const scanned = [...DOC_FILES, 'CHANGELOG.en.md', 'CHANGELOG.md', 'locale/en.json', 'locale/zh.json']
-    for (const file of scanned) expect(findStaleBudgetPhrases(read(file)), file).toEqual([])
+  it('removes obsolete eight-round/subagent wording and states the two-review/one-feedback budget and no-timeout contract', () => {
+    for (const file of DOC_WITH_META) {
+      const text = read(file)
+      expect(findStaleBudgetPhrases(text), file).toEqual([])
+      expect(findStaleVerifierPhrases(text), file).toEqual([])
+      expect(findStaleStatusPhrases(text), file).toEqual([])
+      expect(findStaleActivityPhrases(text), file).toEqual([])
+      expect(findStaleReleasePhrases(text), file).toEqual([])
+    }
     expect(validateStaleBudgetWording(root)).toEqual([])
+    expect(validateStaleVerifierWording(root)).toEqual([])
+    expect(validateStaleStatusWording(root)).toEqual([])
+    expect(validateStaleActivityWording(root)).toEqual([])
+    expect(validateStaleReleaseWording(root)).toEqual([])
+
+    expect(findStaleBudgetPhrases('up to eight verification rounds and seven steering messages')).not.toEqual(
+      [],
+    )
+    expect(findStaleBudgetPhrases('最多八次验收和七条引导')).not.toEqual([])
+    expect(
+      findStaleBudgetPhrases(
+        'at most two reviews, an initial review plus one recheck, and one automatic remediation message',
+      ),
+    ).toEqual([])
+    expect(findStaleBudgetPhrases('默认每任务最多两次验收和一条自动修复反馈')).toEqual([])
+    expect(
+      findStaleVerifierPhrases(
+        'verifier subagent through subagents spawn startActivation FortisLoop independent verification',
+      ),
+    ).not.toEqual([])
+    expect(findStaleVerifierPhrases('插件不设置验收超时')).toEqual([])
+    expect(
+      findStaleVerifierPhrases('ctx.llm.stream temperature 0 maxTokens 4096 timeoutMs 15000'),
+    ).not.toEqual([])
+    expect(
+      findStaleStatusPhrases('not-passed remediating revised Check failed · repair requested'),
+    ).not.toEqual([])
+    expect(
+      findStaleStatusPhrases('reviewing passed incomplete unverified needs-clarification blocked error'),
+    ).toEqual([])
+    expect(
+      findStaleActivityPhrases('verifier-child activities are captured; activity extraction; fl-act-*'),
+    ).not.toEqual([])
+    expect(
+      findStaleActivityPhrases(
+        'The current Host collects no verification activities; legacy activity rendering is for old data only.',
+      ),
+    ).toEqual([])
+    expect(
+      findStaleReleasePhrases(
+        'v0.1.0 is unreleased; dsh-fortisloop-0.1.0.tgz; no Git remote; First-release steps (v0.1.0)',
+      ),
+    ).not.toEqual([])
+
     const caps: Record<string, string[]> = {
-      'README.en.md': ['eight reviews and seven steering messages', 'Not passed · intervention stopped'],
-      'README.md': ['八次验收子 Agent 运行', '七条引导消息', '未通过 · 已停止干预'],
+      'README.en.md': [
+        'at most two reviews',
+        'one automatic remediation message',
+        'no plugin-imposed timeout or deadline',
+      ],
+      'README.md': ['最多两次验收', '一条自动修复反馈', '没有插件设置的超时或截止时间'],
       'docs/architecture.en.md': [
-        'at most 8 verifier subagent runs (verification rounds) and 7 steering messages per turn',
-        'not-passed',
+        'MAX_REVIEWS_PER_TASK = 2',
+        'MAX_STEERS_PER_TASK = 1',
+        'no verification timeout or deadline',
       ],
-      'docs/architecture.md': ['最多 8 次验收子 Agent 运行（验收轮次）和 7 条引导消息', 'not-passed'],
-      'docs/usage.en.md': ['at most eight verifier runs and seven steering messages', 'not-passed'],
-      'docs/usage.md': ['每轮最多八次验收子 Agent 运行和七条引导消息', 'not-passed'],
+      'docs/architecture.md': [
+        'MAX_REVIEWS_PER_TASK = 2',
+        'MAX_STEERS_PER_TASK = 1',
+        '不设置验收超时或截止时间',
+      ],
+      'docs/usage.en.md': [
+        'at most two reviews',
+        'one automatic remediation message',
+        'no plugin-imposed timeout or deadline',
+      ],
+      'docs/usage.md': ['最多两次验收', '一条自动修复反馈', '没有插件设置的超时或截止时间'],
       'docs/DETAIL.en.md': [
-        'at most eight verification rounds and seven steering messages',
-        'Not passed · intervention stopped',
+        'at most two reviews',
+        'one automatic remediation message',
+        'no plugin-imposed timeout or deadline',
       ],
-      'docs/DETAIL.md': ['每轮最多八次验收和七条引导消息', '未通过 · 已停止干预'],
-      'CONTRIBUTING.en.md': ['max 8 verifier runs (verification rounds) and 7 steers per turn'],
-      'CONTRIBUTING.md': ['每轮最多 8 次验收子 Agent 运行（验收轮次）与 7 条引导'],
-      'locale/en.json': ['eight verification rounds'],
-      'locale/zh.json': ['最多八次验收'],
+      'docs/DETAIL.md': ['最多两次验收', '一条自动修复反馈', '没有插件设置的超时或截止时间'],
+      'CONTRIBUTING.en.md': [
+        'timeoutMs',
+        'no plugin-imposed timeout or deadline',
+        'at most 2 reviews',
+        '1 feedback message',
+      ],
+      'CONTRIBUTING.md': ['timeoutMs', '验收不设插件侧超时或截止时间', '最多 2 次验收', '1 条反馈'],
+      'locale/en.json': ['five business verdicts', 'bounded rechecks'],
+      'locale/zh.json': ['五种证据驱动的业务结论', '有限预算'],
     }
     for (const [file, tokens] of Object.entries(caps)) {
       for (const token of tokens) expect(read(file), `${file} should contain ${token}`).toContain(token)
     }
-    expect(read('README.en.md')).toMatch(/blocked.*unverified.*terminal|blocked.*unverified/i)
-    expect(
-      findStaleBudgetPhrases('old copy said one chance and at most two verification requests'),
-    ).not.toEqual([])
-    expect(findStaleBudgetPhrases('旧文案写仅一次、最多两次和一次补救机会')).not.toEqual([])
-    expect(findStaleBudgetPhrases('eight verification requests and seven steering messages')).toEqual([])
+    for (const [file, bad] of [
+      ['locale/en.json', 'eight'],
+      ['locale/zh.json', '八次'],
+      ['CHANGELOG.en.md', 'eight'],
+    ] as const) {
+      if (file.startsWith('CHANGELOG')) continue
+      expect(read(file), file).not.toContain(bad)
+    }
   })
 
   it('fixes brand names, taglines, version pins, config defaults, and release asset naming', () => {
     const pkg = readJson('package.json')
     expect(pkg.name).toBe('dsh-fortisloop')
-    expect(pkg.version).toBe('0.1.0-beta.1')
+    expect(pkg.version).toBe(CURRENT_VERSION)
     expect(pkg.engines).toEqual({ node: '^24.22.3 || >=26.13.1', dsh: DSH_RANGE })
     expect(pkg.packageManager).toBe('pnpm@11.28.5')
     expect(read('README.md').startsWith('<p align="left">')).toBe(true)
     for (const readme of READMES) {
       const text = read(readme)
       expect(text).toContain('DSH-FortisLoop')
-      expect(text).toContain('0.1.0-beta.1')
-      expect(text).toContain('v0.1.0-beta.1')
-      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
-      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
+      expect(text).toContain(CURRENT_VERSION)
+      expect(text).toContain(CURRENT_TAG)
+      expect(text).toContain(CURRENT_TARBALL)
+      expect(text).toContain(`https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/${CURRENT_TAG}`)
+      expect(text).toContain(PREVIOUS_VERSION)
       expect(text).toContain('git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git')
       expect(text).toContain('cd DSH-FortisLoop')
-      expect(text).toContain('dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz')
-      expect(text).toContain(
-        'npx @deepseek-ai/dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
-      )
+      expect(text).toContain(`dsh plugin --profile web add .\\${CURRENT_TARBALL}`)
+      expect(text).toContain(`npx @deepseek-ai/dsh plugin --profile web add .\\${CURRENT_TARBALL}`)
       expect(text).toContain('pnpm pack')
       expect(text).toContain('dsh-fortisloop')
       expect(text).toContain(DSH_RANGE)
@@ -291,15 +386,20 @@ describe('documentation contract', () => {
       expect(text).toContain('0.2.x')
       expect(text).toContain('^24.22.3 || >=26.13.1')
       expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
+      expect(text).toContain('`timeoutMs`')
+      expect(text).toMatch(/没有插件设置的超时或截止时间|no plugin-imposed timeout or deadline/)
+      expect(text).toContain('`llm`')
       expect(text).toMatch(/npm is not published|npm 也未发布|npm 尚未发布|没有 npm 发布|没有发布到 npm/)
       expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
     }
     expect(read('README.en.md')).toContain('GitHub prerelease')
     expect(read('README.md')).toContain('GitHub 预发布版')
     expect(read('README.md')).not.toContain('GitHub prerelease')
-    expect(read('README.en.md')).toContain('Build and install current main locally')
+    expect(read('README.en.md')).toContain('Install the GitHub prerelease')
+    expect(read('README.en.md')).toContain('Build from source')
     expect(read('README.en.md')).toContain('earlier build')
-    expect(read('README.md')).toContain('本地构建安装（当前 main，尚未发布）')
+    expect(read('README.md')).toContain('安装 GitHub 预发布版')
+    expect(read('README.md')).toContain('从源码构建')
     expect(read('README.md')).toContain('较早的构建')
     for (const readme of READMES) {
       const text = read(readme)
@@ -307,27 +407,30 @@ describe('documentation contract', () => {
       expect(text, readme).not.toContain('旧的 36×36 图标')
       expect(text, readme).not.toContain('.zh-CN.md')
     }
-    for (const file of DOC_FILES) {
-      expect(read(file), file).not.toMatch(/0\.1\.0-beta\.2|v0\.1\.0-beta\.2/)
-    }
     for (const contributing of ['CONTRIBUTING.en.md', 'CONTRIBUTING.md']) {
       const text = read(contributing)
       expect(text).toContain(DSH_RANGE)
       for (const version of VERIFIED_DSH_VERSIONS) expect(text).toContain(version)
-      expect(text).toContain('DSH-FortisLoop v0.1.0-beta.1')
-      expect(text).toContain('v0.1.0-beta.1')
-      expect(text).toContain('2026-12-26')
+      expect(text).toContain(`DSH-FortisLoop ${CURRENT_TAG}`)
+      expect(text).toContain(CURRENT_TAG)
+      expect(text).toContain('2026-12-27')
       expect(text).toContain('GitHub prerelease')
-      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
-      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
+      expect(text).toContain(CURRENT_TARBALL)
+      expect(text).toContain(`${CURRENT_TARBALL}.sha256`)
       expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop')
-      expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
+      expect(text).toContain(`https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/${CURRENT_TAG}`)
+      expect(text).toContain(PREVIOUS_TAG)
+      expect(text).toContain(PREVIOUS_TARBALL)
+      expect(text).toContain('2026-12-26')
       expect(text).toContain('pnpm verify')
       expect(text).toContain('--require-tag')
       expect(text).toContain('--prerelease')
       expect(text).toContain('--out-dir')
       expect(text).toContain('dist/index.js')
       expect(text).toContain('dist/core/**')
+      expect(text).toContain('ctx.llm.stream')
+      expect(text).toContain('timeoutMs')
+      expect(text).toMatch(/验收不设插件侧超时或截止时间|no plugin-imposed timeout or deadline/)
       expect(text).not.toContain('`files` includes `dist`')
       expect(text).not.toContain('`files` 包含 `dist`')
       expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
@@ -344,119 +447,35 @@ describe('documentation contract', () => {
     expect(read('docs/DETAIL.en.md')).not.toContain('简体中文')
   })
 
-  it('documents the verifier subagent, hybrid status history, route, retention, activities, and 修复 UI wording', () => {
-    const scanned = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
-    for (const file of scanned) {
-      expect(findStaleActivityPhrases(read(file)), file).toEqual([])
-      expect(findStaleReleasePhrases(read(file)), file).toEqual([])
-      expect(findStaleStatusPhrases(read(file)), file).toEqual([])
-      expect(findStaleVerifierPhrases(read(file)), file).toEqual([])
-    }
-    expect(validateStaleActivityWording(root)).toEqual([])
-    expect(validateStaleReleaseWording(root)).toEqual([])
-    expect(validateStaleStatusWording(root)).toEqual([])
-    expect(validateStaleVerifierWording(root)).toEqual([])
-    expect(
-      findStaleStatusPhrases(
-        'no turnTail; terminal-only; fetched once when that reply renders; below the composer; 正在补救; 状态条; polled every 2 seconds',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleStatusPhrases(
-        'fortisloop-status-1 through fortisloop-status-8 anchor at step/end; revised shows the failed attempt; groupTree: turn',
-      ),
-    ).toEqual([])
-    expect(
-      findStaleStatusPhrases(
-        'anchorSeq = lastSeq + 0.06; anchored after the latest turn event; the live custom FortisLoop Chat node; while the turn node is open; the same retained history; the tail entry renders the same component in closed mode; every published history row for the turn',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleStatusPhrases(
-        'Remediating · gaps sent to the agent; 正在修复 · 已请求补充证据; including the live `reviewing` and `remediating` rows; 包括实时的 `reviewing` 与 `remediating` 行',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleVerifierPhrases('ctx.llm.stream with temperature 0 and maxTokens 1024; 15 seconds; 15000'),
-    ).not.toEqual([])
-    expect(
-      findStaleVerifierPhrases('subagents spawn startActivation VERIFIER_AGENT_PROMPT; dispose()'),
-    ).toEqual([])
-    expect(
-      findStaleActivityPhrases(
-        'Compact, redacted, single-line excerpts of at most 180 characters; no full tool output; raw tool output, prompts, and final assistant prose are not rows; activities and history are not in the log line',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleActivityPhrases(
-        '活动文本经过脱敏、单行，最多 180 字符；不含完整工具输出；原始工具输出、提示词与最终助手正文都不是活动行；活动与历史不在日志行中',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleActivityPhrases(
-        'Summaries are at most 240 characters; redacted excerpts up to 8,000 and 4,000 characters; raw full tool output is never sent as a whole',
-      ),
-    ).toEqual([])
-    expect(
-      findStaleActivityPhrases(
-        'Only `reviewing` and `remediating` history entries may carry `activities`; main-Agent repair activities; repair group; repair children; repairCollectors; 修复活动采集器; 修复组',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleActivityPhrases(
-        'Only `reviewing` entries carry `activities`; `remediating` entries carry `detail` only; main-Agent remediation stays in the native process summary',
-      ),
-    ).toEqual([])
-    expect(
-      findStaleReleasePhrases(
-        '0.1.0 has not been released to npm or as a GitHub Release; v0.1.0 is unreleased; dsh-fortisloop-0.1.0.tgz; no Git remote; no remote Actions run; First-release steps (v0.1.0)',
-      ),
-    ).not.toEqual([])
-    expect(
-      findStaleReleasePhrases(
-        '0.1.0-beta.1 is a GitHub prerelease, not on npm; v0.1.0-beta.1 (2026-12-26); dsh-fortisloop-0.1.0-beta.1.tgz; stable 0.1.0 version examples remain distinct',
-      ),
-    ).toEqual([])
-
+  it('documents the direct verifier protocol, budgets, templates, states, and metrics without old subagent claims', () => {
     const enReadme = read('README.en.md')
     const zhReadme = read('README.md')
     expect(enReadme).toContain('Where is the FortisLoop status shown?')
     expect(zhReadme).toContain('在哪里看到 FortisLoop 状态？')
-    for (const file of DOC_FILES) {
-      const text = read(file)
-      expect(text, file).not.toMatch(/timeoutMs|\b(?:120000|600000|60000)\b|`timeout`|code=timeout/)
-    }
-    for (const token of ['FortisLoop independent verification', 'enabled']) {
-      expect(enReadme, token).toContain(token)
-      expect(zhReadme, token).toContain(token)
-    }
     for (const token of [
-      'Check failed · repair requested',
-      'Check passed · latest tests passed',
-      'Check passed · evidence supports completion',
-      'Not passed · intervention stopped',
-      'Unverified · original flow continues',
+      'Reviewing evidence…',
+      'Check passed',
+      'Incomplete · gaps remain',
+      'Unverified · evidence is insufficient',
+      'Needs clarification · waiting for your answer',
+      'Blocked · needs your input or permission',
+      'Independent verification did not complete',
     ]) {
       expect(enReadme, token).toContain(token)
     }
     for (const token of [
-      '验收未通过 · 已请求修复',
-      '验收通过 · 最新测试通过',
-      '验收通过 · 证据充分',
-      '未通过 · 已停止干预',
-      '未验证 · 已放行原流程',
+      '正在验收…',
+      '验收通过',
+      '仍有遗漏 · 需要修复',
+      '未验证 · 证据不足',
+      '需要澄清 · 等待你的回答',
+      '受阻 · 需要你提供条件或权限',
+      '独立验收未完成',
     ]) {
       expect(zhReadme, token).toContain(token)
     }
-    expect(zhReadme).not.toContain('Check failed · repair requested')
-    expect(zhReadme).not.toContain('Reviewing evidence…')
-    expect(zhReadme).not.toContain('Remediating')
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
-    expect(enReadme).not.toContain('This page is for')
-    expect(zhReadme).not.toContain('本页面向')
-    expect(enReadme).not.toContain('| Audience |')
-    expect(zhReadme).not.toContain('适合谁')
 
     const implementationTokens = [
       'fortisloop-status-1',
@@ -491,11 +510,16 @@ describe('documentation contract', () => {
       }
     }
 
-    expect(read('docs/usage.en.md')).not.toContain('This guide is for')
-    expect(read('docs/usage.md')).not.toContain('本页面向')
     for (const file of ['docs/usage.en.md', 'docs/usage.md']) {
       const text = read(file)
-      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toContain('ctx.llm.stream')
+      expect(text, file).toContain("inject = ['llm']")
+      expect(text, file).toContain('timeoutMs')
+      expect(text, file).toMatch(/没有插件设置的超时或截止时间|no plugin-imposed timeout or deadline/)
+      expect(text, file).toContain('FortisLoop review metrics')
+      expect(text, file).toContain('FortisLoop review cache summary')
+      expect(text, file).toContain('FortisLoop main flow usage')
+      expect(text, file).toContain('cacheHitRate')
       expect(text, file).toContain('example-session')
       expect(text, file).not.toContain('cart-session')
     }
@@ -504,7 +528,6 @@ describe('documentation contract', () => {
     expect(read('docs/usage.en.md')).toContain('Logs and diagnostics')
     expect(read('docs/usage.md')).toContain('你会看到什么')
     expect(read('docs/usage.md')).toContain('正在验收…')
-    expect(read('docs/usage.md')).toContain('正在修复')
     expect(read('docs/usage.md')).toContain('日志与诊断')
 
     expect(read('docs/DETAIL.en.md')).toContain('What it does')
@@ -515,80 +538,103 @@ describe('documentation contract', () => {
       const text = read(file)
       expect(text, file).toContain(DSH_RANGE)
       for (const version of VERIFIED_DSH_VERSIONS) expect(text, file).toContain(version)
-      expect(text, file).toContain('FortisLoop independent verification')
+      expect(text, file).toMatch(/没有插件设置的超时或截止时间|no plugin-imposed timeout or deadline/)
       expect(text, file).toContain('enabled: false')
+      expect(text, file).not.toContain('FortisLoop independent verification')
     }
 
     for (const file of ['docs/architecture.en.md', 'docs/architecture.md']) {
       const text = read(file)
-      expect(text, file).toContain('subagents')
-      expect(text, file).toContain('spawn')
-      expect(text, file).toContain('startActivation')
-      expect(text, file).toContain('800 ms')
-      expect(text, file).toContain('conversation.chat.node')
-      expect(text, file).toContain('conversation.chat.turnTail')
-      expect(text, file).toContain('MAX_RETAINED_STATUSES_PER_SESSION = 32')
-      expect(text, file).toContain('MAX_STATUS_ACTIVITIES = 64')
-      expect(text, file).toContain('api/fortisloop.status?sessionId=<id>&turn=<n>')
-      expect(text, file).toContain('activities')
-      expect(text, file).toContain('hidden')
-      expect(text, file).toContain('visibility')
-      expect(text, file).toContain('240')
-      expect(text, file).toContain('8,000')
-      expect(text, file).toContain('4,000')
-      expect(text, file).toContain('createActivityCollector')
-      expect(text, file).toContain(DSH_RANGE)
-      for (const version of VERIFIED_DSH_VERSIONS) expect(text, file).toContain(version)
-      expect(text, file).toContain('tool:<callId>')
-      expect(text, file).toContain("state: 'error'")
-      expect(text, file).toContain('fl-act-*')
-      expect(text, file).toContain("groupTree: 'turn'")
-      expect(text, file).toContain('FortisLoop independent verification')
-      expect(text, file).toContain('data-fortisloop-status')
-      expect(text, file).toContain('reviewing')
+      expect(text, file).toContain('MAX_REVIEWS_PER_TASK = 2')
+      expect(text, file).toContain('MAX_STEERS_PER_TASK = 1')
+      expect(text, file).toContain('VERIFIER_SYSTEM_PROMPT')
+      expect(text, file).toContain('buildVerifierUserMessage')
+      expect(text, file).toContain('ctx.llm.stream')
+      expect(text, file).toContain('4096')
+      expect(text, file).toContain('fortisloop-review')
+      expect(text, file).toContain('timeoutMs')
+      expect(text, file).toMatch(/不设置验收超时或截止时间|no verification timeout or deadline/)
       for (const token of [
+        'PASS',
+        'INCOMPLETE',
+        'UNVERIFIED',
+        'NEEDS_CLARIFICATION',
+        'BLOCKED',
+        'priorClarifications',
+        'requirements',
+        'context',
+        'objectiveEvidence',
+        'deliverable',
+        'testOutcome',
+        'ask_user_question',
+        'user-question-reply',
+        'FortisLoop review metrics',
+        'FortisLoop review cache summary',
+        'FortisLoop main flow usage',
+        'cacheHitRate',
+        'totalInputTokens',
+        'requests=unknown',
+        'latencyMs=unknown',
+        'cacheReadTokens',
+        'cacheWriteTokens',
+        'uncachedInputTokens',
+        'outputTokens',
+        'Status: INCOMPLETE',
+        'Attempt: 1/2',
+        '1. Requirement:',
+        'Finding:',
+        'Suggested action:',
+        'Missing evidence:',
+        '1. Question:',
+        'Reason:',
+        'Options:',
+        'Recommendation:',
+        'conversation.chat.node',
+        'conversation.chat.turnTail',
+        'uiConversation',
+        'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+        'MAX_STATUS_ACTIVITIES = 64',
+        'api/fortisloop.status?sessionId=<id>&turn=<n>',
+        '@deepseek-ai/dsh-client-ui-chat',
+        'dsh.client.inject',
+        '800 ms',
+        'hidden',
+        'visibility',
+        'activities',
+        "groupTree: 'turn'",
+        'data-fortisloop-status',
         'fortisloop-status-1',
         'fortisloop-status-8',
         'MAX_REVIEW_SLOTS = 8',
         'step/end',
         'boundaries',
-        'revised',
         'data-fortisloop-slot',
         'tailView',
       ]) {
         expect(text, file).toContain(token)
       }
-      expect(text, file).not.toContain('正在补救')
+      expect(text, file).not.toContain('FortisLoop independent verification')
     }
-    expect(read('docs/architecture.en.md')).not.toContain('This document is for')
-    expect(read('docs/architecture.en.md')).toContain('## Quick summary')
-    expect(read('docs/architecture.md')).not.toContain('本文面向')
-    expect(read('docs/architecture.md')).toContain('## 快速摘要')
-    for (const file of ['docs/architecture.en.md', 'docs/architecture.md']) {
-      const text = read(file)
-      expect(text, file).toContain('VERIFIER_AGENT_PROMPT')
-      expect(text, file).toContain('@deepseek-ai/dsh-client-ui-chat')
-      expect(text, file).toContain('dsh.client.inject')
-      expect(text, file).toContain('fortisloop-status')
-      expect(text, file).toContain('session/event')
-      expect(text, file).toContain('snapshotEvents()')
-      expect(text, file).toContain("getProvider('spawn')")
-    }
-    expect(read('docs/architecture.en.md')).toContain('only verification-agent work')
-    expect(read('docs/architecture.en.md')).toContain('Turn-level')
-    expect(read('docs/architecture.en.md')).toContain('Internal only (not rendered)')
-    expect(read('docs/architecture.en.md')).toContain('Input')
-    expect(read('docs/architecture.en.md')).toContain('Output')
-    expect(read('docs/architecture.en.md')).toContain('Check failed · repair requested')
-    expect(read('docs/architecture.md')).toContain('只显示验收子 Agent')
-    expect(read('docs/architecture.md')).toContain('轮次级')
-    expect(read('docs/architecture.md')).toContain('仅内部（不渲染）')
-    expect(read('docs/architecture.md')).toContain('输入')
-    expect(read('docs/architecture.md')).toContain('输出')
-    expect(read('docs/architecture.md')).toContain('验收未通过 · 已请求修复')
-    expect(read('docs/architecture.en.md')).toContain('highest turn')
-    expect(read('docs/architecture.en.md')).toContain('native process summary')
-    expect(read('docs/architecture.md')).toContain('正在分析请求')
+    expect(read('docs/architecture.en.md')).toContain('does not claim perfect semantic requirement rewriting')
+    expect(read('docs/architecture.md')).toContain('不声称做到了完美的语义需求改写')
+    expect(read('docs/architecture.en.md')).toContain(
+      'Selected from the preceding main-Agent options: option 2 = JSON',
+    )
+    expect(read('docs/architecture.en.md')).toContain('export the report with Chinese headers and no upload')
+    expect(read('docs/architecture.en.md')).toContain('export only this month')
+    expect(read('docs/architecture.en.md')).toContain('switches the format back to CSV')
+    expect(read('docs/architecture.md')).toContain(
+      'Selected from the preceding main-Agent options: option 2 = JSON',
+    )
+    expect(read('docs/architecture.md')).toContain('导出报表、中文表头、不要上传')
+    expect(read('docs/architecture.md')).toContain('只导出本月')
+    expect(read('docs/architecture.md')).toContain('把格式改回 CSV')
+    expect(read('docs/architecture.en.md')).toContain('Address only the unresolved requirements above')
+    expect(read('docs/architecture.en.md')).toContain('Verify the existing implementation first')
+    expect(read('docs/architecture.en.md')).toContain('Ask the user the unanswered key questions once')
+    expect(read('docs/architecture.md')).toContain('请只处理上述未解决的需求')
+    expect(read('docs/architecture.md')).toContain('先验证现有实现')
+    expect(read('docs/architecture.md')).toContain('请用用户的语言一次问清尚未回答的关键问题')
 
     expect(read('CONTRIBUTING.en.md')).not.toContain('This guide is for contributors.')
     expect(read('CONTRIBUTING.en.md')).toContain('## Quick start')
@@ -598,49 +644,59 @@ describe('documentation contract', () => {
       const text = read(file)
       expect(text, file).toContain('conversation.chat.node')
       expect(text, file).toContain('conversation.chat.turnTail')
-      expect(text, file).toContain('@deepseek-ai/dsh-client-ui-chat')
-      expect(text, file).toContain('fortisloop-status')
-      expect(text, file).toContain('visibility')
-      expect(text, file).toContain('hidden')
-      expect(text, file).toContain('subagents')
-      expect(text, file).toContain('spawn')
-      expect(text, file).toContain('snapshotEvents()')
-      expect(text, file).toContain('240')
-      expect(text, file).toContain('8,000')
-      expect(text, file).toContain('4,000')
-      expect(text, file).toContain('Input')
-      expect(text, file).toContain('Output')
-      expect(text, file).toContain('fl-act-*')
-      expect(text, file).toContain('tool:<callId>')
-      expect(text, file).toContain("state: 'error'")
-      expect(text, file).toContain("groupTree: 'turn'")
-      expect(text, file).toContain('FortisLoop independent verification')
-      expect(text, file).toContain('reviewing')
-      expect(text, file).toContain('remediating')
-      for (const token of [
-        'fortisloop-status-1',
-        'fortisloop-status-8',
-        'MAX_REVIEW_SLOTS = 8',
-        'step/end',
-        'boundaries',
-        'revised',
-        'Check failed · repair requested',
-        'data-fortisloop-slot',
-        'tailView',
-      ]) {
-        expect(text, file).toContain(token)
-      }
+      expect(text, file).toContain('fortisloop-status-1')
+      expect(text, file).toContain('fortisloop-status-8')
+      expect(text, file).toContain('MAX_REVIEW_SLOTS = 8')
+      expect(text, file).toContain('timeoutMs')
+      expect(text, file).toMatch(/验收不设插件侧超时或截止时间|no plugin-imposed timeout or deadline/)
+      expect(text, file).toContain('FortisLoop review metrics')
+      expect(text, file).toContain('FortisLoop main flow usage')
+      expect(text, file).toContain('fortisloop-review')
+      expect(text, file).not.toContain('FortisLoop independent verification')
     }
-    expect(read('CONTRIBUTING.en.md')).toContain('native TurnProcess disclosure')
-    expect(read('CONTRIBUTING.md')).toContain('正在分析请求')
-    expect(read('CONTRIBUTING.md')).toContain('验收未通过 · 已请求修复')
-    for (const file of ['docs/usage.md', 'docs/architecture.md', 'docs/DETAIL.md', 'CONTRIBUTING.md']) {
-      expect(read(file), file).toContain('修复')
+    expect(read('CONTRIBUTING.en.md')).toContain('99.20%')
+    expect(read('CONTRIBUTING.md')).toContain('93.72%')
+    expect(read('CONTRIBUTING.en.md')).toContain('93.72%')
+    expect(read('CONTRIBUTING.md')).toContain('99.20%')
+
+    const hostSource = read('tests/host/fortisloop-host.test.ts')
+    const hostTestCount = (hostSource.match(/^\s+it\('/gm) ?? []).length
+    expect(hostTestCount).toBe(7)
+    expect(read('CONTRIBUTING.md')).toContain(`当前宿主套件共 ${hostTestCount} 项测试`)
+    expect(read('CONTRIBUTING.md')).toContain(`运行 ${hostTestCount} 项测试`)
+    expect(read('CONTRIBUTING.en.md')).toContain(`current host suite has ${hostTestCount} tests`)
+    expect(read('CONTRIBUTING.en.md')).toContain(`${hostTestCount} tests through`)
+    expect(read('CONTRIBUTING.md')).toContain('七宿主测试')
+    expect(read('CONTRIBUTING.en.md')).toContain('The seven host tests')
+    expect(read('docs/architecture.md')).toContain('7/7')
+    expect(read('docs/architecture.en.md')).toContain('7/7')
+    expect(read('docs/architecture.md')).not.toMatch(/5\/5/)
+    expect(read('docs/architecture.en.md')).not.toMatch(/5\/5/)
+    for (const [file, fraction, phrase] of [
+      ['docs/usage.md', '7/7', `7 项`],
+      ['docs/usage.en.md', '7/7', `7 tests`],
+      ['CHANGELOG.md', '7/7', `7 项`],
+      ['CHANGELOG.en.md', '7/7', `7 tests`],
+    ] as const) {
+      const text = read(file)
+      expect(text, file).toContain(fraction)
+      expect(text, file).toContain(phrase)
+      expect(text, file).not.toMatch(/(?:^|[^0-9])[56]\s*\/\s*[56](?:[^0-9]|$)/)
+      expect(text, file).not.toMatch(/五项宿主|5\s*项宿主|five[- ]test Host|five host integration/i)
     }
-    const pkg = readJson('package.json') as {
-      dsh?: { client?: { inject?: string[] } }
+    for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.en.md']) {
+      const text = read(file)
+      expect(text, file).toContain('7/7')
+      expect(text, file).not.toMatch(/(?:^|[^0-9])[56]\s*\/\s*[56](?:[^0-9]|$)/)
+      expect(text, file).not.toMatch(/五项宿主|5\s*项宿主|five[- ]test Host|five host integration/i)
     }
-    expect(pkg.dsh?.client?.inject).toEqual(['@deepseek-ai/dsh-client-ui-chat'])
+
+    for (const file of DOC_FILES) {
+      const text = read(file)
+      expect(text, file).not.toMatch(
+        /FortisLoop independent verification|`subagents`|`spawn`|startActivation|not-passed|remediating|`revised`|Check failed · repair requested|验收子 Agent|已停止干预|已放行原流程/,
+      )
+    }
   })
 
   it('keeps the bilingual pairs in sync and identical command/config examples', () => {
@@ -681,6 +737,19 @@ describe('documentation contract', () => {
         expect(target, `${chinese} -> ${target}`).not.toContain('.en.md')
         expect(target, `${chinese} -> ${target}`).toMatch(/\.md(?:#.*)?$/)
       }
+    }
+  })
+
+  it('documents a working profile override for the actual bundle row', () => {
+    const [row] = parse(read('cordis.patch.yml'))[0].insert
+    expect(resolveConfig(row.config)).toEqual({ enabled: true })
+    for (const file of [...READMES, 'docs/usage.md', 'docs/usage.en.md']) {
+      const patches = extractFencedBlocks(read(file))
+        .filter(({ info }) => info === 'yaml')
+        .flatMap(({ body }) => parse(body))
+      const override = patches.find((patch) => patch.id === row.id && patch.config?.enabled === false)
+      expect(override, file).toBeDefined()
+      expect(resolveConfig(override.config), file).toEqual({ enabled: false })
     }
   })
 
@@ -737,14 +806,16 @@ describe('documentation contract', () => {
     expect(pkg.license).toBe('MIT')
   })
 
-  it('fails closed when a README loses a Mermaid diagram or its fixed overview paragraph', () => {
+  it('fails closed when a README loses a Mermaid diagram, its overview, or introduces retired wording', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-docs-test-'))
     try {
       copyDocs(temp)
+      expect(validateDocs(temp)).toEqual([])
       let readme = read('README.en.md')
       readme = readme
         .replace('```mermaid', '```text')
-        .replace(EN_INTRO, EN_INTRO.replace('checks the evidence', 'checks some evidence'))
+        .replace(EN_INTRO, EN_INTRO.replace('independently checks your request', 'checks some evidence'))
+        .replace('## FAQ', '## FAQ\n\nnot-passed verifier subagent')
       fs.writeFileSync(path.join(temp, 'README.en.md'), readme, 'utf8')
       const issues = validateDocs(temp)
       expect(
@@ -756,6 +827,9 @@ describe('documentation contract', () => {
         issues.some(
           (problem) => problem.includes('README.en.md') && problem.includes('fixed overview paragraph'),
         ),
+      ).toBe(true)
+      expect(
+        issues.some((problem) => problem.includes('README.en.md') && /superseded|retired/.test(problem)),
       ).toBe(true)
       expect(issues).not.toEqual([])
     } finally {

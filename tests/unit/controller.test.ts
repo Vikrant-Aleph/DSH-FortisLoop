@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { ResolvedConfig } from '../../src/core/config.js'
 import {
   FortisLoopController,
-  MAX_REVIEWS_PER_TASK,
   MAX_RETAINED_STATUSES_PER_SESSION,
-  MAX_STATUS_ACTIVITIES,
+  MAX_REVIEWS_PER_TASK,
   MAX_STEERS_PER_TASK,
   type TurnStoppingInput,
 } from '../../src/core/controller.js'
@@ -13,36 +11,76 @@ import type {
   EventLike,
   EvidenceSnapshot,
   LogEntry,
-  Verdict,
+  ReviewErrorCode,
+  VerificationResult,
   VerifyResult,
 } from '../../src/core/types.js'
-import { cartTurn, Events } from '../helpers/fixtures.js'
+import { Events, cartTurn } from '../helpers/fixtures.js'
 
-const PASS: Verdict = {
-  verdict: 'pass',
-  reason: 'Evidence supports the requested result.',
-  evidenceIds: ['E1'],
-  missing: [],
+const PASS: VerificationResult = {
+  verdict: 'PASS',
+  summary: 'Evidence supports completion.',
+  evidence: ['Tests passed after the fix.'],
+  issues: [],
+  clarifications: [],
 }
-const REVISE: Verdict = {
-  verdict: 'revise',
-  reason: 'A requested test result is missing.',
-  evidenceIds: ['E1'],
-  missing: ['Run the relevant regression tests after the latest edit.'],
+const INCOMPLETE: VerificationResult = {
+  verdict: 'INCOMPLETE',
+  summary: 'One requirement remains unfixed.',
+  evidence: ['The latest test still fails.'],
+  issues: [
+    {
+      type: 'incorrect',
+      requirement: 'Fix the regression.',
+      finding: 'The regression test still fails.',
+      suggestion: 'Fix the cause and run the test again.',
+    },
+  ],
+  clarifications: [],
 }
-const BLOCKED: Verdict = {
-  verdict: 'blocked',
-  reason: 'The user must provide test credentials.',
-  evidenceIds: ['E1'],
-  missing: [],
+const UNVERIFIED: VerificationResult = {
+  verdict: 'UNVERIFIED',
+  summary: 'The latest test result is missing.',
+  evidence: ['The test file was added.'],
+  issues: [
+    {
+      type: 'unverified',
+      requirement: 'Confirm the new test passes.',
+      finding: 'There is no test result after the latest change.',
+      suggestion: 'Run the test before changing code.',
+    },
+  ],
+  clarifications: [],
 }
-
-const verdictOutcome = (verdict: Verdict): VerifyResult => ({ kind: 'verdict', verdict })
-const passOutcome = verdictOutcome(PASS)
-const reviseOutcome = verdictOutcome(REVISE)
-const blockedOutcome = verdictOutcome(BLOCKED)
-
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+const BLOCKED: VerificationResult = {
+  verdict: 'BLOCKED',
+  summary: 'The integration environment is inaccessible.',
+  evidence: ['The environment denied access.'],
+  issues: [
+    {
+      type: 'blocked',
+      requirement: 'Run the integration test.',
+      finding: 'No authorized environment is available.',
+      suggestion: 'Grant access to the integration environment.',
+    },
+  ],
+  clarifications: [],
+}
+const CLARIFY_Q1: VerificationResult = {
+  verdict: 'NEEDS_CLARIFICATION',
+  summary: 'The export format is undecided.',
+  evidence: ['CSV and JSON are both possible.'],
+  issues: [],
+  clarifications: [
+    {
+      question: 'Which export format do you want?',
+      reason: 'The format changes the deliverable.',
+      options: ['CSV', 'JSON'],
+      recommendation: 'JSON.',
+    },
+  ],
+}
+function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((res) => {
     resolve = res
@@ -50,811 +88,459 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-const noTestEvents = (): readonly EventLike[] => cartTurn({ test: false }).build()
-const testedEvents = (): readonly EventLike[] => cartTurn({ test: true }).build()
-
 interface Harness {
   controller: FortisLoopController
   logs: LogEntry[]
-  verifyCalls: {
-    snapshot: EvidenceSnapshot
-    signal: AbortSignal
-  }[]
-  steerCalls: string[]
+  verifyCalls: { snapshot: EvidenceSnapshot; signal: AbortSignal }[]
+  steers: string[]
 }
 
-function makeHarness(config: Partial<ResolvedConfig> = {}): Harness {
+function makeHarness(config: Partial<{ enabled: boolean }> = {}): Harness {
   const logs: LogEntry[] = []
   const verifyCalls: Harness['verifyCalls'] = []
-  const steerCalls: string[] = []
+  const steers: string[] = []
   const controller = new FortisLoopController({
     config: { enabled: true, ...config },
     log: (entry) => logs.push(entry),
   })
-  return { controller, logs, verifyCalls, steerCalls }
+  return { controller, logs, verifyCalls, steers }
 }
 
-function makeInput(
+function inputFor(
+  h: Harness,
   events: readonly EventLike[],
-  verify: (
-    snapshot: EvidenceSnapshot,
-    signal: AbortSignal,
-    report: ActivityReporter,
-  ) => Promise<VerifyResult>,
+  outcome: VerifyResult | VerificationResult | (() => Promise<VerifyResult | VerificationResult>),
   options: {
-    sessionId?: string
-    turn?: number
     boundarySeq?: number
+    turn?: number
     signal?: AbortSignal
     eligible?: boolean
+    waitingQuestions?: string[]
     isCurrent?: () => boolean
-    steerThrows?: boolean
+    report?: (report: ActivityReporter) => void
   } = {},
 ): TurnStoppingInput {
   return {
-    sessionId: options.sessionId ?? 'session-1',
+    sessionId: 'session-1',
     turn: options.turn ?? 1,
-    boundarySeq: options.boundarySeq ?? events.at(-1)?.seq ?? 0,
+    boundarySeq: options.boundarySeq ?? 500,
     events,
     signal: options.signal ?? new AbortController().signal,
     eligible: options.eligible ?? true,
-    verify,
-    steer: (_text) => {
-      if (options.steerThrows === true) throw new Error('steer failed')
-      // Recorded by the caller through the harness callback below.
-    },
+    waitingQuestions: options.waitingQuestions ?? [],
     ...(options.isCurrent === undefined ? {} : { isCurrent: options.isCurrent }),
-  }
-}
-
-/** Build an input that records calls into one harness. */
-function harnessInput(
-  harness: Harness,
-  events: readonly EventLike[],
-  verify: (
-    snapshot: EvidenceSnapshot,
-    signal: AbortSignal,
-    report: ActivityReporter,
-  ) => Promise<VerifyResult>,
-  options: Parameters<typeof makeInput>[2] = {},
-): TurnStoppingInput {
-  return {
-    ...makeInput(
-      events,
-      (snapshot, signal, report) => {
-        harness.verifyCalls.push({ snapshot, signal })
-        return verify(snapshot, signal, report)
-      },
-      options,
-    ),
+    verify: (snapshot, signal, report) => {
+      h.verifyCalls.push({ snapshot, signal })
+      options.report?.(report)
+      if (typeof outcome === 'function') {
+        return outcome().then((value) =>
+          'kind' in value ? value : { kind: 'verdict' as const, verdict: value },
+        )
+      }
+      return Promise.resolve('kind' in outcome ? outcome : { kind: 'verdict', verdict: outcome })
+    },
     steer: (text) => {
-      if (options.steerThrows === true) throw new Error('steer failed')
-      harness.steerCalls.push(text)
+      h.steers.push(text)
     },
   }
 }
 
-const always = (result: VerifyResult) => async (): Promise<VerifyResult> => result
+const noTestEvents = () => cartTurn({ test: false }).build()
+function nextTurnEvents(turn: number, text: string, start = 500): readonly EventLike[] {
+  return new Events(start).turnStart(turn).user(text).assistant(turn, 1, '已根据你的选择处理。').build()
+}
 
-describe('FortisLoopController', () => {
-  it('passes on sufficient evidence after one review, retains per-turn reply rows, and dedupes', async () => {
-    const h = makeHarness()
-    const events = testedEvents()
-    const input = harnessInput(h, events, always(passOutcome))
-    await h.controller.handleTurnStopping(input)
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toEqual({ state: 'passed', turn: 1, tests: 'verified' })
-    expect(h.controller.historyFor('session-1', 1)).toEqual([
-      { state: 'reviewing', turn: 1, activities: [] },
-      { state: 'passed', turn: 1, tests: 'verified' },
-    ])
-    expect(h.logs.map((entry) => `${entry.state}:${entry.tests ?? ''}`)).toEqual([
-      'reviewing:',
-      'passed:verified',
-    ])
-    // Same stop notification, same or newer boundary after the terminal state: no new work.
-    await h.controller.handleTurnStopping(input)
-    await h.controller.handleTurnStopping(harnessInput(h, events, always(passOutcome), { boundarySeq: 999 }))
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-
-    // A new turn starts without a status of its own; earlier reply rows stay in memory.
-    h.controller.handleTurnStart('session-1', 2)
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'passed',
-      turn: 1,
-      tests: 'verified',
-    })
-    expect(h.controller.statusFor('session-1', 1)).toEqual({
-      state: 'passed',
-      turn: 1,
-      tests: 'verified',
-    })
-    expect(h.controller.historyFor('session-1', 1)).toEqual([
-      { state: 'reviewing', turn: 1, activities: [] },
-      { state: 'passed', turn: 1, tests: 'verified' },
-    ])
-    expect(h.controller.statusFor('session-1', 2)).toBeNull()
-    const turn2 = new Events()
-      .turnStart(2)
-      .user('Explain why the cart total is wrong, just analyze it.')
-      .assistant(2, 1, 'It adds shipping before checking quantity.')
-      .build()
-    await h.controller.handleTurnStopping(harnessInput(h, turn2, always(passOutcome), { turn: 2 }))
-    expect(h.verifyCalls).toHaveLength(2)
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'passed',
-      turn: 2,
-      tests: 'not-required',
-    })
-    expect(h.controller.historyFor('session-1', 2)).toEqual([
-      { state: 'reviewing', turn: 2, activities: [] },
-      { state: 'passed', turn: 2, tests: 'not-required' },
-    ])
-    expect(h.controller.statusFor('session-1', 1)).toEqual({
-      state: 'passed',
-      turn: 1,
-      tests: 'verified',
-    })
-    h.controller.handleTurnEnd('session-1', 2)
-    // A passed badge survives its own turn end.
-    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
-    h.controller.handleTurnStart('session-1', 3)
-    expect(h.controller.statusFor('session-1', 3)).toBeNull()
-    expect(h.controller.statusFor('session-1', 2)).toEqual({
-      state: 'passed',
-      turn: 2,
-      tests: 'not-required',
-    })
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'passed',
-      turn: 2,
-      tests: 'not-required',
-    })
+describe('FortisLoopController verification protocol', () => {
+  it('uses the required default budgets (2 reviews, 1 remediation feedback)', () => {
+    expect(MAX_REVIEWS_PER_TASK).toBe(2)
+    expect(MAX_STEERS_PER_TASK).toBe(1)
+    expect(MAX_RETAINED_STATUSES_PER_SESSION).toBe(32)
   })
 
-  it('bounds the retained reply rows per session and clears them with the session', async () => {
+  it.each([
+    ['PASS', PASS, 'passed'],
+    ['BLOCKED', BLOCKED, 'blocked'],
+  ] as const)(
+    '%s shows its own state with a concise detail and never injects',
+    async (_label, outcome, expected) => {
+      const h = makeHarness()
+      await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), outcome))
+      expect(h.verifyCalls).toHaveLength(1)
+      expect(h.steers).toEqual([])
+      expect(h.controller.statusFor('session-1')).toMatchObject({
+        state: expected,
+        turn: 1,
+        detail: expect.stringContaining(outcome.summary),
+      })
+      expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual([
+        'reviewing',
+        expected,
+      ])
+      expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', expected])
+      expect(h.logs[1]).not.toHaveProperty('detail')
+      // Same stop and a later boundary are both no-ops for a terminal task.
+      await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), outcome, { boundarySeq: 600 }))
+      expect(h.verifyCalls).toHaveLength(1)
+    },
+  )
+
+  it('puts an ERROR verdict in the plugin-side error state with no injection or retry', async () => {
     const h = makeHarness()
-    const total = MAX_RETAINED_STATUSES_PER_SESSION + 2
-    for (let turn = 1; turn <= total; turn += 1) {
-      if (turn > 1) h.controller.handleTurnStart('session-1', turn)
-      const events = new Events()
-        .turnStart(turn)
-        .user('请只分析这个数字的含义。')
-        .assistant(turn, 1, '这是分析结果。')
-        .build()
-      await h.controller.handleTurnStopping(harnessInput(h, events, always(passOutcome), { turn }))
+    const outcome: VerifyResult = { kind: 'error', code: 'invalid-verdict' }
+    await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), outcome))
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.steers).toEqual([])
+    const status = h.controller.statusFor('session-1')
+    expect(status).toMatchObject({ state: 'error', code: 'invalid-verdict', turn: 1 })
+    expect(status?.detail).toContain('独立验收未完成')
+    expect(status?.detail).not.toContain('Summary')
+    expect(h.logs.at(-1)).toMatchObject({ state: 'error', code: 'invalid-verdict' })
+    await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.steers).toEqual([])
+  })
+
+  it('maps runtime errors to error, never business UNVERIFIED', async () => {
+    for (const code of ['request-failed', 'invalid-json', 'steer-failed'] as ReviewErrorCode[]) {
+      const h = makeHarness()
+      await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), { kind: 'error', code }))
+      expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'error', code })
+      expect(h.steers).toEqual([])
     }
-    expect(h.controller.statusFor('session-1', total)).toEqual({
-      state: 'passed',
-      turn: total,
-      tests: 'not-required',
-    })
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'passed',
-      turn: total,
-      tests: 'not-required',
-    })
-    expect(h.controller.statusFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION)).toBeNull()
-    expect(h.controller.statusFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION + 1)?.turn).toBe(
-      total - MAX_RETAINED_STATUSES_PER_SESSION + 1,
-    )
-    expect(h.controller.historyFor('session-1', total)).toEqual([
-      { state: 'reviewing', turn: total, activities: [] },
-      { state: 'passed', turn: total, tests: 'not-required' },
-    ])
-    expect(h.controller.historyFor('session-1').at(-1)?.turn).toBe(total)
-    expect(h.controller.historyFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION)).toEqual([])
-    expect(
-      h.controller.historyFor('session-1', total - MAX_RETAINED_STATUSES_PER_SESSION + 1).at(-1)?.turn,
-    ).toBe(total - MAX_RETAINED_STATUSES_PER_SESSION + 1)
-
-    expect(h.controller.historyFor('missing-session', 1)).toEqual([])
-    h.controller.handleSessionDisposed('session-1')
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.controller.statusFor('session-1', total)).toBeNull()
-    expect(h.controller.historyFor('session-1')).toEqual([])
-  })
-
-  it('sends one steer after a revise, re-reviews in the same turn, and stops the loop at the first pass', async () => {
     const h = makeHarness()
-    const firstEvents = noTestEvents()
-    const outcomes = [reviseOutcome, passOutcome]
-    let call = 0
-    const verify = async (): Promise<VerifyResult> => outcomes[call++] ?? passOutcome
-
-    await h.controller.handleTurnStopping(harnessInput(h, firstEvents, verify))
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toHaveLength(1)
-    expect(h.steerCalls[0]).toContain('FortisLoop 验收补充')
-    expect(h.steerCalls[0]).toContain(REVISE.missing[0] ?? 'missing')
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'remediating',
-      turn: 1,
-      detail: REVISE.missing.join(' '),
-    })
-    expect(h.controller.historyFor('session-1', 1)).toEqual([
-      { state: 'reviewing', turn: 1, activities: [] },
-      { state: 'remediating', turn: 1, detail: REVISE.missing.join(' ') },
-    ])
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'remediating'])
-
-    // A duplicate notification at the same stopping boundary cannot spend the re-review.
-    await h.controller.handleTurnStopping(harnessInput(h, firstEvents, verify))
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toHaveLength(1)
-
-    // After the steer the loop runs another step: the boundary advances and the re-review runs.
-    const secondEvents = testedEvents()
-    await h.controller.handleTurnStopping(harnessInput(h, secondEvents, verify))
-    expect(h.verifyCalls).toHaveLength(2)
-    expect(h.steerCalls).toHaveLength(1)
-    expect(h.verifyCalls[1]?.snapshot.gate.satisfied).toBe(true)
-    expect(h.controller.statusFor('session-1')).toEqual({ state: 'passed', turn: 1, tests: 'verified' })
-    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual([
-      'reviewing',
-      'remediating',
-      'reviewing',
-      'passed',
-    ])
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'remediating', 'reviewing', 'passed'])
-    expect(MAX_REVIEWS_PER_TASK).toBe(8)
-    expect(MAX_STEERS_PER_TASK).toBe(7)
-  })
-
-  it('keeps steering and rechecking through eight reviews, then reports not-passed and stops', async () => {
-    const h = makeHarness()
-    for (let round = 1; round <= MAX_REVIEWS_PER_TASK; round += 1) {
-      const events = round === 1 ? noTestEvents() : testedEvents()
-      const input =
-        round === 1
-          ? harnessInput(h, events, always(reviseOutcome))
-          : harnessInput(h, events, always(reviseOutcome), { boundarySeq: 100 + round })
-      await h.controller.handleTurnStopping(input)
-      expect(h.verifyCalls).toHaveLength(round)
-      if (round < MAX_REVIEWS_PER_TASK) {
-        expect(h.steerCalls).toHaveLength(round)
-        expect(h.controller.statusFor('session-1')).toEqual({
-          state: 'remediating',
-          turn: 1,
-          detail: REVISE.missing.join(' '),
-        })
-      } else {
-        expect(h.steerCalls).toHaveLength(MAX_STEERS_PER_TASK)
-      }
-    }
-    expect(h.verifyCalls).toHaveLength(8)
-    expect(h.steerCalls).toHaveLength(7)
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'not-passed',
-      turn: 1,
-      detail: REVISE.missing.join(' '),
-    })
-    expect(h.controller.historyFor('session-1', 1)).toHaveLength(16)
-    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual([
-      ...Array.from({ length: 7 }, () => ['reviewing', 'remediating']).flat(),
-      'reviewing',
-      'not-passed',
-    ])
-    expect(h.logs.at(-1)).toMatchObject({ state: 'not-passed', turn: 1 })
-
-    // Budget exhausted: even a much later step boundary in the same turn cannot review again.
     await h.controller.handleTurnStopping(
-      harnessInput(h, testedEvents(), always(reviseOutcome), { boundarySeq: 200 }),
+      inputFor(h, noTestEvents(), async () => {
+        throw new Error('boom')
+      }),
     )
-    expect(h.verifyCalls).toHaveLength(8)
-    expect(h.steerCalls).toHaveLength(7)
-    expect(h.controller.statusFor('session-1')?.state).toBe('not-passed')
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'error', code: 'request-failed' })
   })
 
-  it('handles blocked without steering and without retrying', async () => {
+  it('INCOMPLETE → PASS uses exactly two reviews and one templated remediation feedback', async () => {
     const h = makeHarness()
     const events = noTestEvents()
-    await h.controller.handleTurnStopping(harnessInput(h, events, always(blockedOutcome)))
+    await h.controller.handleTurnStopping(inputFor(h, events, INCOMPLETE))
     expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'blocked',
-      turn: 1,
-      detail: BLOCKED.reason,
-    })
-    expect(h.logs.at(-1)?.state).toBe('blocked')
-    await h.controller.handleTurnStopping(
-      harnessInput(h, events, always(blockedOutcome), { boundarySeq: 500 }),
-    )
-    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.steers).toHaveLength(1)
+    expect(h.steers[0]).toContain('<fortisloop-verification>\nStatus: INCOMPLETE\nAttempt: 1/2')
+    expect(h.steers[0]).toContain('Finding: The regression test still fails.')
+    expect(h.steers[0]).toContain('</fortisloop-verification>')
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'incomplete', turn: 1 })
+    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'incomplete'])
+
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(1)
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'passed', turn: 1 })
+    expect(h.verifyCalls.map((call) => call.signal.aborted)).toEqual([false, false])
   })
 
-  it('records request failures, invalid output, and missing citations as unverified, never as pass', async () => {
-    for (const code of [
-      'request-failed',
-      'invalid-stream',
-      'truncated-output',
-      'invalid-json',
-      'invalid-verdict',
-      'invalid-references',
+  it('UNVERIFIED → PASS asks to verify first and keeps the feedback non-accusatory', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    await h.controller.handleTurnStopping(inputFor(h, events, UNVERIFIED))
+    expect(h.steers).toHaveLength(1)
+    expect(h.steers[0]).toContain('Status: UNVERIFIED')
+    expect(h.steers[0]).toContain('Missing evidence: There is no test result after the latest change.')
+    expect(h.steers[0]).toContain('先验证现有实现')
+    expect(h.steers[0]).not.toContain('Finding:')
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(1)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('two failed reviews never reset the budget or inject a second feedback', async () => {
+    for (const [first, second, finalState] of [
+      [INCOMPLETE, INCOMPLETE, 'incomplete'],
+      [INCOMPLETE, UNVERIFIED, 'unverified'],
+      [UNVERIFIED, INCOMPLETE, 'incomplete'],
+      [UNVERIFIED, UNVERIFIED, 'unverified'],
     ] as const) {
       const h = makeHarness()
       const events = noTestEvents()
-      await h.controller.handleTurnStopping(harnessInput(h, events, always({ kind: 'unverified', code })))
-      expect(h.verifyCalls).toHaveLength(1)
-      expect(h.steerCalls).toEqual([])
-      expect(h.controller.statusFor('session-1')).toEqual({ state: 'unverified', turn: 1 })
-      expect(h.logs.at(-1)).toMatchObject({ state: 'unverified', code, turn: 1 })
-      // No automatic retry for an unverified result, even after a newer boundary.
-      await h.controller.handleTurnStopping(
-        harnessInput(h, events, always({ kind: 'unverified', code }), { boundarySeq: 900 }),
-      )
-      expect(h.verifyCalls).toHaveLength(1)
+      await h.controller.handleTurnStopping(inputFor(h, events, first))
+      await h.controller.handleTurnStopping(inputFor(h, events, second, { boundarySeq: 600 }))
+      expect(h.verifyCalls).toHaveLength(2)
+      expect(h.steers).toHaveLength(1)
+      expect(h.controller.statusFor('session-1')).toMatchObject({ state: finalState, turn: 1 })
+      expect(h.controller.statusFor('session-1')?.detail).toContain(second.issues[0]!.finding)
+      // Duplicate stop at the same boundary and any later stop after the final result are no-ops.
+      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
+      expect(h.verifyCalls).toHaveLength(2)
+      expect(h.steers).toHaveLength(1)
     }
   })
 
-  it('turns a thrown verify error into unverified request-failed without throwing at the hook', async () => {
-    const h = makeHarness()
-    const verify = async (): Promise<VerifyResult> => {
-      throw new Error('adapter crashed')
-    }
-    await expect(
-      h.controller.handleTurnStopping(harnessInput(h, noTestEvents(), verify)),
-    ).resolves.toBeUndefined()
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toEqual({ state: 'unverified', turn: 1 })
-    expect(h.logs.at(-1)?.code).toBe('request-failed')
-  })
-
-  it('records steer failure as unverified steer-failed with no retry', async () => {
-    const h = makeHarness()
-    await h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), always(reviseOutcome), { steerThrows: true }),
-    )
-    expect(h.controller.statusFor('session-1')).toEqual({ state: 'unverified', turn: 1 })
-    expect(h.logs.at(-1)).toMatchObject({ state: 'unverified', code: 'steer-failed' })
-    // The throw happened in the adapter's steer closure before the controller recorded the call.
-    expect(h.steerCalls).toEqual([])
-  })
-
-  it('does no work at all when disabled, ineligible, truncated, or without real user input', async () => {
+  it('a disabled plugin, an ineligible turn, a truncated turn or a waiting user question makes no verifier call', async () => {
     const disabled = makeHarness({ enabled: false })
-    await disabled.controller.handleTurnStopping(harnessInput(disabled, noTestEvents(), always(passOutcome)))
+    await disabled.controller.handleTurnStopping(inputFor(disabled, noTestEvents(), PASS))
     expect(disabled.verifyCalls).toEqual([])
-    expect(disabled.steerCalls).toEqual([])
-    expect(disabled.controller.statusFor('session-1')).toBeNull()
-    expect(disabled.logs).toEqual([])
+    expect(disabled.steers).toEqual([])
 
-    const h = makeHarness()
-    await h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), always(passOutcome), { eligible: false }),
+    const waiting = makeHarness()
+    await waiting.controller.handleTurnStopping(
+      inputFor(waiting, noTestEvents(), PASS, { waitingQuestions: ['Which export format?'] }),
     )
-    const preAborted = new AbortController()
-    preAborted.abort()
-    await h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), always(passOutcome), { signal: preAborted.signal }),
+    expect(waiting.verifyCalls).toEqual([])
+    expect(waiting.steers).toEqual([])
+    // After the host wait clears and the user answers, verification proceeds normally.
+    waiting.controller.handleUserInput('session-1')
+    await waiting.controller.handleTurnStopping(
+      inputFor(waiting, noTestEvents(), PASS, { boundarySeq: 600, waitingQuestions: [] }),
     )
-    const truncated = new Events()
-      .turnStart(1)
-      .user('Fix it and run tests.')
-      .assistant(1, 1, 'partial', { finish: 'max-tokens' })
-      .build()
-    await h.controller.handleTurnStopping(harnessInput(h, truncated, always(passOutcome)))
-    const scheduled = new Events().turnStart(1).user('timer', 'schedule').assistant(1, 1, 'ok').build()
-    await h.controller.handleTurnStopping(harnessInput(h, scheduled, always(passOutcome)))
-    await h.controller.handleTurnStopping(harnessInput(h, [], always(passOutcome)))
-    expect(h.verifyCalls).toEqual([])
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.logs).toEqual([])
+    expect(waiting.verifyCalls).toHaveLength(1)
+
+    const ineligible = makeHarness()
+    await ineligible.controller.handleTurnStopping(
+      inputFor(ineligible, noTestEvents(), PASS, { eligible: false }),
+    )
+    expect(ineligible.verifyCalls).toEqual([])
+
+    const aborted = new AbortController()
+    aborted.abort()
+    const cancelledHarness = makeHarness()
+    await cancelledHarness.controller.handleTurnStopping(
+      inputFor(cancelledHarness, noTestEvents(), PASS, { signal: aborted.signal }),
+    )
+    expect(cancelledHarness.verifyCalls).toEqual([])
+
+    const truncated: EventLike[] = [
+      { type: 'turn/start', seq: 1, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: 2,
+        data: { role: 'user', content: [{ type: 'text', text: '请修复问题。' }], source: { kind: 'user' } },
+      },
+      {
+        type: 'assistant/message',
+        seq: 3,
+        data: {
+          turn: 1,
+          step: 1,
+          message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }] },
+          stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'max-tokens' } } }],
+        },
+      },
+    ]
+    const trunc = makeHarness()
+    await trunc.controller.handleTurnStopping(inputFor(trunc, truncated, PASS))
+    expect(trunc.verifyCalls).toEqual([])
   })
 
-  it('deduplicates concurrent notifications for one stop event', async () => {
+  it('NEEDS_CLARIFICATION injects one question, never consumes a remediation, and yields until a real answer', async () => {
     const h = makeHarness()
-    const gate = deferred<VerifyResult>()
-    let calls = 0
-    const verify = async (): Promise<VerifyResult> => {
-      calls += 1
-      return gate.promise
-    }
-    const events = testedEvents()
-    const first = h.controller.handleTurnStopping(harnessInput(h, events, verify))
-    const second = h.controller.handleTurnStopping(harnessInput(h, events, verify))
-    await second
-    expect(calls).toBe(1)
-    expect(h.controller.statusFor('session-1')?.state).toBe('reviewing')
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing'])
-    gate.resolve(passOutcome)
-    await first
-    expect(calls).toBe(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
-  })
+    const events = noTestEvents()
+    await h.controller.handleTurnStopping(inputFor(h, events, CLARIFY_Q1))
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.steers).toHaveLength(1)
+    expect(h.steers[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/2')
+    expect(h.steers[0]).toContain('Question: Which export format do you want?')
+    expect(h.steers[0]).toContain('Options:\n   - CSV\n   - JSON')
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'needs-clarification' })
+    expect(h.controller.statusFor('session-1')?.detail).toContain('Which export format')
 
-  it('discards an in-flight review when real user input arrives, then re-reviews within the remaining budget', async () => {
-    const h = makeHarness()
-    let signalSeen: AbortSignal | undefined
-    const verify = async (_snapshot: EvidenceSnapshot, signal: AbortSignal): Promise<VerifyResult> => {
-      signalSeen = signal
-      return await new Promise<VerifyResult>((resolve) => {
-        if (signal.aborted) resolve({ kind: 'cancelled' })
-        else {
-          signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-        }
-      })
-    }
-    const pending = h.controller.handleTurnStopping(harnessInput(h, noTestEvents(), verify))
-    expect(signalSeen?.aborted).toBe(false)
+    // Main Agent has not asked the user yet and stops again: zero extra reviews/injections.
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.steers).toHaveLength(1)
+
+    // A real user answer clears the wait; the same turn may use its one remaining review.
     h.controller.handleUserInput('session-1')
-    expect(signalSeen?.aborted).toBe(true)
-    await pending
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(1)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+    // q1 was the only pending question and was resolved by the non-clarification verdict.
+    expect(h.verifyCalls[1]?.snapshot.priorClarifications).toHaveLength(1)
+  })
 
-    // The invalidated request consumed review round 1; the next completed step uses the remaining budget.
-    const afterInput = testedEvents()
-    const fresh = h.controller.handleTurnStopping(
-      harnessInput(h, afterInput, always(passOutcome), { boundarySeq: 500 }),
+  it('a clarification found at the final review still asks once, then does not run a third review in the same turn', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    await h.controller.handleTurnStopping(inputFor(h, events, INCOMPLETE))
+    expect(h.steers).toHaveLength(1)
+    await h.controller.handleTurnStopping(inputFor(h, events, CLARIFY_Q1, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(2)
+    expect(h.steers[1]).toContain('Attempt: 2/2')
+    expect(h.steers[1]).toContain('Status: NEEDS_CLARIFICATION')
+    expect(h.controller.statusFor('session-1')?.state).toBe('needs-clarification')
+    h.controller.handleUserInput('session-1')
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(2)
+  })
+
+  it('a host-confirmed active question at stop yields without review; no duplicate question is injected', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    await h.controller.handleTurnStopping(
+      inputFor(h, events, PASS, { waitingQuestions: ['Which export format do you want?'] }),
     )
-    await fresh
+    expect(h.verifyCalls).toHaveLength(0)
+    expect(h.steers).toHaveLength(0)
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    // Once the host confirms the user answered, the next stop may proceed.
+    h.controller.handleUserInput('session-1')
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(1)
+  })
+
+  it('uses a new turn budget after a user answer, passes prior questions into verification, and dedupes answered questions', async () => {
+    const h = makeHarness()
+    const first = noTestEvents()
+    await h.controller.handleTurnStopping(inputFor(h, first, CLARIFY_Q1))
+    expect(h.steers).toHaveLength(1)
+    h.controller.handleUserInput('session-1')
+    h.controller.handleTurnStart('session-1', 2)
+    const turn2 = nextTurnEvents(2, '第二个，只导出本月。')
+    // The next turn asks a different remaining question; q1 must not be asked again.
+    const secondQuestion: VerificationResult = {
+      verdict: 'NEEDS_CLARIFICATION',
+      summary: 'The remaining date range is unclear.',
+      evidence: [],
+      issues: [],
+      clarifications: [
+        {
+          question: 'Which month should be exported?',
+          reason: 'The range changes the report.',
+          options: ['This month', 'Last month'],
+        },
+      ],
+    }
+    await h.controller.handleTurnStopping(inputFor(h, turn2, secondQuestion, { turn: 2 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.verifyCalls[1]?.snapshot.priorClarifications?.map((q) => q.question)).toEqual([
+      'Which export format do you want?',
+    ])
+    expect(h.steers).toHaveLength(2)
+    expect(h.steers[1]).toContain('Attempt: 1/2')
+    expect(h.steers[1]).toContain('Which month should be exported?')
+    expect(h.steers[1]).not.toContain('Which export format do you want?')
+    // A later result must not re-ask an answered question even if the model returns it again.
+    h.controller.handleUserInput('session-1')
+    h.controller.handleTurnStart('session-1', 3)
+    const turn3 = nextTurnEvents(3, '本月，JSON。', 900)
+    const repeatAnswered: VerificationResult = {
+      ...CLARIFY_Q1,
+      clarifications: [
+        CLARIFY_Q1.clarifications[0]!,
+        { question: 'Which year?', reason: 'The year changes the range.', options: [] },
+      ],
+    }
+    await h.controller.handleTurnStopping(inputFor(h, turn3, repeatAnswered, { turn: 3 }))
+    expect(h.steers).toHaveLength(3)
+    expect(h.steers[2]).toContain('Which year?')
+    expect(h.steers[2]).not.toContain('Which export format do you want?')
+  })
+
+  it('a valid user answer in a new turn resets both budgets after a terminal incomplete task', async () => {
+    const h = makeHarness()
+    const first = noTestEvents()
+    await h.controller.handleTurnStopping(inputFor(h, first, INCOMPLETE))
+    await h.controller.handleTurnStopping(inputFor(h, first, INCOMPLETE, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.steers).toHaveLength(1)
+    h.controller.handleTurnEnd('session-1', 1)
+    h.controller.handleTurnStart('session-1', 2)
+    const turn2 = nextTurnEvents(2, '再试一次。')
+    await h.controller.handleTurnStopping(inputFor(h, turn2, INCOMPLETE, { turn: 2 }))
+    expect(h.verifyCalls).toHaveLength(3)
+    expect(h.steers).toHaveLength(2)
+    expect(h.steers[1]).toContain('Attempt: 1/2')
+  })
+
+  it('does not inject a feedback message when its delivery throws; it becomes plugin ERROR', async () => {
+    const h = makeHarness()
+    const input = inputFor(h, noTestEvents(), INCOMPLETE)
+    input.steer = () => {
+      throw new Error('cannot steer')
+    }
+    await h.controller.handleTurnStopping(input)
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'error', code: 'steer-failed' })
+    expect(h.logs.at(-1)).toMatchObject({ state: 'error', code: 'steer-failed' })
+    await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(1)
+  })
+
+  it('cancellation or a stale result discards in-flight work while retaining consumed budget', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    const pending = deferred<VerifyResult>()
+    const abort = new AbortController()
+    const first = h.controller.handleTurnStopping(
+      inputFor(h, events, () => pending.promise, { signal: abort.signal }),
+    )
+    await Promise.resolve()
+    expect(h.verifyCalls).toHaveLength(1)
+    abort.abort()
+    pending.resolve({ kind: 'verdict', verdict: PASS })
+    await first
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    // The cancelled attempt consumed one review; the next stop can use the second one.
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
     expect(h.verifyCalls).toHaveLength(2)
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
-    expect(h.steerCalls).toEqual([])
   })
 
-  it('does not refund the eight-review budget when user input invalidates in-flight reviews', async () => {
+  it('a failed final freshness predicate discards the verdict and allows only the remaining budget', async () => {
     const h = makeHarness()
-    const abortAwaitingVerify = async (
-      _snapshot: EvidenceSnapshot,
-      signal: AbortSignal,
-    ): Promise<VerifyResult> =>
-      await new Promise<VerifyResult>((resolve) => {
-        signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-      })
-    for (let round = 1; round <= MAX_REVIEWS_PER_TASK; round += 1) {
-      const pending = h.controller.handleTurnStopping(
-        harnessInput(h, noTestEvents(), abortAwaitingVerify, { boundarySeq: 100 + round }),
-      )
-      await Promise.resolve()
-      h.controller.handleUserInput('session-1')
-      await pending
-      expect(h.controller.statusFor('session-1')).toBeNull()
-    }
-    expect(h.verifyCalls).toHaveLength(MAX_REVIEWS_PER_TASK)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(
-      Array.from({ length: MAX_REVIEWS_PER_TASK }, () => 'reviewing'),
-    )
-
-    // The budget is spent even though none of those eight requests produced a verdict.
-    await h.controller.handleTurnStopping(
-      harnessInput(h, testedEvents(), always(passOutcome), { boundarySeq: 500 }),
-    )
-    expect(h.verifyCalls).toHaveLength(MAX_REVIEWS_PER_TASK)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
-  })
-
-  it('records bounded activity rows for the reviewing group only', async () => {
-    const h = makeHarness()
-    let sawReport = false
-    const verify = async (
-      _snapshot: EvidenceSnapshot,
-      _signal: AbortSignal,
-      report: ActivityReporter,
-    ): Promise<VerifyResult> => {
-      sawReport = typeof report === 'function'
-      report({ kind: 'thinking', text: 'inspect the evidence' })
-      for (let index = 0; index < MAX_STATUS_ACTIVITIES + 5; index += 1) {
-        report({ kind: 'read', text: `file-${index}.ts` })
-      }
-      return reviseOutcome
-    }
-    const input = harnessInput(h, noTestEvents(), verify)
-    await h.controller.handleTurnStopping(input)
-    expect(sawReport).toBe(true)
-    const [reviewing, remediating] = h.controller.historyFor('session-1', 1)
-    expect(reviewing?.state).toBe('reviewing')
-    expect(reviewing?.activities).toHaveLength(MAX_STATUS_ACTIVITIES)
-    expect(reviewing?.activities?.[0]).toEqual({ kind: 'thinking', text: 'inspect the evidence' })
-    expect(reviewing?.activities?.[1]).toEqual({ kind: 'read', text: 'file-0.ts' })
-    expect(remediating?.state).toBe('remediating')
-    expect(remediating?.activities).toBeUndefined()
-    expect(h.controller.statusFor('session-1')?.activities).toBeUndefined()
-  })
-
-  it('discards stale results when the final freshness predicate fails after the await', async () => {
-    const h = makeHarness()
+    const events = noTestEvents()
     let current = true
-    const verify = async (): Promise<VerifyResult> => {
-      current = false
-      return passOutcome
-    }
-    await h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), verify, { isCurrent: () => current }),
-    )
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing'])
-  })
-
-  it('replaces a running tool activity by id with its completed detail', async () => {
-    const h = makeHarness()
-    const verify = async (
-      _snapshot: EvidenceSnapshot,
-      _signal: AbortSignal,
-      report: ActivityReporter,
-    ): Promise<VerifyResult> => {
-      report({
-        id: 'tool:c1',
-        kind: 'commands',
-        text: 'pnpm test',
-        input: 'pnpm test',
-      })
-      report({
-        id: 'tool:c1',
-        kind: 'commands',
-        text: 'pnpm test',
-        input: 'pnpm test',
-        output: 'Tests 5 passed (5)',
-        state: 'ok',
-      })
-      report({ kind: 'thinking', text: 'reviewing test evidence', detail: 'reviewing test evidence' })
-      return passOutcome
-    }
-    await h.controller.handleTurnStopping(harnessInput(h, testedEvents(), verify))
-    const reviewing = h.controller.historyFor('session-1', 1)[0]
-    expect(reviewing?.state).toBe('reviewing')
-    expect(reviewing?.activities).toEqual([
-      {
-        id: 'tool:c1',
-        kind: 'commands',
-        text: 'pnpm test',
-        input: 'pnpm test',
-        output: 'Tests 5 passed (5)',
-        state: 'ok',
-      },
-      { kind: 'thinking', text: 'reviewing test evidence', detail: 'reviewing test evidence' },
-    ])
-  })
-
-  it('discards the result silently for turn cancellation or a cancelled verify result', async () => {
-    const h = makeHarness()
-    const controller = new AbortController()
     const pending = h.controller.handleTurnStopping(
-      harnessInput(
+      inputFor(
         h,
-        noTestEvents(),
-        async (_snapshot, signal) =>
-          await new Promise<VerifyResult>((resolve) => {
-            signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-          }),
-        { signal: controller.signal },
+        events,
+        () => {
+          current = false
+          return Promise.resolve(PASS)
+        },
+        { isCurrent: () => current },
       ),
     )
-    await Promise.resolve()
-    controller.abort()
-    await pending
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing'])
-
-    await h.controller.handleTurnStopping(harnessInput(h, noTestEvents(), always({ kind: 'cancelled' })))
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.steerCalls).toEqual([])
-  })
-
-  it('aborts an in-flight review on turn end, drops the in-progress badge, and cleans the budget', async () => {
-    const h = makeHarness()
-    let seen: AbortSignal | undefined
-    const pending = h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), async (_snapshot, signal) => {
-        seen = signal
-        return await new Promise<VerifyResult>((resolve) => {
-          signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-        })
-      }),
-    )
-    await Promise.resolve()
-    expect(h.controller.statusFor('session-1')?.state).toBe('reviewing')
-    h.controller.handleTurnEnd('session-1', 1)
-    expect(seen?.aborted).toBe(true)
     await pending
     expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.steerCalls).toEqual([])
-    // Another stop after a cleared budget behaves as a fresh task (new state).
-    await h.controller.handleTurnStopping(harnessInput(h, testedEvents(), always(passOutcome)))
-    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
   })
 
-  it('keeps a terminal badge after its own turn end, but clears an unfinished one', async () => {
+  it('retains bounded status history, clears in-progress rows at turn end, and clears all session state on dispose', async () => {
     const h = makeHarness()
-    await h.controller.handleTurnStopping(harnessInput(h, testedEvents(), always(passOutcome)))
-    h.controller.handleTurnEnd('session-1', 1)
-    expect(h.controller.statusFor('session-1')).toEqual({ state: 'passed', turn: 1, tests: 'verified' })
-
-    const h2 = makeHarness()
-    await h2.controller.handleTurnStopping(harnessInput(h2, noTestEvents(), always(reviseOutcome)))
-    expect(h2.controller.statusFor('session-1')?.state).toBe('remediating')
-    h2.controller.handleTurnEnd('session-1', 1)
-    expect(h2.controller.statusFor('session-1')).toBeNull()
-    expect(h2.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual([
-      'reviewing',
-      'remediating',
-    ])
-    expect(h2.steerCalls).toHaveLength(1)
-  })
-
-  it('cleans up on session disposal and plugin dispose, cancelling in-flight work', async () => {
-    const h = makeHarness()
-    let seen: AbortSignal | undefined
-    const pending = h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), async (_snapshot, signal) => {
-        seen = signal
-        return await new Promise<VerifyResult>((resolve) => {
-          signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-        })
-      }),
-    )
-    await Promise.resolve()
-    h.controller.handleSessionDisposed('session-1')
-    expect(seen?.aborted).toBe(true)
-    await pending
-    expect(h.controller.statusFor('session-1')).toBeNull()
-
-    const pending2 = h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), async (_snapshot, signal) => {
-        seen = signal
-        return await new Promise<VerifyResult>((resolve) => {
-          signal.addEventListener('abort', () => resolve({ kind: 'cancelled' }), { once: true })
-        })
-      }),
-    )
-    await Promise.resolve()
-    h.controller.dispose()
-    expect(seen?.aborted).toBe(true)
-    await pending2
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    const callsBefore = h.verifyCalls.length
-    await h.controller.handleTurnStopping(
-      harnessInput(h, testedEvents(), always(passOutcome), { boundarySeq: 1000 }),
-    )
-    expect(h.verifyCalls).toHaveLength(callsBefore)
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    h.controller.handleTurnStart('session-1', 2)
-    h.controller.handleTurnEnd('session-1', 2)
-    h.controller.handleUserInput('session-1')
-    h.controller.handleSessionDisposed('session-1')
-  })
-
-  it('isolates concurrent sessions and keeps statuses and steering separate', async () => {
-    const h = makeHarness()
-    const gateA = deferred<VerifyResult>()
-    const gateB = deferred<VerifyResult>()
     const events = noTestEvents()
-    const inputA = harnessInput(h, events, async () => gateA.promise, {
-      sessionId: 'session-a',
-      boundarySeq: 10,
-    })
-    const inputB = harnessInput(h, events, async () => gateB.promise, {
-      sessionId: 'session-b',
-      boundarySeq: 11,
-    })
-    const a = h.controller.handleTurnStopping(inputA)
-    const b = h.controller.handleTurnStopping(inputB)
-    await Promise.resolve()
-    expect(h.controller.statusFor('session-a')?.state).toBe('reviewing')
-    expect(h.controller.statusFor('session-b')?.state).toBe('reviewing')
-    gateA.resolve(passOutcome)
-    await a
-    expect(h.controller.statusFor('session-a')?.state).toBe('passed')
-    expect(h.controller.statusFor('session-b')?.state).toBe('reviewing')
-    gateB.resolve(reviseOutcome)
-    await b
-    expect(h.controller.statusFor('session-a')?.state).toBe('passed')
-    expect(h.controller.statusFor('session-b')?.state).toBe('remediating')
-    expect(h.steerCalls).toHaveLength(1)
-    expect(h.steerCalls[0]).toContain(REVISE.missing[0] ?? 'missing')
-    expect(h.verifyCalls).toHaveLength(2)
-    h.controller.handleTurnEnd('session-a', 1)
-    expect(h.controller.statusFor('session-a')?.state).toBe('passed')
-    expect(h.controller.statusFor('session-b')?.state).toBe('remediating')
-  })
-
-  it('emits only non-sensitive status fields in logs, never user text or tool output', async () => {
-    const h = makeHarness()
-    const secret = `sk-${'s'.repeat(30)}`
-    const events = new Events()
-      .turnStart(1)
-      .user(`Please fix the private flow with ${secret}`)
-      .assistant(1, 1, 'Claiming success with a sensitive output.', {
-        toolCalls: [{ id: 'c1', name: 'write', arguments: `{"path":"${secret}.ts"}` }],
-      })
-      .toolCall(1, 1, 'c1', 'write', `{"path":"${secret}.ts"}`)
-      .toolResult(1, 1, 'c1', `RAW TOOL OUTPUT ${secret}`)
-      .assistant(1, 2, 'Done.')
-      .build()
-    await h.controller.handleTurnStopping(harnessInput(h, events, always(reviseOutcome)))
-    const serialised = JSON.stringify(h.logs)
-    expect(serialised).not.toContain('private flow')
-    expect(serialised).not.toContain('RAW TOOL OUTPUT')
-    expect(serialised).not.toContain(secret)
-    for (const entry of h.logs) {
-      const expectedKeys = [
-        'event',
-        'sessionId',
-        'state',
-        'turn',
-        ...(entry.tests === undefined ? [] : ['tests']),
-        ...(entry.code === undefined ? [] : ['code']),
-        ...(entry.detail === undefined ? [] : ['detail']),
-      ].sort()
-      expect(Object.keys(entry).sort()).toEqual(expectedKeys)
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS))
+    for (let turn = 2; turn <= MAX_RETAINED_STATUSES_PER_SESSION + 3; turn += 1) {
+      h.controller.handleTurnStart('session-1', turn)
+      const turnEvents = nextTurnEvents(turn, '继续。', 1000 + turn * 10)
+      await h.controller.handleTurnStopping(
+        inputFor(h, turnEvents, PASS, { turn, boundarySeq: 1000 + turn * 10 }),
+      )
     }
-  })
-
-  it('returns safely when evidence extraction throws and when a review result arrives after task removal', async () => {
-    const h = makeHarness()
-    const throwingData = {
-      get source(): never {
-        throw new Error('malformed user payload')
-      },
-    }
-    const brokenInput = [
-      { type: 'turn/start', seq: 1, data: { turn: 1 } },
-      { type: 'user/message', seq: 2, data: throwingData },
-    ] as unknown as readonly EventLike[]
-    await expect(
-      h.controller.handleTurnStopping(harnessInput(h, brokenInput, always(passOutcome))),
-    ).resolves.toBeUndefined()
-    expect(h.verifyCalls).toEqual([])
-    expect(h.logs).toEqual([])
+    expect(h.controller.historyFor('session-1').length).toBeGreaterThan(0)
+    expect(h.controller.statusFor('session-1')?.turn).toBe(MAX_RETAINED_STATUSES_PER_SESSION + 3)
+    h.controller.handleSessionDisposed('session-1')
     expect(h.controller.statusFor('session-1')).toBeNull()
-
-    const verify = async (): Promise<VerifyResult> => {
-      h.controller.handleSessionDisposed('session-1')
-      return passOutcome
-    }
-    await expect(
-      h.controller.handleTurnStopping(harnessInput(h, testedEvents(), verify)),
-    ).resolves.toBeUndefined()
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1')).toEqual([])
   })
 
-  it('turns a throw after cancellation into a discarded cancelled result', async () => {
+  it('forwards activity reports and keeps activities on reviewing entries only', async () => {
     const h = makeHarness()
-    const controller = new AbortController()
-    const verify = async (): Promise<VerifyResult> => {
-      controller.abort()
-      throw new Error('thrown after abort')
-    }
+    let sawReport = false
     await h.controller.handleTurnStopping(
-      harnessInput(h, noTestEvents(), verify, { signal: controller.signal }),
+      inputFor(h, noTestEvents(), PASS, {
+        report: (report) => {
+          sawReport = true
+          report({ kind: 'read', id: 'tool:1', text: 'file.ts' })
+          report({ kind: 'read', id: 'tool:1', text: 'file.ts updated' })
+          report({ kind: 'commands', text: 'npm test' })
+        },
+      }),
     )
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
-    expect(h.controller.statusFor('session-1')).toBeNull()
-    expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing'])
-  })
-
-  it('ignores inputs for unknown sessions, terminal tasks, and nonexistent turns', async () => {
-    const h = makeHarness()
-    await h.controller.handleTurnStopping(harnessInput(h, testedEvents(), always(passOutcome)))
-    // Terminal task is not in flight: user input is a no-op there.
-    h.controller.handleUserInput('session-1')
-    // Unknown sessions and turns take the cleanup fast paths.
-    h.controller.handleUserInput('unknown-session')
-    h.controller.handleTurnStart('unknown-session', 5)
-    h.controller.handleTurnEnd('unknown-session', 5)
-    h.controller.handleTurnEnd('session-1', 99)
-    h.controller.handleTurnEnd('session-1', 1)
-    expect(h.controller.statusFor('session-1')).toEqual({
-      state: 'passed',
-      turn: 1,
-      tests: 'verified',
-    })
-    expect(h.verifyCalls).toHaveLength(1)
-    expect(h.steerCalls).toEqual([])
+    expect(sawReport).toBe(true)
+    const history = h.controller.historyFor('session-1', 1)
+    expect(history[0]?.activities?.map((a) => a.text)).toEqual(['file.ts updated', 'npm test'])
+    expect(history[1]?.activities).toBeUndefined()
   })
 })

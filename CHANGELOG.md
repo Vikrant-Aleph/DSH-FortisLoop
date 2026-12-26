@@ -1,18 +1,32 @@
 # 更新日志
 
-本文件记录 DSH-FortisLoop 的所有重要变更。格式参考
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，发布版本遵循
-[语义化版本规范](https://semver.org/lang/zh-CN/)。每个版本的发布说明都从本文件与
-`CHANGELOG.en.md` 中相同的 `## [<版本>]` 小节提取。
+简体中文 | [English](CHANGELOG.en.md)
+
+`Unreleased` 记录尚未发布的改动。若使用 GitHub 预发布包，请看下方带日期的版本说明，或先[核对安装来源](docs/usage.md#compatibility)。
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。发布脚本从两份日志的同名版本小节提取说明。
 
 ## [Unreleased]
 
+暂无未发布变更。
+
+## [0.1.0-beta.2] - 2026-12-27
+
 ### 变更
 
-- DSH 兼容范围已在已发布的 `v0.1.0-beta.1` 之后拓宽：`engines.dsh` 现为 `^0.3.0-alpha.1 || 0.4.0-alpha.1`（最低验证版本为 `0.3.0-alpha.1`；宿主测试套件在 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.5` 与 `0.4.0-alpha.1` 上均为 6/6 通过）。Node `^24.22.3 || >=26.13.1` 保持不变。已发布的 `v0.1.0-beta.1` 仍带有 `engines.dsh: 0.3.0-rc.5`，不包含此次兼容范围更新。
-- 品牌与包元数据：项目与包的图标已替换为新的 560×560 DSH-FortisLoop SVG；npm 包描述与 GitHub 仓库描述均为双语。
-- 文档：默认文档为中文（`README.md`、`docs/usage.md`、`docs/architecture.md`、`docs/DETAIL.md`、`CONTRIBUTING.md` 与 `CHANGELOG.md`），英文译文位于对应的 `.en.md` 文件；所有英文文档不含汉字。双语项目简介位于仓库与 npm 描述中（中文 README 仅含中文）。
-- 验收不再有插件强加的超时时间，因此耗时较长的验收可以运行直至完成；取消、会话销毁、新用户输入与插件卸载仍会终止它。配置项 `timeoutMs`（及其原先的 120 秒默认值）与 `unverified` 代码 `timeout` 已移除。
+- DSH 兼容范围扩大到 `^0.3.0-alpha.1 || 0.4.0-alpha.1`，Node.js 仍为 `^24.22.3 || >=26.13.1`。已发布的 `v0.1.0-beta.1` 仅支持 `0.3.0-rc.5`，不包含此次兼容范围更新。当前 7 项宿主测试在 `0.3.0-rc.5` 上通过 7/7；`0.3.0-alpha.1`、`0.3.0-rc.1`、`0.4.0-alpha.1` 的验证记录来自较早的构建。
+- 每次验收改为通过 DSH 的共享 LLM 服务发起一次无工具的直接模型请求。验收使用固定系统提示词，不再启动子 Agent 或继承其预设和工具。
+- 插件启用后默认 `enabled: true`。上限改为每个任务两次验收（首次和复验）、一次自动修复反馈，按轮次计数。澄清不占修复次数。验收没有插件设置的超时或截止时间，旧 `timeoutMs` 键被忽略。
+
+### 验收与反馈
+
+- 验收采用五字段 JSON：`verdict`、`summary`、`evidence`、`issues`、`clarifications`。结论为 `PASS`、`INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION` 或 `BLOCKED`。受阻时显示原因和解除条件。插件侧的 `ERROR` 单独表示请求、响应校验或反馈投递失败。
+- 验收可沿任务保留前轮工具记录、有效测试证据及交付正文，并只读获取修改工具指向的文件内容，脱敏、限长并标记 `truncated`。识别到测试要求时，最后一次已识别修改之前的测试不再有效。缺少可用通过记录会把 `PASS` 转为 `UNVERIFIED`，最新测试失败则把 `PASS` 转为 `INCOMPLETE`。
+- 只有遗漏、缺证或需要澄清时才发送 `<fortisloop-verification>`，含 `Status` 与 `Attempt`、编号列出的缺口与建议或问题与选项。澄清只询问一次并等待用户，Host 的待处理问题信号会被尊重。插件对问题去重，跨轮保留原任务的回答和约束；识别到独立新请求时清除旧澄清状态。
+
+### 包与文档
+
+- 项目与插件包改用 560×560 SVG 图标和双语简介。默认文档为简体中文，英文版使用 `.en.md` 后缀；README 与指南改为按安装、使用、排障和开发任务导航。
 
 ## [0.1.0-beta.1] - 2026-12-26
 

@@ -8,12 +8,17 @@
  */
 
 import { cleanText, oneLine, safeExcerpt, truncateMiddle } from './text.js'
+import { redactSecrets } from './redact.js'
 import type {
+  ArtifactContent,
+  ArtifactReader,
   EventLike,
   EvidenceRecord,
   EvidenceSnapshot,
+  FileArtifact,
   FinalToolOutcome,
   Language,
+  RequirementRecord,
   TestGate,
   TestOutcome,
 } from './types.js'
@@ -24,6 +29,11 @@ export const MAX_USER_CHARS = 3_000
 export const MAX_ASSISTANT_CHARS = 2_000
 export const MAX_CALL_CHARS = 400
 export const MAX_OUTPUT_CHARS = 1_200
+export const MAX_FILE_ARTIFACTS = 6
+export const MAX_FILE_ARTIFACT_CHARS = 4_000
+export const MAX_ARTIFACT_PATH_CHARS = 500
+
+const ARTIFACT_PATH_KEYS = ['path', 'file_path', 'filePath', 'file', 'filename', 'target'] as const
 
 type Draft =
   | { seq: number; order: number; kind: 'user'; text: string }
@@ -330,6 +340,88 @@ function withNonTextMarker(base: string, nonText: number): string {
   return base.length > 0 ? `${base}\n${marker}` : marker
 }
 
+const ASK_USER_TOOL_NAME = 'ask_user_question'
+
+function parseJsonRecordText(text: string): UnknownRecord | undefined {
+  try {
+    return asRecord(JSON.parse(text))
+  } catch {
+    return undefined
+  }
+}
+
+function questionDefinitions(value: unknown): unknown[] {
+  return [...asArray(asRecord(value)?.['questions'])]
+}
+
+function rememberAskCall(store: Map<string, unknown[]>, callId: unknown, rawArguments: unknown): void {
+  if (typeof callId !== 'string' || typeof rawArguments !== 'string') return
+  const parsed = parseJsonRecordText(rawArguments)
+  const questions = questionDefinitions(parsed)
+  if (questions.length > 0) store.set(callId, questions)
+}
+
+interface UserAnswerSummary {
+  text: string
+  context?: string
+}
+
+/**
+ * Turn a structured user-question answer batch into the user's original
+ * choices plus minimal question context. Skips (empty selection/comment) do
+ * not become positive requirements. This covers both a blocking tool result
+ * and a late `user-question-reply` message.
+ */
+function summarizeUserAnswers(parsed: UnknownRecord, definitions: unknown[]): UserAnswerSummary | undefined {
+  const questionById = new Map<string, string>()
+  for (const definition of definitions) {
+    const record = asRecord(definition)
+    const id = asString(record?.['id'])
+    const question = asString(record?.['question'])
+    if (id !== undefined && question !== undefined && question.trim().length > 0) {
+      questionById.set(id, question.trim())
+    }
+  }
+  const answerValues: string[] = []
+  const questions: string[] = []
+  for (const item of asArray(parsed['answers'])) {
+    const answer = asRecord(item)
+    if (answer === undefined) continue
+    const values = asArray(answer['selected']).filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    )
+    const custom = asString(answer['custom'])?.trim()
+    if (custom !== undefined && custom.length > 0 && !values.includes(custom)) values.push(custom)
+    if (values.length === 0) continue
+    answerValues.push(values.join(' / '))
+    const question = questionById.get(asString(answer['id']) ?? '')
+    if (question !== undefined && !questions.includes(question)) questions.push(question)
+  }
+  if (answerValues.length === 0) return undefined
+  return {
+    text: answerValues.join('\n'),
+    ...(questions.length === 0 ? {} : { context: questions.join('\n') }),
+  }
+}
+
+function answerFromToolResult(
+  data: UnknownRecord,
+  definitions: unknown[] | undefined,
+): UserAnswerSummary | undefined {
+  if (definitions === undefined) return undefined
+  const message = asRecord(data['message'])
+  if (message?.['isError'] === true || data['error'] !== undefined) return undefined
+  const parsed = parseJsonRecordText(readContent(message?.['content']).text)
+  if (parsed === undefined || parsed['pending'] === true) return undefined
+  return summarizeUserAnswers(parsed, definitions)
+}
+
+function userQuestionReplyFromMessage(data: UnknownRecord): UserAnswerSummary | undefined {
+  const parsed = parseJsonRecordText(readContent(data['content']).text)
+  if (parsed?.['kind'] !== 'answer_to_pending_question') return undefined
+  return summarizeUserAnswers(parsed, questionDefinitions(parsed))
+}
+
 function describeError(error: unknown): string {
   const record = asRecord(error)
   if (record === undefined) return ''
@@ -374,14 +466,40 @@ function getCallId(data: UnknownRecord | undefined): string | undefined {
 function extractTextRequirements(slice: readonly EventLike[]): { texts: string[]; userEventCount: number } {
   const texts: string[] = []
   let userEventCount = 0
+  const askCalls = new Map<string, unknown[]>()
+  const registerAssistantCalls = (data: UnknownRecord): void => {
+    const content = asArray(asRecord(data['message'])?.['content'])
+    for (const block of content) {
+      const record = asRecord(block)
+      if (record?.['type'] === 'tool-call' && record['name'] === ASK_USER_TOOL_NAME) {
+        rememberAskCall(askCalls, record['id'], record['arguments'])
+      }
+    }
+  }
   for (const event of slice) {
-    if (event.type !== 'user/message') continue
     const data = dataRecord(event)
-    const source = asRecord(data?.['source'])
-    if (source?.['kind'] !== 'user') continue
-    userEventCount += 1
-    const content = readContent(data?.['content'])
-    texts.push(content.text)
+    if (data === undefined) continue
+    if (event.type === 'user/message') {
+      const source = asRecord(data['source'])
+      if (source?.['kind'] === 'user') {
+        userEventCount += 1
+        texts.push(readContent(data['content']).text)
+      } else if (source?.['kind'] === 'user-question-reply') {
+        userEventCount += 1
+        const summary = userQuestionReplyFromMessage(data)
+        texts.push(summary?.text ?? readContent(data['content']).text)
+      }
+    } else if (event.type === 'assistant/message') {
+      registerAssistantCalls(data)
+    } else if (event.type === 'tool/call') {
+      if (data['name'] === ASK_USER_TOOL_NAME) rememberAskCall(askCalls, data['callId'], data['arguments'])
+    } else if (event.type === 'tool/result') {
+      const summary = answerFromToolResult(data, askCalls.get(getCallId(data) ?? ''))
+      if (summary !== undefined) {
+        userEventCount += 1
+        texts.push(summary.text)
+      }
+    }
   }
   return { texts, userEventCount }
 }
@@ -411,6 +529,314 @@ export function computeTestGate(records: readonly EvidenceRecord[], required: bo
   }
 }
 
+const ANSWER_TASK_PATTERN =
+  /(翻译|译成|译文|润色|改写|重写|校对|proofread|rewrite|polish|写作|撰写|文章|故事|诗歌|作文|论文|邮件|小说|文案|写[^，,。！？!?；;\n]{0,18}(?:诗|词|故事|文章|作文|邮件|信|文案|小说|报告|演讲稿|散文|短文|歌词|对联|口号|标题|句子|祝福|通知)|总结|摘要|概括|解释|说明|分析|回答|答复|如何|怎么|怎样|\btranslate\b|\btranslation\b|\bhow\b|\bwhy\b|\b(?:write|compose|draft)\s+(?:a|an|the)?\s*(?:poem|story|essay|email|letter|article|post|summary|report|speech|song|haiku|paragraph|caption|tweet)\b|\b(?:explain|describe|summari[sz]e|answer|reply|analy[sz]e)\b)/i
+const EXECUTION_TASK_PATTERN =
+  /(修复|修好|修改代码|改代码|实现|重构|调试|添加|删除|移除|安装|部署|运行测试|跑测试|导出|上传|保存|创建|写入|修改文件|编辑文件|\bfix\b|\bdebug\b|\bimplement\b|\brefactor\b|\bmodify\b|\bchange\b|\bedit\b|\badd\b|\bremove\b|\bdelete\b|\binstall\b|\bdeploy\b|\bexport\b|\bupload\b|\bcreate\b|\btests?\b)/i
+const MAX_REQUIREMENTS = 24
+const MAX_REQUIREMENT_TEXT_CHARS = 4_000
+const MAX_REQUIREMENT_CONTEXT_CHARS = 1_600
+const MAX_DELIVERABLE_CHARS = 12_000
+
+/**
+ * Best-effort task-kind classification used only to decide whether the
+ * assistant's final text is the deliverable under evaluation. Explicit
+ * execution requests win; an answer-producing task does not require tests or
+ * code changes just because those are generally useful.
+ */
+export function isAnswerTask(texts: readonly string[]): boolean {
+  const joined = texts.join('\n')
+  if (!ANSWER_TASK_PATTERN.test(joined)) return false
+  // An explanation/writing request may name an execution verb inside its
+  // subject ("explain how to fix ...", "解释修复步骤"). Remove only those
+  // explained targets; a real remaining instruction ("fix it, then explain")
+  // still marks the task as execution.
+  const remainingExecution = joined
+    .replace(/(?:如何|怎么|怎样|为什么|为何)[^，,。！？!?；;\n]*/g, ' ')
+    .replace(/\bhow(?:\s+to)?\b[^,.;!?\n]*/gi, ' ')
+    .replace(/\bwhy\b[^,.;!?\n]*/gi, ' ')
+    .replace(
+      /(?:修复|修改|实现|调试|安装|部署|排查|测试|重构|更新|创建|删除|添加)[^，,。！？!?；;\n]{0,12}?(?:的)?(?:步骤|方案|方法|原因|过程|流程|思路|原理|方式|教程|指南)/g,
+      ' ',
+    )
+    .replace(
+      /\b(?:fix|debug|implement|deploy|install|refactor|modify|update|change|remove|delete|add|test)\b[^,.;!?\n]{0,32}?\b(?:steps?|plans?|methods?|approaches?|guides?|tutorials?|reasons?|causes?|process(?:es)?|ways?)\b/gi,
+      ' ',
+    )
+  return !EXECUTION_TASK_PATTERN.test(remainingExecution)
+}
+
+function looksLikeQuestionOrOptions(text: string): boolean {
+  return /[?？]/.test(text) || /^\s*(?:\d+[.)、]|[-*])\s+/m.test(text)
+}
+
+const CHINESE_ORDINALS: Record<string, number> = {
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+}
+
+function ordinalNumber(value: string): number | undefined {
+  if (/^\d+$/.test(value)) return Number(value)
+  if (value.length === 1) return CHINESE_ORDINALS[value]
+  const match = /^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(value)
+  if (match === null) return undefined
+  const tens = match[1] ? (CHINESE_ORDINALS[match[1]] as number) : 1
+  const ones = match[2] ? (CHINESE_ORDINALS[match[2]] as number) : 0
+  return tens * 10 + ones
+}
+
+function selectedOptionIndex(reply: string): number | undefined {
+  const normalized = cleanText(reply).toLowerCase()
+  const chinese = /第\s*([一二两三四五六七八九十\d]+)\s*(?:个|项|条|种|款|号)?/.exec(normalized)
+  if (chinese?.[1] !== undefined) return ordinalNumber(chinese[1])
+  const numeric = /\b(?:option|choice|number|#)\s*(\d{1,2})\b/.exec(normalized)
+  if (numeric?.[1] !== undefined) return Number(numeric[1])
+  const words: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }
+  const word = /\b(first|second|third|fourth|fifth)\b/.exec(normalized)
+  return word?.[1] === undefined ? undefined : words[word[1]]
+}
+
+function looksLikeReferenceReply(text: string): boolean {
+  return (
+    selectedOptionIndex(text) !== undefined ||
+    /(就按|照你|按你说|同前|同上|只改这个|这个方案|选这一个|go with (?:that|it|this)|as you (?:said|suggested)|same as (?:before|above))/i.test(
+      text,
+    )
+  )
+}
+
+function offeredOptions(text: string): { index: number; label: string }[] {
+  const options: { index: number; label: string }[] = []
+  const numbered =
+    /(?:^|[\s,，;；])(\d+)\s*[.)、:：]\s*(.+?)(?=(?:[,，;；]|\s+\d+\s*[.)、:：]|[。？！?]|\.(?=\s)|\n|$))/g
+  for (const match of text.matchAll(numbered)) {
+    const index = Number(match[1])
+    const label = (match[2] ?? '').trim()
+    if (label.length > 0) options.push({ index, label })
+  }
+  if (options.length > 0) return options
+  const bullets = /^\s*[-*]\s+(.+)$/gm
+  let order = 0
+  for (const match of text.matchAll(bullets)) {
+    order += 1
+    const label = (match[1] ?? '').trim()
+    if (label.length > 0) options.push({ index: order, label })
+  }
+  return options
+}
+
+/**
+ * Turn a short reference reply such as "第二个" into minimal, source-labelled
+ * option context. Only the selected option is retained; unselected options and
+ * main-Agent preferences are excluded. A vague adoption such as "就按你说的"
+ * carries only the explicitly referenced recommendation sentence; when that
+ * cannot be isolated, no context is guessed.
+ */
+function referencedProposal(previous: string): string | undefined {
+  const marker =
+    /(我推荐|我建议|建议使用|建议采用|建议选|推荐使用|推荐选|我倾向于|我认为可以|I recommend|I suggest|I(?:'d| would) recommend|we should use|let(?:'s| us) use|go with)/i
+  const match = marker.exec(previous)
+  if (match === null) return undefined
+  const before = previous.slice(0, match.index)
+  const start = [...before.matchAll(/[。.!！？?\n]/g)].at(-1)
+  const candidate = previous.slice(start === undefined ? 0 : (start.index ?? 0) + 1)
+  const end = candidate.search(/[。！？]|[.!?](?=\s|$)|\n/)
+  const sentence =
+    end < 0 ? candidate : candidate.slice(0, end + (/[。！？]/.test(candidate[end] ?? '') ? 1 : 0))
+  return truncateMiddle(cleanText(sentence.trim()), 400)
+}
+
+function minimalReferenceContext(reply: string, previous: string): string | undefined {
+  if (!looksLikeReferenceReply(reply)) return undefined
+  const index = selectedOptionIndex(reply)
+  if (index !== undefined) {
+    const selected = offeredOptions(previous).find((option) => option.index === index)
+    if (selected !== undefined) {
+      return `Selected from the preceding main-Agent options: option ${index} = ${truncateMiddle(cleanText(selected.label), 400)}`
+    }
+  }
+  const proposal = referencedProposal(previous)
+  if (proposal !== undefined)
+    return `Referenced main-Agent proposal explicitly adopted by the user: ${proposal}`
+  return undefined
+}
+
+/**
+ * A requirement turn can be a modification, addition, explicit reference, or
+ * structured answer to an immediately preceding task. An unmarked new request
+ * is always a task pivot: topic overlap alone never merges an older task.
+ */
+export function isContinuationRequirementText(text: string): boolean {
+  const trimmed = text.trim()
+  if (looksLikeReferenceReply(trimmed)) return true
+  if (
+    trimmed.length <= 60 &&
+    /(?:改成|改为|改回|换成|改成|switch back|revert to|change .* back to)/i.test(trimmed)
+  ) {
+    return true
+  }
+  if (
+    /^(?:请|麻烦|帮我)?(?:只|仅|再|还|另外|顺便|同时|然后|接着|并且|而且|不要|别|保留|加上|补充|去掉|删除|除了|不用|不需要|按|照|同上|同前)/.test(
+      trimmed,
+    )
+  ) {
+    return true
+  }
+  if (
+    /^(?:please\s+)?(?:also|only|just|and|but|instead|keep|remove|drop|don't|do not|no need to|same|still|again|then|next|switch|revert|use|apply|continue|follow up|change (?:it|that|this|the format|the output|the answer))\b/i.test(
+      trimmed,
+    )
+  ) {
+    return true
+  }
+  return /\b(?:switch back|change .* back to|go back to|as (?:above|before)|same as (?:before|above)|based on (?:the )?(?:previous|above))\b/i.test(
+    trimmed,
+  )
+}
+
+interface RequirementEntry {
+  seq: number
+  turn: number
+  continuation: boolean
+  record: RequirementRecord
+}
+
+function requirementEntry(
+  seq: number,
+  turn: number,
+  continuation: boolean,
+  record: RequirementRecord,
+): RequirementEntry {
+  return { seq, turn, continuation, record }
+}
+
+/**
+ * Keep requirements for the current task only. Entries from the current turn
+ * are always included. If every current-turn entry is a continuation/reference/
+ * answer, walk earlier turns backwards only through that chain until its first
+ * substantive anchor. If the current turn contains an unmarked new request,
+ * that request starts a new task: earlier turns are never absorbed, even when
+ * they share topic words. This is a deterministic heuristic, not semantic
+ * classification.
+ */
+function selectCurrentTaskEntries(entries: readonly RequirementEntry[], turn: number): RequirementEntry[] {
+  const current = entries.filter((entry) => entry.turn === turn)
+  if (current.length === 0) return []
+  const selected = [...current]
+  if (!current.every((entry) => entry.continuation)) {
+    return selected.sort((left, right) => left.seq - right.seq)
+  }
+  const firstCurrentIndex = entries.findIndex((entry) => entry.turn === turn)
+  for (let index = firstCurrentIndex - 1; index >= 0; index -= 1) {
+    const candidate = entries[index]
+    if (candidate === undefined) continue
+    selected.push(candidate)
+    if (!candidate.continuation) break
+  }
+  return selected.sort((left, right) => left.seq - right.seq)
+}
+
+/**
+ * Collect real-user requirement history in chronological order. Only host
+ * message sources that are actual user input (not plugin feedback) count;
+ * assistant claims and tool output never become requirements. A preceding
+ * main-Agent question/option message is retained only as clearly separate
+ * reference context for a short reply such as "the second one".
+ */
+function collectRequirementEntries(
+  events: readonly EventLike[],
+  forcedContinuationTurns?: ReadonlySet<number>,
+): RequirementEntry[] {
+  const entries: RequirementEntry[] = []
+  let questionContext: string | undefined
+  const askCalls = new Map<string, unknown[]>()
+  let currentTurn = 0
+  for (const event of events) {
+    const data = dataRecord(event)
+    if (data === undefined) continue
+    if (event.type === 'turn/start' && typeof data['turn'] === 'number') {
+      currentTurn = data['turn']
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const message = asRecord(data['message'])
+      for (const block of asArray(message?.['content'])) {
+        const record = asRecord(block)
+        if (record?.['type'] === 'tool-call' && record['name'] === ASK_USER_TOOL_NAME) {
+          rememberAskCall(askCalls, record['id'], record['arguments'])
+        }
+      }
+      const text = readContent(message?.['content']).text.trim()
+      questionContext = text.length > 0 && looksLikeQuestionOrOptions(text) ? text : undefined
+      continue
+    }
+    if (event.type === 'tool/call') {
+      if (data['name'] === ASK_USER_TOOL_NAME) rememberAskCall(askCalls, data['callId'], data['arguments'])
+      continue
+    }
+    if (event.type === 'tool/result') {
+      const definitions = askCalls.get(getCallId(data) ?? '')
+      const summary = answerFromToolResult(data, definitions)
+      if (summary !== undefined) {
+        entries.push(
+          requirementEntry(event.seq, currentTurn, true, {
+            text: truncateMiddle(redactSecrets(summary.text), MAX_REQUIREMENT_TEXT_CHARS),
+            ...(summary.context === undefined
+              ? {}
+              : { context: truncateMiddle(redactSecrets(summary.context), MAX_REQUIREMENT_CONTEXT_CHARS) }),
+          }),
+        )
+        questionContext = undefined
+      }
+      continue
+    }
+    if (event.type !== 'user/message') continue
+    const source = asRecord(data['source'])?.['kind']
+    if (source !== 'user' && source !== 'user-question-reply') continue
+    const content = readContent(data['content'])
+    const text = withNonTextMarker(content.text, content.nonText).trim()
+    if (text.length === 0) continue
+    const replySummary = source === 'user-question-reply' ? userQuestionReplyFromMessage(data) : undefined
+    const requirementText = replySummary?.text ?? text
+    const referenceContext =
+      replySummary?.context ??
+      (questionContext === undefined ? undefined : minimalReferenceContext(text, questionContext))
+    entries.push(
+      requirementEntry(
+        event.seq,
+        currentTurn,
+        source === 'user-question-reply' ||
+          forcedContinuationTurns?.has(currentTurn) === true ||
+          isContinuationRequirementText(requirementText),
+        {
+          text: truncateMiddle(redactSecrets(requirementText), MAX_REQUIREMENT_TEXT_CHARS),
+          ...(referenceContext === undefined
+            ? {}
+            : { context: truncateMiddle(redactSecrets(referenceContext), MAX_REQUIREMENT_CONTEXT_CHARS) }),
+        },
+      ),
+    )
+    questionContext = undefined
+  }
+  return entries
+}
+
+/** Full chronological real-user requirement history (used by diagnostics/tests). */
+export function collectRequirementRecords(events: readonly EventLike[]): RequirementRecord[] {
+  return collectRequirementEntries(events)
+    .map((entry) => entry.record)
+    .slice(-MAX_REQUIREMENTS)
+}
+
 /**
  * Extract the current turn's evidence in durable order and assign contiguous
  * evidence ids. Returns `null` when the turn has no real user-authored input.
@@ -419,18 +845,35 @@ export function buildEvidenceSnapshot(
   events: readonly EventLike[],
   turn: number,
   finalOutcomes?: ReadonlyMap<string, FinalToolOutcome>,
+  options: {
+    forceContinuation?: boolean
+    continuationTurns?: readonly number[]
+    readArtifact?: ArtifactReader
+  } = {},
 ): EvidenceSnapshot | null {
   const slice = getTurnEvents(events, turn)
   if (slice === null) return null
   const { texts: userTexts, userEventCount } = extractTextRequirements(slice)
   if (userEventCount === 0) return null
-  const requiresTests = detectTestRequirement(userTexts)
-  const language = detectLanguage(userTexts)
+  const forcedTurns = new Set<number>(options.continuationTurns ?? [])
+  if (options.forceContinuation === true) forcedTurns.add(turn)
+  const scopedEntries = selectCurrentTaskEntries(collectRequirementEntries(events, forcedTurns), turn)
+  const requirements = scopedEntries.map((entry) => entry.record).slice(-MAX_REQUIREMENTS)
+  const taskTurns = new Set<number>(scopedEntries.map((entry) => entry.turn))
+  taskTurns.add(turn)
+  const taskSlice = [...taskTurns]
+    .sort((left, right) => left - right)
+    .flatMap((taskTurn) => getTurnEvents(events, taskTurn) ?? [])
+  const currentTurnSeqs = new Set(slice.map((event) => event.seq))
+  const requirementTexts = requirements.map((record) => record.text)
+  const requiresTests = detectTestRequirement(requirementTexts.length > 0 ? requirementTexts : userTexts)
+  const language = detectLanguage(requirementTexts.length > 0 ? requirementTexts : userTexts)
+  const answerTask = isAnswerTask(requirementTexts.length > 0 ? requirementTexts : userTexts)
 
   // Calls may be recorded by their own `tool/call` event or only as a
   // tool-call block of the assistant message. Both carry name and raw args.
   const calls = new Map<string, { name: string; rawArguments: string }>()
-  for (const event of slice) {
+  for (const event of taskSlice) {
     if (event.type === 'tool/call') {
       const data = dataRecord(event)
       const callId = asString(data?.['callId'])
@@ -451,15 +894,56 @@ export function buildEvidenceSnapshot(
     }
   }
 
+  const artifacts: FileArtifact[] = []
+  if (options.readArtifact !== undefined) {
+    const seenArtifactPaths = new Set<string>()
+    for (const call of calls.values()) {
+      if (artifacts.length >= MAX_FILE_ARTIFACTS) break
+      if (!classifyToolCall(call.name, call.rawArguments).isChange) continue
+      const parsed = parseJsonRecordText(call.rawArguments)
+      if (parsed === undefined) continue
+      let requestedPath: string | undefined
+      for (const key of ARTIFACT_PATH_KEYS) {
+        const value = asString(parsed[key])?.trim()
+        if (value !== undefined && value.length > 0) {
+          requestedPath = value
+          break
+        }
+      }
+      if (requestedPath === undefined || seenArtifactPaths.has(requestedPath)) continue
+      seenArtifactPaths.add(requestedPath)
+      let source: ArtifactContent | undefined
+      try {
+        source = options.readArtifact(requestedPath)
+      } catch {
+        source = undefined
+      }
+      if (source === undefined) continue
+      const redacted = redactSecrets(source.content)
+      const truncated = source.truncated === true || redacted.length > MAX_FILE_ARTIFACT_CHARS
+      artifacts.push({
+        path: truncateMiddle(redactSecrets(requestedPath), MAX_ARTIFACT_PATH_CHARS),
+        content: truncateMiddle(redacted, MAX_FILE_ARTIFACT_CHARS),
+        ...(truncated ? { truncated: true } : {}),
+      })
+    }
+  }
+
   const drafts: Draft[] = []
   let order = 0
   const push = (draft: NewDraft): void => {
     drafts.push({ ...draft, order } as Draft)
     order += 1
   }
-  for (const event of slice) {
+  for (const event of taskSlice) {
     if (!isFiniteSeq(event.seq)) continue
     const data = dataRecord(event)
+    if (
+      (event.type === 'user/message' || event.type === 'assistant/message') &&
+      !currentTurnSeqs.has(event.seq)
+    ) {
+      continue
+    }
     if (event.type === 'user/message') {
       const source = asRecord(data?.['source'])
       if (source?.['kind'] !== 'user') continue
@@ -505,7 +989,7 @@ export function buildEvidenceSnapshot(
 
   drafts.sort((left, right) => left.seq - right.seq || left.order - right.order)
 
-  const records: DraftRecord[] = drafts.map((draft) => {
+  let records: DraftRecord[] = drafts.map((draft) => {
     if (draft.kind === 'user') {
       return { seq: draft.seq, kind: 'user', text: safeExcerpt(draft.text, MAX_USER_CHARS) }
     }
@@ -524,6 +1008,15 @@ export function buildEvidenceSnapshot(
       output: safeExcerpt(draft.output, MAX_OUTPUT_CHARS),
     }
   })
+
+  // A later task-turn change makes earlier tests stale evidence; drop only
+  // those tests, retaining prior writes/checks and the new passing evidence.
+  const latestChangeSeq = records.findLast((record) => record.kind === 'tool' && record.change)?.seq
+  if (latestChangeSeq !== undefined) {
+    records = records.filter(
+      (record) => !(record.kind === 'tool' && record.test && record.seq <= latestChangeSeq),
+    )
+  }
 
   // Keep user requests and the latest decisive records while trimming older
   // optional context to the byte bound.
@@ -564,7 +1057,27 @@ export function buildEvidenceSnapshot(
     return { ...record, id }
   })
   const gate = computeTestGate(evidence, requiresTests)
-  return { turn, evidence, gate, language }
+  let deliverable: string | undefined
+  if (answerTask) {
+    let rawDeliverable: string | undefined
+    for (const event of taskSlice) {
+      if (event.type !== 'assistant/message') continue
+      const text = readContent(asRecord(dataRecord(event)?.['message'])?.['content']).text
+      if (text.trim().length > 0) rawDeliverable = text
+    }
+    if (rawDeliverable !== undefined) {
+      deliverable = truncateMiddle(redactSecrets(rawDeliverable), MAX_DELIVERABLE_CHARS)
+    }
+  }
+  return {
+    turn,
+    evidence,
+    gate,
+    language,
+    ...(requirements.length === 0 ? {} : { requirements }),
+    ...(deliverable === undefined ? {} : { deliverable }),
+    ...(artifacts.length === 0 ? {} : { artifacts }),
+  }
 }
 
 /** Build a concise, non-sensitive one-line summary of a tool call for logs or tests. */

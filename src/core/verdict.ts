@@ -1,36 +1,58 @@
 /**
- * Strict parsing of the verifier's four-field JSON result and the
- * deterministic evidence policy that runs after model judgement.
+ * Validation of the verifier's five-field JSON protocol and the deterministic
+ * test-evidence safety gate. No Host object is touched in this module.
  */
 
-import { safeOneLine, truncateMiddle } from './text.js'
-import type { EvidenceSnapshot, UnverifiedCode, Verdict, VerdictKind } from './types.js'
+import type {
+  Clarification,
+  EvidenceSnapshot,
+  IssueType,
+  ReviewErrorCode,
+  VerificationIssue,
+  VerificationResult,
+  VerdictKind,
+} from './types.js'
 
-export const MAX_REASON_CHARS = 600
-export const MAX_MISSING_ITEMS = 6
-export const MAX_MISSING_ITEM_CHARS = 240
-export const MAX_EVIDENCE_IDS = 24
-export const MAX_REVIEW_OUTPUT_CHARS = 16_000
-export const MAX_STATUS_DETAIL_CHARS = 200
+/** Maximum lengths keep every accepted result bounded and make feedback predictable. */
+export const MAX_SUMMARY_CHARS = 600
+export const MAX_EVIDENCE_ITEMS = 8
+export const MAX_EVIDENCE_ITEM_CHARS = 500
+export const MAX_ISSUES = 5
+export const MAX_ISSUE_TEXT_CHARS = 500
+export const MAX_CLARIFICATIONS = 3
+export const MAX_CLARIFICATION_TEXT_CHARS = 500
+export const MAX_CLARIFICATION_OPTIONS = 8
+export const MAX_CLARIFICATION_OPTION_CHARS = 200
+export const MAX_REVIEW_OUTPUT_CHARS = 32_000
 
-export type VerdictParseFailure = Extract<
-  UnverifiedCode,
-  'invalid-json' | 'invalid-verdict' | 'invalid-references'
->
+export const VERDICT_KINDS: readonly VerdictKind[] = [
+  'PASS',
+  'INCOMPLETE',
+  'UNVERIFIED',
+  'NEEDS_CLARIFICATION',
+  'BLOCKED',
+]
+export const ISSUE_TYPES: readonly IssueType[] = ['missing', 'incorrect', 'unverified', 'blocked']
 
-export type VerdictParseResult = { ok: true; verdict: Verdict } | { ok: false; code: VerdictParseFailure }
+const RESULT_KEYS = ['verdict', 'summary', 'evidence', 'issues', 'clarifications'] as const
+const ISSUE_KEYS = ['type', 'requirement', 'finding', 'suggestion'] as const
+const CLARIFICATION_REQUIRED_KEYS = ['question', 'reason', 'options'] as const
+const CLARIFICATION_OPTIONAL_KEYS = ['recommendation'] as const
 
-const VERDICT_KEYS = ['evidenceIds', 'missing', 'reason', 'verdict'] as const
-const VERDICT_KINDS: readonly VerdictKind[] = ['pass', 'revise', 'blocked']
+export type VerdictFailureCode = Extract<ReviewErrorCode, 'invalid-json' | 'invalid-verdict'>
+export type VerdictParseResult =
+  { ok: true; verdict: VerificationResult } | { ok: false; code: VerdictFailureCode }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+type UnknownRecord = Record<string, unknown>
+
+function isRecord(value: unknown): value is UnknownRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 /**
  * Count `key: value` members at JSON nesting depth one while ignoring string
  * contents. JSON.parse silently keeps only the last duplicate key, so this
- * comparison makes a repeated key visible to strict validation.
+ * comparison makes a repeated top-level key visible to strict validation.
  */
 export function countTopLevelMembers(text: string): number {
   let depth = 0
@@ -46,30 +68,112 @@ export function countTopLevelMembers(text: string): number {
     }
     if (char === '"') {
       inString = true
-      continue
+    } else if (char === '{' || char === '[') {
+      depth += 1
+    } else if (char === '}' || char === ']') {
+      depth -= 1
+    } else if (char === ':' && depth === 1) {
+      count += 1
     }
-    if (char === '{' || char === '[') depth += 1
-    else if (char === '}' || char === ']') depth -= 1
-    else if (char === ':' && depth === 1) count += 1
   }
   return count
 }
 
-function parseStringList(
-  value: unknown,
-): { ok: true; items: string[] } | { ok: false; code: VerdictParseFailure } {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
-    return { ok: false, code: 'invalid-verdict' }
-  }
-  return { ok: true, items: value as string[] }
+function exactKeys(
+  value: UnknownRecord,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): boolean {
+  const keys = Object.keys(value)
+  return (
+    keys.length >= required.length &&
+    keys.length <= required.length + optional.length &&
+    required.every((key) => Object.hasOwn(value, key)) &&
+    keys.every((key) => required.includes(key) || optional.includes(key))
+  )
 }
 
-/**
- * Validate only the closed protocol: one JSON object, exactly four keys, a
- * known verdict, bounded text fields, unique real evidence ids, and the
- * verdict-specific missing/evidence invariants.
- */
-export function parseVerdict(rawText: string, validEvidenceIds: ReadonlySet<string>): VerdictParseResult {
+function normalizedString(
+  value: unknown,
+  maxChars: number,
+): { ok: true; value: string } | { ok: false; code: 'invalid-verdict' } {
+  if (typeof value !== 'string') return { ok: false, code: 'invalid-verdict' }
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > maxChars) return { ok: false, code: 'invalid-verdict' }
+  return { ok: true, value: trimmed }
+}
+
+function parseStringArray(
+  value: unknown,
+  maxItems: number,
+  maxItemChars: number,
+): { ok: true; value: string[] } | { ok: false; code: 'invalid-verdict' } {
+  if (!Array.isArray(value) || value.length > maxItems) return { ok: false, code: 'invalid-verdict' }
+  const output: string[] = []
+  for (const item of value) {
+    const parsed = normalizedString(item, maxItemChars)
+    if (!parsed.ok) return parsed
+    output.push(parsed.value)
+  }
+  return { ok: true, value: output }
+}
+
+function parseIssue(
+  value: unknown,
+): { ok: true; value: VerificationIssue } | { ok: false; code: 'invalid-verdict' } {
+  if (!isRecord(value) || !exactKeys(value, ISSUE_KEYS)) return { ok: false, code: 'invalid-verdict' }
+  const type = value['type']
+  if (typeof type !== 'string' || !(ISSUE_TYPES as readonly string[]).includes(type)) {
+    return { ok: false, code: 'invalid-verdict' }
+  }
+  const requirement = normalizedString(value['requirement'], MAX_ISSUE_TEXT_CHARS)
+  if (!requirement.ok) return requirement
+  const finding = normalizedString(value['finding'], MAX_ISSUE_TEXT_CHARS)
+  if (!finding.ok) return finding
+  const suggestion = normalizedString(value['suggestion'], MAX_ISSUE_TEXT_CHARS)
+  if (!suggestion.ok) return suggestion
+  return {
+    ok: true,
+    value: {
+      type: type as IssueType,
+      requirement: requirement.value,
+      finding: finding.value,
+      suggestion: suggestion.value,
+    },
+  }
+}
+
+function parseClarification(
+  value: unknown,
+): { ok: true; value: Clarification } | { ok: false; code: 'invalid-verdict' } {
+  if (!isRecord(value) || !exactKeys(value, CLARIFICATION_REQUIRED_KEYS, CLARIFICATION_OPTIONAL_KEYS)) {
+    return { ok: false, code: 'invalid-verdict' }
+  }
+  const question = normalizedString(value['question'], MAX_CLARIFICATION_TEXT_CHARS)
+  if (!question.ok) return question
+  const reason = normalizedString(value['reason'], MAX_CLARIFICATION_TEXT_CHARS)
+  if (!reason.ok) return reason
+  const options = parseStringArray(
+    value['options'],
+    MAX_CLARIFICATION_OPTIONS,
+    MAX_CLARIFICATION_OPTION_CHARS,
+  )
+  if (!options.ok) return options
+  const result: Clarification = {
+    question: question.value,
+    reason: reason.value,
+    options: options.value,
+  }
+  if (Object.hasOwn(value, 'recommendation') && value['recommendation'] !== undefined) {
+    const recommendation = normalizedString(value['recommendation'], MAX_CLARIFICATION_TEXT_CHARS)
+    if (!recommendation.ok) return recommendation
+    result.recommendation = recommendation.value
+  }
+  return { ok: true, value: result }
+}
+
+/** Validate the closed five-field protocol and all cross-field invariants. */
+export function parseVerificationResult(rawText: string): VerdictParseResult {
   const text = rawText.trim()
   if (text.length === 0 || text.length > MAX_REVIEW_OUTPUT_CHARS) {
     return { ok: false, code: 'invalid-json' }
@@ -81,12 +185,8 @@ export function parseVerdict(rawText: string, validEvidenceIds: ReadonlySet<stri
     return { ok: false, code: 'invalid-json' }
   }
   if (!isRecord(parsed)) return { ok: false, code: 'invalid-verdict' }
-  const keys = Object.keys(parsed)
-  if (
-    keys.length !== VERDICT_KEYS.length ||
-    VERDICT_KEYS.some((key) => !Object.hasOwn(parsed, key)) ||
-    countTopLevelMembers(text) !== keys.length
-  ) {
+  if (!exactKeys(parsed, RESULT_KEYS)) return { ok: false, code: 'invalid-verdict' }
+  if (countTopLevelMembers(text) !== Object.keys(parsed).length) {
     return { ok: false, code: 'invalid-verdict' }
   }
 
@@ -94,84 +194,132 @@ export function parseVerdict(rawText: string, validEvidenceIds: ReadonlySet<stri
   if (typeof verdictKind !== 'string' || !(VERDICT_KINDS as readonly string[]).includes(verdictKind)) {
     return { ok: false, code: 'invalid-verdict' }
   }
-  const reasonRaw = parsed['reason']
-  if (typeof reasonRaw !== 'string') return { ok: false, code: 'invalid-verdict' }
-  const reason = truncateMiddle(safeOneLine(reasonRaw), MAX_REASON_CHARS)
-  if (reason.length === 0) return { ok: false, code: 'invalid-verdict' }
+  const summary = normalizedString(parsed['summary'], MAX_SUMMARY_CHARS)
+  if (!summary.ok) return summary
+  const evidence = parseStringArray(parsed['evidence'], MAX_EVIDENCE_ITEMS, MAX_EVIDENCE_ITEM_CHARS)
+  if (!evidence.ok) return evidence
 
-  const evidenceParsed = parseStringList(parsed['evidenceIds'])
-  if (!evidenceParsed.ok) return evidenceParsed
-  if (evidenceParsed.items.length > MAX_EVIDENCE_IDS) return { ok: false, code: 'invalid-verdict' }
-  if (new Set(evidenceParsed.items).size !== evidenceParsed.items.length) {
+  if (!Array.isArray(parsed['issues']) || parsed['issues'].length > MAX_ISSUES) {
     return { ok: false, code: 'invalid-verdict' }
   }
-  if (evidenceParsed.items.some((id) => !validEvidenceIds.has(id))) {
-    return { ok: false, code: 'invalid-references' }
+  const issues: VerificationIssue[] = []
+  for (const rawIssue of parsed['issues']) {
+    const issue = parseIssue(rawIssue)
+    if (!issue.ok) return issue
+    issues.push(issue.value)
   }
 
-  const missingParsed = parseStringList(parsed['missing'])
-  if (!missingParsed.ok) return missingParsed
-  if (missingParsed.items.length > MAX_MISSING_ITEMS) return { ok: false, code: 'invalid-verdict' }
-  const missing: string[] = []
-  for (const rawItem of missingParsed.items) {
-    const item = truncateMiddle(safeOneLine(rawItem), MAX_MISSING_ITEM_CHARS)
-    if (item.length === 0) return { ok: false, code: 'invalid-verdict' }
-    missing.push(item)
+  if (!Array.isArray(parsed['clarifications']) || parsed['clarifications'].length > MAX_CLARIFICATIONS) {
+    return { ok: false, code: 'invalid-verdict' }
+  }
+  const clarifications: Clarification[] = []
+  for (const rawClarification of parsed['clarifications']) {
+    const clarification = parseClarification(rawClarification)
+    if (!clarification.ok) return clarification
+    clarifications.push(clarification.value)
   }
 
   const kind = verdictKind as VerdictKind
-  if (kind === 'pass') {
-    if (missing.length !== 0 || evidenceParsed.items.length === 0) {
+  if (kind === 'PASS') {
+    if (issues.length !== 0 || clarifications.length !== 0) return { ok: false, code: 'invalid-verdict' }
+  } else if (kind === 'INCOMPLETE') {
+    if (
+      clarifications.length !== 0 ||
+      issues.length === 0 ||
+      !issues.some((issue) => issue.type === 'missing' || issue.type === 'incorrect')
+    ) {
       return { ok: false, code: 'invalid-verdict' }
     }
-  } else if (kind === 'revise' && missing.length === 0) {
-    return { ok: false, code: 'invalid-verdict' }
+  } else if (kind === 'UNVERIFIED') {
+    if (
+      clarifications.length !== 0 ||
+      issues.length === 0 ||
+      issues.some((issue) => issue.type !== 'unverified')
+    ) {
+      return { ok: false, code: 'invalid-verdict' }
+    }
+  } else if (kind === 'NEEDS_CLARIFICATION') {
+    if (issues.length !== 0 || clarifications.length === 0) return { ok: false, code: 'invalid-verdict' }
+  } else if (kind === 'BLOCKED') {
+    if (
+      clarifications.length !== 0 ||
+      issues.length === 0 ||
+      issues.some((issue) => issue.type !== 'blocked')
+    ) {
+      return { ok: false, code: 'invalid-verdict' }
+    }
   }
 
   return {
     ok: true,
     verdict: {
       verdict: kind,
-      reason,
-      evidenceIds: [...evidenceParsed.items],
-      missing,
+      summary: summary.value,
+      evidence: evidence.value,
+      issues,
+      clarifications,
     },
   }
 }
 
-/**
- * Deterministic backstop for the test rule: a `pass` never stands when the
- * user asked for tests and the latest recognised change has no later passing
- * test record. The model's unsupported pass becomes one concrete revise gap.
- */
-export function enforceTestGate(verdict: Verdict, snapshot: EvidenceSnapshot): Verdict {
-  if (verdict.verdict !== 'pass' || !snapshot.gate.required || snapshot.gate.satisfied) return verdict
-  const zh = snapshot.language === 'zh'
+/** Backwards-compatible name; the new protocol has no evidence-id parameter. */
+export function parseVerdict(rawText: string): VerdictParseResult {
+  return parseVerificationResult(rawText)
+}
+
+function gateIssue(
+  snapshot: EvidenceSnapshot,
+  type: 'unverified' | 'incorrect',
+  summary: string,
+  requirement: string,
+  finding: string,
+  suggestion: string,
+): VerificationResult {
+  void snapshot
   return {
-    verdict: 'revise',
-    reason: zh
-      ? '要求测试通过，但最新修改之后没有可采信的测试通过记录。'
-      : 'Tests were requested, but there is no passing test record after the latest change.',
-    evidenceIds: [...verdict.evidenceIds],
-    missing: [
-      zh
-        ? '在最新修改之后运行相关测试，并保留测试通过的结果。'
-        : 'Run the relevant tests after the latest change and record a passing result.',
-    ],
+    verdict: type === 'incorrect' ? 'INCOMPLETE' : 'UNVERIFIED',
+    summary,
+    evidence: [],
+    issues: [{ type, requirement, finding, suggestion }],
+    clarifications: [],
   }
 }
 
-/** Indicator used by the in-reply status row when a pass is recorded. */
-export function testSummaryForPass(snapshot: EvidenceSnapshot): 'verified' | 'not-required' {
-  return snapshot.gate.required && snapshot.gate.satisfied ? 'verified' : 'not-required'
-}
-
 /**
- * A concise reason for the visible status row and log: the missing gaps for
- * a revise, otherwise the verifier's short reason. Already redacted and
- * one-lined by `parseVerdict`; re-clipped here so a blocked reason stays short.
+ * Deterministic backstop for requested tests: a model's PASS never stands when
+ * no passing test record follows the latest recognised change. A recorded test
+ * failure is an explicit problem (INCOMPLETE); absent or unusable evidence is
+ * UNVERIFIED and must be verified first. The model's original evidence is
+ * intentionally not copied into this synthesized result because it was used to
+ * support the rejected PASS rather than the remaining gap.
  */
-export function verdictDetail(verdict: Verdict): string {
-  const text = verdict.verdict === 'revise' ? verdict.missing.join(' ') : verdict.reason
-  return truncateMiddle(safeOneLine(text), MAX_STATUS_DETAIL_CHARS)
+export function enforceTestGate(verdict: VerificationResult, snapshot: EvidenceSnapshot): VerificationResult {
+  if (verdict.verdict !== 'PASS' || !snapshot.gate.required || snapshot.gate.satisfied) return verdict
+  const zh = snapshot.language === 'zh'
+  if (snapshot.gate.latestTestOutcome === 'failed') {
+    return gateIssue(
+      snapshot,
+      'incorrect',
+      zh ? '测试记录显示最新修改后的测试仍失败。' : 'The latest test record after the latest change failed.',
+      zh
+        ? '修复测试失败，并在最新修改后重新验证。'
+        : 'Fix the failing tests and verify again after the latest change.',
+      zh ? '最新修改之后的测试记录显示失败。' : 'The test record after the latest change reports failure.',
+      zh
+        ? '修复失败原因，在最新修改后重新运行相关测试并确认通过。'
+        : 'Fix the cause, rerun the relevant tests after the latest change, and confirm they pass.',
+    )
+  }
+  return gateIssue(
+    snapshot,
+    'unverified',
+    zh ? '缺少最新修改之后的测试通过记录。' : 'No passing test record exists after the latest change.',
+    zh ? '用户要求运行测试并确认通过。' : 'The user requested relevant tests and a passing result.',
+    zh
+      ? '缺少最新修改之后、可采信的测试通过记录。'
+      : 'There is no trustworthy passing test record after the latest change.',
+    zh
+      ? '先运行相关测试并确认通过；只有发现实际问题时才修改代码。'
+      : 'Run the relevant tests first and confirm they pass; modify code only if they reveal a real problem.',
+  )
 }
