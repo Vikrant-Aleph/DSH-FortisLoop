@@ -2,8 +2,6 @@
 
 简体中文 | [English](usage.en.md)
 
-本页面向使用或运维 DSH-FortisLoop 的用户：安装、兼容性、配置、日常表现、费用与隐私、排障和卸载。完整实现、协议与数据字段见[架构](architecture.md)。
-
 ## <a id="compatibility"></a>兼容性
 
 | 组件 | 要求 |
@@ -47,12 +45,11 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 
 ## <a id="configuration"></a>配置
 
-无需配置。配置缺省、为 `null` 或为空时，解析为 `enabled: true` 与 `timeoutMs: 120000`；首次加载与重启后均为同样的默认值。
+无需配置。配置缺省、为 `null` 或为空时，解析为 `enabled: true`；首次加载与重启后均为同样的默认值。只读取 `enabled`；旧配置中已移除的键会被忽略，以保持兼容。插件不为验收设置超时，也没有其他配置项。
 
 | 键 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `enabled` | 布尔值 | `true` | 设为 `false` 时跳过证据收集、验收与引导，保留原始停止行为。 |
-| `timeoutMs` | 整数，1–600000 | `120000` | 一次完整验收子 Agent 运行/激活（启动加子 Agent 工作）的总超时（毫秒），默认 120 秒。 |
 
 在配置档案补丁 `$DSH_HOME/profiles/<name>/cordis.patch.yml` 的 `fortisloop` 行上设置。该行由插件包的 `cordis.patch.yml` 插入；不要修改 `node_modules` 下的文件。匹配到的覆盖会替换该行的整个配置，请把要保留的每个键一并写出。只通过 `id` 定位行，不要添加顶层 `name`。
 
@@ -60,12 +57,11 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 - id: fortisloop
   config:
     enabled: true
-    timeoutMs: 60000
 ```
 
 仓库提供的配置档案补丁是顶层 YAML 列表；新文件是 `[]`。请用覆盖项替换这个空列表，或把条目合并进已有列表；在 `[]` 后面直接追加条目会导致 YAML 解析错误。文件请保存为不带 BOM 的 UTF-8——Windows PowerShell 5.1 的 `Set-Content -Encoding utf8` 会添加 BOM，导致加载器拒绝该文件。
 
-`enabled` 不是布尔值，或 `timeoutMs` 不是 1 到 600000 的整数时，激活会以 `dsh-fortisloop: config…` 错误失败，而不是静默回退。保存补丁后按配置档案的配置生效方式处理：启用配置重载时，合法的补丁保存后无需重启即可生效；否则重启 DSH。**插件** 页面也可以关闭插件包或卸载它。
+`enabled` 不是布尔值时，激活会以 `dsh-fortisloop: config…` 错误失败，而不是静默回退。保存补丁后按配置档案的配置生效方式处理：启用配置重载时，合法的补丁保存后无需重启即可生效；否则重启 DSH。**插件** 页面也可以关闭插件包或卸载它。
 
 ## <a id="status-and-logs"></a>你会看到什么
 
@@ -78,7 +74,7 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 | `passed` | `验收通过 · 最新测试通过` 或 `验收通过 · 证据充分`：可见证据支持完成；要求测试时还满足测试通过要求。 |
 | `not-passed` | `未通过 · 已停止干预`：最后一个可用轮次仍发现缺口，自动复验已停止。 |
 | `blocked` | 受阻说明：需要你补充条件、凭据或权限，插件不会伪造通过。 |
-| `unverified` | `未验证 · 已放行原流程`：验收超时、失败或结论无效，原流程继续；这不代表通过。 |
+| `unverified` | `未验证 · 已放行原流程`：验收失败、请求失败、结论无效或验收不可用，原流程继续；这不代表通过。 |
 
 如果失败尝试之后插件请求修复，客户端会把该尝试显示为 `revised`（`验收未通过 · 已请求修复`，并带对应的 `detail` 字段）；它只存在于客户端界面，不会改变 Host 的内部状态。最终结果出现在该尝试行或已完成轮次尾部。不存在 FortisLoop 的“正在修复”行；主 Agent 的修复步骤留在 DSH 原生过程摘要中，不会由 FortisLoop 重复或收集为验收活动。
 
@@ -86,7 +82,7 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 
 ## <a id="cost-and-privacy"></a>费用与隐私
 
-每个符合条件的普通用户轮次会启动一次新的验收子 Agent 运行。每次修复会增加主 Agent 自己的模型与工具开销，并带来下一轮验收；每轮最多八次验收子 Agent 运行和七条引导消息。默认一次完整验收运行的总超时为 120 秒（`timeoutMs`，整数 1–600000 毫秒）；超时或失败不会阻塞原流程，而是以未验证结束。
+每个符合条件的普通用户轮次会启动一次新的验收子 Agent 运行。每次修复会增加主 Agent 自己的模型与工具开销，并带来下一轮验收；每轮最多八次验收子 Agent 运行和七条引导消息。插件不为验收设置超时；验收可能运行较长时间，直到完成、失败，或被新的用户输入、取消、销毁或卸载中断；失败时以未验证结束，不阻塞原流程。
 
 验收子 Agent 使用父 Agent 的预设、模型路由与工具，并收到本轮用户消息、助手文本、工具调用与结果的一份受限、脱敏、截断记录（证据快照），不包含主 Agent 的推理过程。它通过继承的工具做只读查看与非修改性检查；提示词禁止编辑文件、修改配置、发送消息或向用户提问，但工具并非独立沙箱。它使用当前配置的同一模型提供方，不发送到其他服务；子 Agent 自己的工具观察不属于证据快照，也不满足测试通过要求。
 
@@ -97,12 +93,12 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 - 验收通过是对精选证据的模型判断，也可能参考子 Agent 自己的只读观察，不是正确性证明。它可能接受薄弱答案、漏掉真实缺口，或要求用户并未要求的内容。基于启发式的修改/测试识别可能误判工具、命令与输出；确定性的测试证据规则只在用户要求测试时兜底，它不是测试运行器。
 - 验收被跳过或无法完成时，不会产生通过。主轮次的取消、错误与截断输出（`max-tokens`）会被跳过；子 Agent、侧聊、没有真实用户消息的定时/目标续跑轮次，以及其他没有真实用户消息的轮次会被跳过。纯分析请求不要求编辑或测试。
 - 验收子 Agent 继承父 Agent 的预设、模型路由与工具。它的提示词限制它只做只读查看与非修改性检查，但这不是独立的无工具沙箱。若 `subagents` 或其 `spawn` 提供方不可用，或子 Agent 无法启动，该轮以 `unverified` 结束（`request-failed`）；没有隐藏回退。子 Agent 自己运行的测试不能替代主流程停止时记录的证据，也不满足测试通过要求。
-- 超时、提供方失败、格式错误或非 `completed` 的子 Agent 结果、JSON/结论形态错误或伪造证据 ID 都会以 `unverified` 结束；原流程继续，轮次不会被标记为通过。`unverified` 是本轮终态。每轮最多 **八次验收子 Agent 运行（验收轮次）和七条引导**，没有无限重试。第 8 轮仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束，插件停止尝试。`blocked` 也是终态。
-- `timeoutMs` 默认 **120 秒**（120000 毫秒），可设整数 1–600000；它限定一次完整验收子 Agent 运行/激活。慢的子 Agent 或工具运行可能产生 `unverified`。留给验收的证据有长度上限，超出部分会被省略。
-- 验收运行期间如果出现新的用户输入、轮次结束，或会话、插件状态变化，尚未完成的验收会被取消或丢弃，不会用于本轮。超时或取消后，插件会等待验收子 Agent 清理资源（最多一秒的宽限）再继续。新的用户输入不能退回或扩大本轮预算。
+- 提供方失败、格式错误或非 `completed` 的子 Agent 结果、JSON/结论形态错误或伪造证据 ID 都会以 `unverified` 结束；原流程继续，轮次不会被标记为通过。`unverified` 是本轮终态。每轮最多 **八次验收子 Agent 运行（验收轮次）和七条引导**，没有无限重试。第 8 轮仍为 `revise`，或引导预算已用完时，以 `not-passed` 结束，插件停止尝试。`blocked` 也是终态。
+- 插件不为验收设置时间限制；验收可能运行较长时间，直到完成或失败，或被新的用户输入、取消、销毁或卸载中断。留给验收的证据有长度上限，超出部分会被省略。
+- 验收运行期间如果出现新的用户输入、轮次结束，或会话、插件状态变化，尚未完成的验收会被取消或丢弃，不会用于本轮。取消或销毁后，插件会等待验收子 Agent 清理资源（最多一秒的宽限，不是验收期限）再继续。新的用户输入不能退回或扩大本轮预算。
 - 验收状态历史只在网页界面提供，需要网页连接服务，并只保存在内存中，每个会话最多保留最近 32 个轮次。较早的尝试在轮次关闭后仍可查看，最终结果出现在该尝试行或回复尾部；会话销毁、插件卸载或 DSH 重启后这些内存状态会丢失。插件不会改写、撤回或隐藏主 Agent 已输出的回答。
 - 展开活动行仅用于展示，不是验收证据。摘录受限且已脱敏，可能不完整或省略上下文；脱敏尽力而为，不能保证移除所有密钥。原始完整工具输出不会整体发送。完整字段、长度上限与数据边界见[架构](architecture.md#data-boundaries)。
-- 只有两个配置键。没有自定义验收提示、替代验收模型或预设、按会话开关、手动复验、活动仪表盘、规划器、记忆或模型路由。
+- 配置只有一个键。没有自定义验收提示、替代验收模型或预设、按会话开关、手动复验、活动仪表盘、规划器、记忆或模型路由。
 
 ## <a id="troubleshooting"></a>排障
 
@@ -115,11 +111,10 @@ dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 | FortisLoop 回复中没有 `正在修复`行 | 这是有意的。FortisLoop 只显示验收行；主 Agent 修复的思考与工具调用留在 DSH 原生过程摘要中，不会由 FortisLoop 重复或收集为验收活动。 |
 | DSH 的会话面板 **子 Agent** 列出 `FortisLoop independent verification` | 这是有意且可见的。验收器是真实的本地 DSH 子 Agent，继承父 Agent 的预设、模型路由与工具；提示词限制它只做只读检查，但这不是独立沙箱。DSH 自己的子 Agent 面板与子对话面包屑会列出它；公开接口没有隐藏开关，插件无法隐藏它。 |
 | 没有 `FortisLoop` 日志行 | 状态行由 `fortisloop` 日志记录器以信息级别写入。确认运行的配置档案会展示信息级日志；被跳过或取消的轮次不产生日志行。 |
-| 状态 `unverified`，代码 `timeout` | 验收子 Agent 没有在运行截止时间内完成。如果适合你的提供方与工具，可在 1–600000 范围内增大 `timeoutMs`（默认 120000），然后用新轮次重试。 |
 | 状态 `unverified`，代码 `request-failed` | 检查配置档案是否挂载了带 `spawn` 提供方的可选 `subagents` 服务，以及会话当前预设/模型路由与共享 LLM 服务是否可用。`invalid-json`、`invalid-verdict`、`invalid-references` 等代码表示子 Agent 的结论无法使用；原始轮次已被放行。新轮次会开始新预算。 |
 | 状态 `blocked` | 查看回复行或日志中的 `detail`。它说明用户需要提供的条件、凭据或权限。插件没有把本轮标记为通过。 |
 | 状态 `not-passed` | 最后一个可用的验收轮次仍发现缺口。查看 `detail` 并解决；必要时新开一轮。插件不会在原轮次发起第 9 轮验收或第 8 次引导。 |
-| 配置修改未生效或激活失败 | 配置档案补丁必须是顶层 YAML 列表；替换/合并 `[]`，不要在它后面追加。保存为不带 BOM 的 UTF-8。检查 `enabled` 是布尔值、`timeoutMs` 是 1..600000 内的整数（默认 120000）。只用 `id: fortisloop`（不要顶层 `name`）；配置重载未启用时重启 DSH。 |
+| 配置修改未生效或激活失败 | 配置档案补丁必须是顶层 YAML 列表；替换/合并 `[]`，不要在它后面追加。保存为不带 BOM 的 UTF-8。检查 `enabled` 是布尔值。只用 `id: fortisloop`（不要顶层 `name`）；配置重载未启用时重启 DSH。 |
 | `pnpm docs:render` 或贡献者检查失败 | 这些是开发命令，不是运行时要求。它们需要检测到 Chrome 或 Edge 可执行文件（或 `PUPPETEER_EXECUTABLE_PATH`）以及已构建的 docs/assets；见[贡献指南](../CONTRIBUTING.md#tests-and-checks)。 |
 | 想永久恢复原始行为 | 设置 `enabled: false`（保留代码）或卸载插件包。见[关闭方式](../README.md#disable)与[卸载](#uninstall)。 |
 
@@ -133,7 +128,7 @@ FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverifie
 
 - `state` 是 `reviewing`、`remediating`、`passed`、`not-passed`、`blocked` 或 `unverified`。
 - `tests` 只在 `passed` 时出现：要求测试并满足时为 `verified`，否则为 `not-required`。
-- `code` 只在 `unverified` 时出现，例如 `timeout`、`request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict`、`invalid-references` 或 `steer-failed`。
+- `code` 只在 `unverified` 时出现，例如 `request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict`、`invalid-references` 或 `steer-failed`。
 - `detail` 只在 `remediating`、`not-passed` 与 `blocked` 时出现；它是 JSON 加引号的单行字符串，内容与路由历史中的 `detail` 相同，包括验收器的简短理由或剩余缺口。
 - `session` 是会话 ID；插件不写独立日志文件。
 
@@ -143,7 +138,7 @@ FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverifie
 FortisLoop turn=1 state=reviewing session=example-session
 FortisLoop turn=1 state=remediating detail="请补充最新修改之后运行相关测试并通过的记录。" session=example-session
 FortisLoop turn=1 state=passed tests=verified session=example-session
-FortisLoop turn=1 state=unverified code=timeout session=example-session
+FortisLoop turn=1 state=unverified code=request-failed session=example-session
 ```
 
 日志不包含活动摘要、活动级 `detail`、工具输入/输出、原始提示或完整工具输出。如果日志级别抑制了信息级消息，请检查运行配置档案的日志设置；排障时也参考[排障](#troubleshooting)。

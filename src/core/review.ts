@@ -1,6 +1,6 @@
 /**
- * One bounded verification request: consume the provider stream, enforce the
- * timeout and cancellation, parse the strict protocol, and apply the
+ * One verification request: consume the provider stream, handle cancellation,
+ * parse the strict protocol, and apply the
  * deterministic test gate. No Host object is touched in this module.
  */
 
@@ -66,19 +66,18 @@ export async function consumeReviewStream(
 
 export interface VerificationInput {
   snapshot: EvidenceSnapshot
-  timeoutMs: number
   signal: AbortSignal
   /** Create the raw provider stream for one request attempt. */
   stream: (signal: AbortSignal) => AsyncIterable<unknown>
 }
 
 /**
- * Run one verification request with one total deadline. A timeout, provider
- * failure, malformed stream, invalid JSON, or bad citation yields
- * `unverified`; only explicit turn cancellation yields `cancelled`.
+ * Run one verification request without a plugin-imposed deadline. A provider
+ * failure, malformed stream, invalid JSON, or bad citation yields `unverified`;
+ * only explicit cancellation yields `cancelled`.
  */
 export async function runVerification(input: VerificationInput): Promise<VerifyResult> {
-  const { snapshot, timeoutMs, signal, stream } = input
+  const { snapshot, signal, stream } = input
   if (signal.aborted) return { kind: 'cancelled' }
 
   let internal: AbortController
@@ -87,7 +86,6 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
   } catch {
     return { kind: 'unverified', code: 'request-failed' }
   }
-  let timedOut = false
   let resolveExternal: ((value: 'external') => void) | undefined
   const externalPromise = new Promise<'external'>((resolve) => {
     resolveExternal = resolve
@@ -99,21 +97,10 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
   signal.addEventListener('abort', onAbort, { once: true })
   if (signal.aborted) onAbort()
 
-  let resolveTimeout: (value: 'timeout') => void = () => undefined
-  const timeoutPromise = new Promise<'timeout'>((resolve) => {
-    resolveTimeout = resolve
-  })
-  const timer = setTimeout(() => {
-    timedOut = true
-    internal.abort(new Error('fortisloop: verification timeout'))
-    resolveTimeout('timeout')
-  }, timeoutMs)
-
   let iterable: AsyncIterable<unknown>
   try {
     iterable = stream(internal.signal)
   } catch {
-    clearTimeout(timer)
     signal.removeEventListener('abort', onAbort)
     return signal.aborted ? { kind: 'cancelled' } : { kind: 'unverified', code: 'request-failed' }
   }
@@ -126,19 +113,13 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
       result: signal.aborted ? { kind: 'cancelled' } : { kind: 'failed', code: 'request-failed' },
     }),
   )
-  let winner: { kind: 'work'; result: StreamReadResult } | { kind: 'timeout' } | { kind: 'external' }
+  let winner: { kind: 'work'; result: StreamReadResult } | { kind: 'external' }
   try {
-    winner = await Promise.race([
-      safeWork,
-      timeoutPromise.then(() => ({ kind: 'timeout' as const })),
-      externalPromise.then(() => ({ kind: 'external' as const })),
-    ])
+    winner = await Promise.race([safeWork, externalPromise.then(() => ({ kind: 'external' as const }))])
   } finally {
-    clearTimeout(timer)
     signal.removeEventListener('abort', onAbort)
   }
 
-  if (winner.kind === 'timeout' || timedOut) return { kind: 'unverified', code: 'timeout' }
   if (winner.kind === 'external' || signal.aborted) return { kind: 'cancelled' }
   if (winner.result.kind === 'cancelled') return { kind: 'cancelled' }
   if (winner.result.kind === 'failed') return { kind: 'unverified', code: winner.result.code }

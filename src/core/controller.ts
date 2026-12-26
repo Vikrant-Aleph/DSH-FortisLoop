@@ -44,12 +44,7 @@ export interface TurnStoppingInput {
   /** False for subagents, side conversations, and other non-main sessions. */
   eligible: boolean
   outcomes?: ReadonlyMap<string, FinalToolOutcome> | undefined
-  verify: (
-    snapshot: EvidenceSnapshot,
-    signal: AbortSignal,
-    timeoutMs: number,
-    report: ActivityReporter,
-  ) => Promise<VerifyResult>
+  verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, report: ActivityReporter) => Promise<VerifyResult>
   steer: (text: string) => void
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
   isCurrent?: (() => boolean) | undefined
@@ -188,7 +183,7 @@ export class FortisLoopController {
     const verifySignal = AbortSignal.any([input.signal, state.abort.signal])
     let result: VerifyResult
     try {
-      result = await input.verify(snapshot, verifySignal, this.deps.config.timeoutMs, report)
+      result = await input.verify(snapshot, verifySignal, report)
     } catch {
       result =
         verifySignal.aborted || state.invalidated

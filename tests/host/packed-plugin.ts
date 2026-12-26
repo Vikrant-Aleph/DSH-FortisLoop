@@ -16,7 +16,7 @@ export interface PackedFortisLoopPlugin {
   name?: string
   inject?: readonly string[]
   Config?: unknown
-  apply: (ctx: Context, config?: { enabled?: boolean; timeoutMs?: number }) => void
+  apply: (ctx: Context, config?: { enabled?: boolean }) => void
 }
 
 export interface PackedPlugin {

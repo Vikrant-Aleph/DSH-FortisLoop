@@ -2,8 +2,6 @@
 
 English | [Chinese](usage.md)
 
-This guide is for people who use or operate DSH-FortisLoop: installation, compatibility, configuration, everyday behaviour, cost and privacy, troubleshooting, and uninstall. Implementation details, protocol, and data fields are in [Architecture](architecture.en.md).
-
 ## <a id="compatibility"></a>Compatibility
 
 | Component | Requirement |
@@ -47,12 +45,11 @@ Alternatively, in the Web UI open **Plugins → Add plugin** and enter the absol
 
 ## <a id="configuration"></a>Configuration
 
-No configuration is required. Missing, `null`, or empty config resolves to `enabled: true` and `timeoutMs: 120000`; the same defaults apply on first load and after a restart.
+No configuration is required. Missing, `null`, or empty config resolves to `enabled: true`; the same defaults apply on first load and after a restart. Only `enabled` is read; removed legacy config keys are ignored for compatibility. The plugin sets no verification timeout and has no other configuration options.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | When `false`, skip evidence collection, verification, and steering and keep the original stop behaviour. |
-| `timeoutMs` | integer, 1–600000 | `120000` | Deadline in milliseconds for one complete verification subagent run/activation (start plus child work); default 120 seconds. |
 
 Set them on the `fortisloop` row in your profile's patch file, `$DSH_HOME/profiles/<name>/cordis.patch.yml`. The row is inserted by the bundle's `cordis.patch.yml`; do not edit files under `node_modules`. A matching override replaces the row's whole config, so restate every key you want to keep. Target the row by `id` only and do not add a top-level `name`.
 
@@ -60,12 +57,11 @@ Set them on the `fortisloop` row in your profile's patch file, `$DSH_HOME/profil
 - id: fortisloop
   config:
     enabled: true
-    timeoutMs: 60000
 ```
 
 The shipped profile patch is a top-level YAML list; a fresh file is `[]`. Replace that empty list with your override, or merge the entry into the existing list. Appending an item after `[]` is a YAML parse error. Save the file as UTF-8 without a BOM — Windows PowerShell 5.1 `Set-Content -Encoding utf8` adds a BOM, which makes the loader reject the file.
 
-A non-boolean `enabled`, or a `timeoutMs` that is not an integer from 1 to 600000, fails at activation with a `dsh-fortisloop: config…` error rather than silently falling back. Apply patch edits as your profile applies configuration: with configuration reload enabled, a saved valid patch applies without a restart; otherwise restart DSH. The **Plugins** page can also switch the bundle off or uninstall it.
+A non-boolean `enabled` fails at activation with a `dsh-fortisloop: config…` error rather than silently falling back. Apply patch edits as your profile applies configuration: with configuration reload enabled, a saved valid patch applies without a restart; otherwise restart DSH. The **Plugins** page can also switch the bundle off or uninstall it.
 
 ## <a id="status-and-logs"></a>What you will see
 
@@ -78,7 +74,7 @@ In a Web conversation, the assistant reply for a checked turn shows verification
 | `passed` | `Check passed · latest tests passed` or `Check passed · evidence supports completion`: visible evidence supports completion; when tests were requested, the test-pass requirement was also met. |
 | `not-passed` | `Not passed · intervention stopped`: the last available round still found gaps, so automatic rechecks stop. |
 | `blocked` | A blocked explanation: you need to supply a condition, credential, or permission; the plugin does not mark the turn passed. |
-| `unverified` | `Unverified · original flow continues`: verification timed out, failed, or produced no valid verdict; the original flow continues, and this is not a pass. |
+| `unverified` | `Unverified · original flow continues`: verification failed, a request failed, the verdict was invalid, or the verifier was unavailable; the original flow continues, and this is not a pass. |
 
 If a failed attempt is followed by a remediation request, the client displays that attempt as `revised` (`Check failed · repair requested`, with the corresponding `detail` field); it exists only in the client UI and does not change the Host's internal state. The final outcome appears on that attempt's row or on the completed-turn tail. There is no FortisLoop repair row; main-Agent remediation steps stay in DSH's native process summary and are not duplicated or collected as verification activity by FortisLoop.
 
@@ -86,7 +82,7 @@ Rows with verifier-child activity can expand into indented child rows such as `T
 
 ## <a id="cost-and-privacy"></a>Cost and privacy
 
-Each eligible normal user turn starts one fresh verifier subagent run. Each remediation adds the main Agent's model and tool work and leads to another verification round; a turn allows at most eight verifier runs and seven steering messages. The default timeout for one complete verification run is 120 seconds (`timeoutMs`, integer 1–600000 ms); a timeout or failure does not block the original flow and ends unverified.
+Each eligible normal user turn starts one fresh verifier subagent run. Each remediation adds the main Agent's model and tool work and leads to another verification round; a turn allows at most eight verifier runs and seven steering messages. The plugin sets no timeout for verification; a check may run for a long time until it completes or fails, or is interrupted by new user input, cancellation, disposal, or unload. Failure ends unverified without blocking the original flow.
 
 The verifier uses the parent's preset, model route, and tools. It receives a bounded, redacted, truncated record of this turn's user text, assistant text, tool calls and results (the evidence snapshot), not the main Agent's reasoning trace. It uses inherited tools for read-only inspection and non-mutating checks; the prompt forbids editing files, changing configuration, sending messages, or asking the user, but the tools are not a separate sandbox. It uses the same configured model provider and sends nothing to another service; the child's own tool observations are not part of the evidence snapshot and do not satisfy the test-pass requirement.
 
@@ -97,12 +93,12 @@ Only `reviewing` entries carry activity rows (each verification group has a row 
 - A pass is a model judgement over selected evidence, possibly informed by the child's own read-only observations, not proof of correctness. It can accept a weak answer, miss a real gap, or ask for something the user did not require. Heuristic change/test recognition can misclassify tools, commands, and output; the deterministic test-evidence rule applies only when tests were requested; it is not a test runner.
 - When the check is skipped or cannot settle, there is no pass. Cancellation, errors, and truncated output (`max-tokens`) of the main turn are skipped; subagents, side conversations, scheduled/goal-driven continuations without a real user message, and other turns without a real user message are skipped. Pure analysis requests do not require edits or tests.
 - The verifier subagent inherits the parent's preset, model route, and tools. Its prompt restricts it to read-only inspection and non-mutating checks, but this is not a separate tool-less sandbox. If `subagents` or its `spawn` provider is unavailable, or the child cannot start, the round ends `unverified` with `request-failed`; there is no hidden fallback. A test the child runs itself does not replace the evidence recorded when the main flow stopped or its test-pass requirement.
-- A timeout, provider failure, malformed or non-completed child result, bad JSON or verdict shape, or forged evidence id ends `unverified`; the original flow continues and the turn is not marked passed. `unverified` is terminal for that turn. There are at most **eight verifier runs (verification rounds) and seven steers per turn**, with no unbounded retry. A `revise` on the eighth round, or with no steer budget left, ends `not-passed` and the plugin stops trying. `blocked` is also terminal.
-- `timeoutMs` defaults to **120 seconds** (120000 ms) and accepts integers 1–600000; it bounds one complete verification subagent run/activation. A slow child or tool run can produce `unverified`. The evidence kept for verification has a size limit; anything beyond it is omitted.
-- If new user input, a turn end, or a change in session/plugin state occurs while verification is running, an unfinished check is cancelled or discarded and its result is not used for this turn. After a timeout or cancellation, the plugin waits for the verifier's cleanup (up to a one-second grace) before continuing. New user input cannot refund or extend the turn's budget.
+- A provider failure, malformed or non-completed child result, bad JSON or verdict shape, or forged evidence id ends `unverified`; the original flow continues and the turn is not marked passed. `unverified` is terminal for that turn. There are at most **eight verifier runs (verification rounds) and seven steers per turn**, with no unbounded retry. A `revise` on the eighth round, or with no steer budget left, ends `not-passed` and the plugin stops trying. `blocked` is also terminal.
+- The plugin sets no time limit for verification; a check may run for a long time until it completes or fails, or is interrupted by new user input, cancellation, disposal, or unload. The evidence kept for verification has a size limit; anything beyond it is omitted.
+- If new user input, a turn end, or a change in session/plugin state occurs while verification is running, an unfinished check is cancelled or discarded and its result is not used for this turn. After cancellation or disposal, the plugin waits for the verifier's cleanup (up to a one-second grace, not a verification deadline) before continuing. New user input cannot refund or extend the turn's budget.
 - Verification status history is Web-only, requires the Web Connection service, and lives only in memory, retaining at most the latest 32 turns per session. Earlier attempts remain visible after a turn closes, and the final outcome appears on that attempt's row or the reply tail; disposing the session, unloading the plugin, or restarting DSH loses this in-memory state. The plugin never rewrites, retracts, or hides the answer the main Agent already streamed.
 - Expanded activity rows are display-only and are not verification evidence. Excerpts are bounded and redacted, may be incomplete or omit context, and redaction is best effort and cannot guarantee removing every secret. Raw full tool output is never sent as a whole. See [Architecture](architecture.en.md#data-boundaries) for full fields, length limits, and data boundaries.
-- There are only two configuration keys. There is no custom verifier prompt, alternate verifier model or preset, per-session switch, manual recheck, activity dashboard, planner, memory, or model routing.
+- There is only one configuration key. There is no custom verifier prompt, alternate verifier model or preset, per-session switch, manual recheck, activity dashboard, planner, memory, or model routing.
 
 ## <a id="troubleshooting"></a>Troubleshooting
 
@@ -115,11 +111,10 @@ Only `reviewing` entries carry activity rows (each verification group has a row 
 | No FortisLoop remediation row in a reply | Intended. FortisLoop shows only verification rows; the main Agent's remediation thinking and tool calls stay in DSH's native process summary and are not duplicated or collected as verification activity by FortisLoop. |
 | DSH's session panel **Subagents** lists `FortisLoop independent verification` | Intended and visible. The verifier is a real local DSH subagent that inherits the parent's preset, model route, and tools; its prompt asks for read-only checks, but it is not a separate sandbox. DSH's own Subagents section and child breadcrumb list it; the public API has no hide switch, so the plugin cannot hide it. |
 | No `FortisLoop` log line | State lines are written at info level by the `fortisloop` logger. Check that the running profile surfaces info logs; a skipped or cancelled turn produces no line. |
-| State is `unverified` with `timeout` | The verifier subagent did not finish within the run deadline. Increase `timeoutMs` within 1–600000 (default 120000) if appropriate for your provider and tools, then retry with a new turn. |
 | State is `unverified` with `request-failed` | Check that the profile's optional `subagents` service is mounted with a `spawn` provider and that the session's current preset/model route and shared LLM service are available. Other codes such as `invalid-json`, `invalid-verdict`, or `invalid-references` mean the child's verdict could not be used; the original turn was allowed to continue. A new turn starts a new budget. |
 | State is `blocked` | Read the `detail` in the reply row or the log. It names the condition, credential, or permission the user must provide. The plugin did not mark the turn passed. |
 | State is `not-passed` | The last available round still found gaps. Read the `detail`, address them, and use a new turn if needed. The plugin does not issue a ninth verification round or an eighth steer in the original turn. |
-| Config change is ignored or activation fails | The profile patch must be a top-level YAML list; replace/merge into `[]` rather than appending after it. Save UTF-8 without a BOM. Check that `enabled` is a boolean and `timeoutMs` is an integer in 1..600000 (default 120000). Use `id: fortisloop` only (no top-level `name`), and restart DSH if configuration reload is not active. |
+| Config change is ignored or activation fails | The profile patch must be a top-level YAML list; replace/merge into `[]` rather than appending after it. Save UTF-8 without a BOM. Check that `enabled` is a boolean. Use `id: fortisloop` only (no top-level `name`), and restart DSH if configuration reload is not active. |
 | `pnpm docs:render` / contributor checks fail | Those are development commands, not runtime requirements. They need a detected Chrome or Edge executable (or `PUPPETEER_EXECUTABLE_PATH`) and the built docs/assets; see [Contributing](../CONTRIBUTING.en.md#tests-and-checks). |
 | You want the old behaviour permanently | Set `enabled: false` (keep the code) or uninstall the bundle. See [Turn it off](../README.en.md#disable) and [Uninstall](#uninstall). |
 
@@ -133,7 +128,7 @@ FortisLoop turn=N state=<state> [tests=<verified|not-required>] [code=<unverifie
 
 - `state` is `reviewing`, `remediating`, `passed`, `not-passed`, `blocked`, or `unverified`.
 - `tests` appears only on `passed`: `verified` when tests were requested and satisfied, `not-required` otherwise.
-- `code` appears only on `unverified`, for example `timeout`, `request-failed`, `truncated-output`, `invalid-json`, `invalid-verdict`, `invalid-references`, or `steer-failed`.
+- `code` appears only on `unverified`, for example `request-failed`, `truncated-output`, `invalid-json`, `invalid-verdict`, `invalid-references`, or `steer-failed`.
 - `detail` appears only for `remediating`, `not-passed`, and `blocked`; it is a JSON-quoted single-line string, the same bounded, redacted text as the route-history `detail`, carrying the verifier's short reason or remaining gaps.
 - `session` is the session ID; the plugin writes no separate log file.
 
@@ -143,7 +138,7 @@ Examples:
 FortisLoop turn=1 state=reviewing session=example-session
 FortisLoop turn=1 state=remediating detail="Run the relevant tests after the latest change and record a passing result." session=example-session
 FortisLoop turn=1 state=passed tests=verified session=example-session
-FortisLoop turn=1 state=unverified code=timeout session=example-session
+FortisLoop turn=1 state=unverified code=request-failed session=example-session
 ```
 
 Logs never contain activity summaries, activity-level `detail`, tool input/output, raw prompts, or full tool output. If the log level suppresses info messages, check the log settings for the running profile; for troubleshooting, see [Troubleshooting](#troubleshooting).

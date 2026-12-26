@@ -353,7 +353,7 @@ const FIGURE_LABELS = {
       'Unverified · original flow continues - not a pass',
       'Actionable gap with budget remaining',
       'Eighth round still needs repair or steering budget exhausted',
-      'Verification failed or could not finish - timeout, request failure, invalid conclusion, unavailable verifier',
+      'Verification failed or could not finish - request failure, invalid conclusion, unavailable verifier',
     ],
     foreign: '用户任务',
   },
@@ -370,7 +370,7 @@ const FIGURE_LABELS = {
       '未验证 · 原流程继续（不算通过）',
       '验收发现可补的缺口且预算尚余',
       '第八次仍需修复或引导预算耗尽',
-      '验收失败或无法完成（超时、请求失败、无效结论、验收不可用）',
+      '验收失败或无法完成 - 请求失败、无效结论、验收不可用',
     ],
     foreign: 'User task',
   },
@@ -599,6 +599,33 @@ export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
     const hits = findStaleReleasePhrases(readText(root, file))
     if (hits.length > 0) {
       issue(issues, `${file} still contains retired pre-release wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
+const RETIRED_TIMEOUT_PATTERNS = [
+  /timeoutMs/,
+  /\b120000\b/,
+  /\b600000\b/,
+  /\b60000\b/,
+  /1[–.-]600000/,
+  /120\s*(?:秒|seconds)/i,
+  /`timeout`/,
+  /code=timeout/,
+  /single (?:timer|deadline)|单个计时器|单个截止时间|单个截止期限/i,
+]
+
+/** Current docs must not reintroduce a plugin verification timeout, deadline config, or timeout code. */
+export function validateNoVerificationTimeoutWording(root, files = DOC_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const text = readText(root, file)
+    for (const pattern of RETIRED_TIMEOUT_PATTERNS) {
+      if (pattern.test(text)) {
+        issue(issues, `${file} still contains retired verification-timeout wording: ${pattern}`)
+      }
     }
   }
   return issues
@@ -844,10 +871,7 @@ export function validateReadme(root, file) {
     'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     'npx @deepseek-ai/dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     '`enabled`',
-    '`timeoutMs`',
     '`true`',
-    '`120000`',
-    '600000',
     'assets/fortisloop.svg',
     'docs/DETAIL',
     'docs/usage',
@@ -969,7 +993,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'uiConversation',
     'visibility',
     'hidden',
-    '120000',
     'subagents',
     'spawn',
     'startActivation',
@@ -1021,7 +1044,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   const zhUsage = readText(root, 'docs/usage.md')
   for (const token of [
     'enabled',
-    'timeoutMs',
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
     '2026-12-26',
@@ -1031,8 +1053,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     OFFICIAL_REPOSITORY_URL,
     OFFICIAL_RELEASE_URL,
-    '120000',
-    '600000',
     '^0.3.0-alpha.1 || 0.4.0-alpha.1',
     '0.3.0-alpha.1',
     '0.3.0-rc.1',
@@ -1078,7 +1098,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'activities',
     'history',
     '800 ms',
-    '120000',
     'snapshotEvents()',
     'session/event',
     'hidden',
@@ -1299,6 +1318,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleVerifierWording(root))
   issues.push(...validateStaleActivityWording(root))
   issues.push(...validateStaleReleaseWording(root))
+  issues.push(...validateNoVerificationTimeoutWording(root))
   issues.push(...validateEnglishDocsHaveNoHan(root))
   return issues
 }

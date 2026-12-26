@@ -4,12 +4,10 @@ English | [Chinese](DETAIL.md)
 
 DSH-FortisLoop independently checks whether a normal main-Agent turn really did what you asked before DeepSeek Harness lets it finish. When gaps remain, it returns them to the same main Agent to fix and rechecks; a turn allows at most eight verification rounds and seven steering messages.
 
-This page is for users evaluating or installing the plugin; see [Usage](usage.en.md) for installation and [Architecture](architecture.en.md) for implementation details.
-
 ## What it does
 
 - Starts a fresh DSH subagent each round. It inherits the parent's preset, model route, and tools; its prompt asks for read-only inspection and non-mutating checks, but the tools are not a separate sandbox.
-- Pass, blocked, and unverified end the turn. Unverified means a timeout, failure, or invalid verdict left the original flow running; it is not a pass. A final round that still finds gaps ends as not passed.
+- Pass, blocked, and unverified end the turn. Unverified means verification failed, a request failed, output was invalid or truncated, the verdict was invalid, or the verifier was unavailable; the original flow continues, and this is not a pass. A final round that still finds gaps ends as not passed.
 - The verifier appears in DSH's own Subagents panel under `FortisLoop independent verification`; the plugin cannot hide it.
 
 ## What you will see
@@ -24,7 +22,7 @@ This page is for users evaluating or installing the plugin; see [Usage](usage.en
 
 ## Cost and privacy
 
-- At most eight verification rounds and seven steering messages per turn; each verification run incurs model calls and, when tools are used, tool work; each remediation also adds main-Agent work. The default timeout for one verification run is 120 seconds (`timeoutMs`, configurable).
+- At most eight verification rounds and seven steering messages per turn; each verification run incurs model calls and, when tools are used, tool work; each remediation also adds main-Agent work. The plugin sets no verification timeout; a check may run for a long time until it completes or fails, or is interrupted by new user input, cancellation, disposal, or unload.
 - The child receives a bounded, redacted, truncated record of the turn (the evidence snapshot) and does not receive the main Agent's reasoning trace. It uses the same configured model provider and sends nothing to another service; redaction cannot guarantee removing every secret.
 
 ## Disable and uninstall

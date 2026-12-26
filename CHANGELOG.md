@@ -12,6 +12,7 @@
 - DSH 兼容范围已在已发布的 `v0.1.0-beta.1` 之后拓宽：`engines.dsh` 现为 `^0.3.0-alpha.1 || 0.4.0-alpha.1`（最低验证版本为 `0.3.0-alpha.1`；宿主测试套件在 `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.3.0-rc.5` 与 `0.4.0-alpha.1` 上均为 6/6 通过）。Node `^24.22.3 || >=26.13.1` 保持不变。已发布的 `v0.1.0-beta.1` 仍带有 `engines.dsh: 0.3.0-rc.5`，不包含此次兼容范围更新。
 - 品牌与包元数据：项目与包的图标已替换为新的 560×560 DSH-FortisLoop SVG；npm 包描述与 GitHub 仓库描述均为双语。
 - 文档：默认文档为中文（`README.md`、`docs/usage.md`、`docs/architecture.md`、`docs/DETAIL.md`、`CONTRIBUTING.md` 与 `CHANGELOG.md`），英文译文位于对应的 `.en.md` 文件；所有英文文档不含汉字。双语项目简介位于仓库与 npm 描述中（中文 README 仅含中文）。
+- 验收不再有插件强加的超时时间，因此耗时较长的验收可以运行直至完成；取消、会话销毁、新用户输入与插件卸载仍会终止它。配置项 `timeoutMs`（及其原先的 120 秒默认值）与 `unverified` 代码 `timeout` 已移除。
 
 ## [0.1.0-beta.1] - 2026-12-26
 

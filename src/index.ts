@@ -2,10 +2,10 @@
  * DSH-FortisLoop — the thin DeepSeek Harness Host adapter.
  *
  * All decisions live in `./core`. This module only subscribes to documented
- * Host events, forwards structural data to the controller, makes the one
- * tool-less `ctx.llm.stream` request, steers the same Agent with a
- * source-tagged user message, and exposes a small authenticated status route
- * when the optional Web Connection service is present.
+ * Host events, forwards structural data to the controller, launches the
+ * verifier subagent through the optional `subagents` service, steers the same
+ * Agent with a source-tagged user message, and exposes a small authenticated
+ * status route when the optional Web Connection service is present.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -43,14 +43,12 @@ export const inject: string[] = []
 const STEER_SOURCE_KIND = 'fortisloop-review'
 /** Exact authenticated Fetch route path used by the in-reply status row. */
 const STATUS_ROUTE_PATH = '/api/fortisloop.status'
-/** Maximum graceful wait for a timed-out/cancelled verifier to dispose. */
+/** Maximum graceful wait for a cancelled or disposed verifier to finish cleanup. */
 const SUBAGENT_DISPOSE_GRACE_MS = 1_000
 
 export interface Config {
   /** Defaults to true. False skips evidence collection, inference, and steering. */
   enabled?: boolean
-  /** One verification subagent run's total deadline in milliseconds. */
-  timeoutMs?: number
 }
 
 /** Cordis schema: validates the row and fills defaults before `apply` runs. */
@@ -58,13 +56,6 @@ export const Config: Schema<Config> = Schema.object({
   enabled: Schema.boolean()
     .default(true)
     .description('Enable independent completion checks. Defaults to true.'),
-  timeoutMs: Schema.number()
-    .min(1)
-    .max(600_000)
-    .default(120_000)
-    .description(
-      'Deadline in milliseconds for one independent verification subagent run. Defaults to 120000.',
-    ),
 })
 
 type UnknownRecord = Record<string, unknown>
@@ -199,7 +190,6 @@ async function verifyWithHost(
   agent: Agent,
   snapshot: EvidenceSnapshot,
   signal: AbortSignal,
-  timeoutMs: number,
   report: ActivityReporter,
 ): Promise<VerifyResult> {
   if (signal.aborted) return { kind: 'cancelled' }
@@ -213,12 +203,7 @@ async function verifyWithHost(
     return { kind: 'unverified', code: 'request-failed' }
   }
 
-  let timedOut = false
   const internal = new AbortController()
-  let resolveTimeout: ((value: 'timeout') => void) | undefined
-  const timeoutPromise = new Promise<'timeout'>((resolve) => {
-    resolveTimeout = resolve
-  })
   let resolveExternal: ((value: 'external') => void) | undefined
   const externalPromise = new Promise<'external'>((resolve) => {
     resolveExternal = resolve
@@ -229,11 +214,6 @@ async function verifyWithHost(
   }
   signal.addEventListener('abort', onAbort, { once: true })
   if (signal.aborted) onAbort()
-  const timer = setTimeout(() => {
-    timedOut = true
-    internal.abort(new Error('fortisloop: verification subagent timeout'))
-    resolveTimeout?.('timeout')
-  }, timeoutMs)
 
   let activation: SubagentActivationLike | undefined
   let detachChildEvents: (() => void) | undefined
@@ -255,21 +235,16 @@ async function verifyWithHost(
       )
     const started = await Promise.race([
       startPromise,
-      timeoutPromise.then((): { kind: 'timeout' } => ({ kind: 'timeout' })),
       externalPromise.then((): { kind: 'external' } => ({ kind: 'external' })),
     ])
-    if (started.kind === 'timeout' || started.kind === 'external') {
+    if (started.kind === 'external') {
       void startPromise.then(async (later) => {
         if (later.kind === 'activation') await disposeSubagentQuietly(later.value)
       })
-      return started.kind === 'timeout' || timedOut
-        ? { kind: 'unverified', code: 'timeout' }
-        : { kind: 'cancelled' }
+      return { kind: 'cancelled' }
     }
     if (started.kind === 'start-error') {
-      return signal.aborted
-        ? { kind: 'cancelled' }
-        : { kind: 'unverified', code: timedOut ? 'timeout' : 'request-failed' }
+      return signal.aborted ? { kind: 'cancelled' } : { kind: 'unverified', code: 'request-failed' }
     }
     activation = started.value
 
@@ -328,10 +303,8 @@ async function verifyWithHost(
     )
     const finished = await Promise.race([
       resultPromise,
-      timeoutPromise.then((): { kind: 'timeout' } => ({ kind: 'timeout' })),
       externalPromise.then((): { kind: 'external' } => ({ kind: 'external' })),
     ])
-    if (finished.kind === 'timeout' || timedOut) return { kind: 'unverified', code: 'timeout' }
     if (finished.kind === 'external' || signal.aborted) return { kind: 'cancelled' }
     if (finished.kind === 'result-error') return { kind: 'unverified', code: 'request-failed' }
     const stop = subagentStopKind(finished.value)
@@ -347,11 +320,8 @@ async function verifyWithHost(
     if (!parsed.ok) return { kind: 'unverified', code: parsed.code }
     return { kind: 'verdict', verdict: enforceTestGate(parsed.verdict, snapshot) }
   } catch {
-    return signal.aborted
-      ? { kind: 'cancelled' }
-      : { kind: 'unverified', code: timedOut ? 'timeout' : 'request-failed' }
+    return signal.aborted ? { kind: 'cancelled' } : { kind: 'unverified', code: 'request-failed' }
   } finally {
-    clearTimeout(timer)
     signal.removeEventListener('abort', onAbort)
     if (detachChildEvents !== undefined) {
       try {
@@ -474,8 +444,7 @@ export function apply(ctx: Context, config?: Config): void {
             signal: payload.signal,
             eligible: true,
             ...(outcomes === undefined ? {} : { outcomes }),
-            verify: (snapshot, signal, timeoutMs, report) =>
-              verifyWithHost(ctx, agent, snapshot, signal, timeoutMs, report),
+            verify: (snapshot, signal, report) => verifyWithHost(ctx, agent, snapshot, signal, report),
             steer: (text) => {
               if (!accepting || lifecycle.signal.aborted) {
                 throw new Error('fortisloop: plugin is unloading')

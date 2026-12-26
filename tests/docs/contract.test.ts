@@ -291,9 +291,6 @@ describe('documentation contract', () => {
       expect(text).toContain('0.2.x')
       expect(text).toContain('^24.22.3 || >=26.13.1')
       expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
-      expect(text).toContain('`timeoutMs`')
-      expect(text).toContain('`120000`')
-      expect(text).toMatch(/1[–.]+600000/)
       expect(text).toMatch(/npm is not published|npm 也未发布|npm 尚未发布|没有 npm 发布|没有发布到 npm/)
       expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
     }
@@ -383,9 +380,7 @@ describe('documentation contract', () => {
       findStaleVerifierPhrases('ctx.llm.stream with temperature 0 and maxTokens 1024; 15 seconds; 15000'),
     ).not.toEqual([])
     expect(
-      findStaleVerifierPhrases(
-        'subagents spawn startActivation VERIFIER_AGENT_PROMPT; timeoutMs 120000; 120 seconds',
-      ),
+      findStaleVerifierPhrases('subagents spawn startActivation VERIFIER_AGENT_PROMPT; dispose()'),
     ).toEqual([])
     expect(
       findStaleActivityPhrases(
@@ -427,7 +422,11 @@ describe('documentation contract', () => {
     const zhReadme = read('README.md')
     expect(enReadme).toContain('Where is the FortisLoop status shown?')
     expect(zhReadme).toContain('在哪里看到 FortisLoop 状态？')
-    for (const token of ['FortisLoop independent verification', 'timeoutMs', 'enabled']) {
+    for (const file of DOC_FILES) {
+      const text = read(file)
+      expect(text, file).not.toMatch(/timeoutMs|\b(?:120000|600000|60000)\b|`timeout`|code=timeout/)
+    }
+    for (const token of ['FortisLoop independent verification', 'enabled']) {
       expect(enReadme, token).toContain(token)
       expect(zhReadme, token).toContain(token)
     }
@@ -454,8 +453,10 @@ describe('documentation contract', () => {
     expect(zhReadme).not.toContain('Remediating')
     expect(enReadme).not.toContain('Why is there no status strip?')
     expect(zhReadme).not.toContain('为什么没有看到状态条？')
-    expect(enReadme).toContain('This page is for DeepSeek Harness users and operators')
-    expect(zhReadme).toContain('本页面向使用 DeepSeek Harness 的用户与运维人员')
+    expect(enReadme).not.toContain('This page is for')
+    expect(zhReadme).not.toContain('本页面向')
+    expect(enReadme).not.toContain('| Audience |')
+    expect(zhReadme).not.toContain('适合谁')
 
     const implementationTokens = [
       'fortisloop-status-1',
@@ -490,8 +491,8 @@ describe('documentation contract', () => {
       }
     }
 
-    expect(read('docs/usage.en.md')).toContain('This guide is for people who use or operate DSH-FortisLoop')
-    expect(read('docs/usage.md')).toContain('本页面向使用或运维 DSH-FortisLoop 的用户')
+    expect(read('docs/usage.en.md')).not.toContain('This guide is for')
+    expect(read('docs/usage.md')).not.toContain('本页面向')
     for (const file of ['docs/usage.en.md', 'docs/usage.md']) {
       const text = read(file)
       expect(text, file).toContain('FortisLoop independent verification')
@@ -523,7 +524,6 @@ describe('documentation contract', () => {
       expect(text, file).toContain('subagents')
       expect(text, file).toContain('spawn')
       expect(text, file).toContain('startActivation')
-      expect(text, file).toContain('120000')
       expect(text, file).toContain('800 ms')
       expect(text, file).toContain('conversation.chat.node')
       expect(text, file).toContain('conversation.chat.turnTail')
@@ -560,9 +560,9 @@ describe('documentation contract', () => {
       }
       expect(text, file).not.toContain('正在补救')
     }
-    expect(read('docs/architecture.en.md')).toContain('This document is for maintainers and contributors')
+    expect(read('docs/architecture.en.md')).not.toContain('This document is for')
     expect(read('docs/architecture.en.md')).toContain('## Quick summary')
-    expect(read('docs/architecture.md')).toContain('本文面向维护者与贡献者')
+    expect(read('docs/architecture.md')).not.toContain('本文面向')
     expect(read('docs/architecture.md')).toContain('## 快速摘要')
     for (const file of ['docs/architecture.en.md', 'docs/architecture.md']) {
       const text = read(file)
@@ -590,9 +590,9 @@ describe('documentation contract', () => {
     expect(read('docs/architecture.en.md')).toContain('native process summary')
     expect(read('docs/architecture.md')).toContain('正在分析请求')
 
-    expect(read('CONTRIBUTING.en.md')).toContain('This guide is for contributors.')
+    expect(read('CONTRIBUTING.en.md')).not.toContain('This guide is for contributors.')
     expect(read('CONTRIBUTING.en.md')).toContain('## Quick start')
-    expect(read('CONTRIBUTING.md')).toContain('本指南面向贡献者。')
+    expect(read('CONTRIBUTING.md')).not.toContain('本指南面向贡献者。')
     expect(read('CONTRIBUTING.md')).toContain('## 快速开始')
     for (const file of ['CONTRIBUTING.en.md', 'CONTRIBUTING.md']) {
       const text = read(file)
@@ -602,7 +602,6 @@ describe('documentation contract', () => {
       expect(text, file).toContain('fortisloop-status')
       expect(text, file).toContain('visibility')
       expect(text, file).toContain('hidden')
-      expect(text, file).toContain('120000')
       expect(text, file).toContain('subagents')
       expect(text, file).toContain('spawn')
       expect(text, file).toContain('snapshotEvents()')

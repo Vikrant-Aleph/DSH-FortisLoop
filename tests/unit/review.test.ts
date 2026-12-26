@@ -127,11 +127,10 @@ describe('runVerification', () => {
   function run(
     snapshot: EvidenceSnapshot,
     items: readonly unknown[],
-    options: { timeoutMs?: number; signal?: AbortSignal; calls?: { count: number } } = {},
+    options: { signal?: AbortSignal; calls?: { count: number } } = {},
   ): Promise<VerifyResult> {
     return runVerification({
       snapshot,
-      timeoutMs: options.timeoutMs ?? 1000,
       signal: options.signal ?? new AbortController().signal,
       stream: () => {
         if (options.calls !== undefined) options.calls.count += 1
@@ -223,7 +222,7 @@ describe('runVerification', () => {
 
   it('returns request-failed when the stream factory throws or an object is not iterable', async () => {
     const snapshot = snapshotWithoutTest()
-    const base = { snapshot, timeoutMs: 1000, signal: new AbortController().signal }
+    const base = { snapshot, signal: new AbortController().signal }
     expect(
       await runVerification({
         ...base,
@@ -237,29 +236,32 @@ describe('runVerification', () => {
     ).toEqual({ kind: 'unverified', code: 'request-failed' })
   })
 
-  it('enforces one total deadline without retrying and returns timeout unverified', async () => {
+  it('imposes no deadline: a slow stream can finish after the old timeout window', async () => {
     vi.useFakeTimers()
     const snapshot = snapshotWithoutTest()
-    const calls = { count: 0 }
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     const pending = runVerification({
       snapshot,
-      timeoutMs: 15_000,
       signal: new AbortController().signal,
-      stream: (signal) => {
-        calls.count += 1
-        return (async function* () {
-          await new Promise<void>((resolve) => {
-            if (signal.aborted) resolve()
-            else signal.addEventListener('abort', () => resolve(), { once: true })
-          })
-        })()
-      },
+      stream: () =>
+        (async function* () {
+          await gate
+          yield text(validVerdictJson({ evidenceIds: ['E1', 'E3'] }))
+          yield finish('stop')
+        })(),
     })
-    await vi.advanceTimersByTimeAsync(14_999)
-    expect(calls.count).toBe(1)
-    await vi.advanceTimersByTimeAsync(1)
-    await expect(pending).resolves.toEqual({ kind: 'unverified', code: 'timeout' })
-    expect(calls.count).toBe(1)
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+    await vi.advanceTimersByTimeAsync(600_000)
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    release()
+    await expect(pending).resolves.toMatchObject({ kind: 'verdict' })
   })
 
   it('returns cancelled immediately on external cancellation and never calls the stream', async () => {
@@ -271,7 +273,6 @@ describe('runVerification', () => {
     await expect(
       runVerification({
         snapshot,
-        timeoutMs: 15_000,
         signal: controller.signal,
         stream: () => {
           calls.count += 1
@@ -284,7 +285,6 @@ describe('runVerification', () => {
     const second = new AbortController()
     const pending = runVerification({
       snapshot,
-      timeoutMs: 15_000,
       signal: second.signal,
       stream: (signal) =>
         (async function* () {
@@ -302,7 +302,6 @@ describe('runVerification', () => {
     const controller = new AbortController()
     const result = await runVerification({
       snapshot,
-      timeoutMs: 15_000,
       signal: controller.signal,
       stream: (signal) =>
         (async function* () {
@@ -327,7 +326,6 @@ describe('runVerification', () => {
     const controller = new AbortController()
     const result = await runVerification({
       snapshot,
-      timeoutMs: 15_000,
       signal: controller.signal,
       stream: () => {
         controller.abort()

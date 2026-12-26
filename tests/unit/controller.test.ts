@@ -59,7 +59,6 @@ interface Harness {
   verifyCalls: {
     snapshot: EvidenceSnapshot
     signal: AbortSignal
-    timeoutMs: number
   }[]
   steerCalls: string[]
 }
@@ -69,7 +68,7 @@ function makeHarness(config: Partial<ResolvedConfig> = {}): Harness {
   const verifyCalls: Harness['verifyCalls'] = []
   const steerCalls: string[] = []
   const controller = new FortisLoopController({
-    config: { enabled: true, timeoutMs: 15_000, ...config },
+    config: { enabled: true, ...config },
     log: (entry) => logs.push(entry),
   })
   return { controller, logs, verifyCalls, steerCalls }
@@ -80,7 +79,6 @@ function makeInput(
   verify: (
     snapshot: EvidenceSnapshot,
     signal: AbortSignal,
-    timeoutMs: number,
     report: ActivityReporter,
   ) => Promise<VerifyResult>,
   options: {
@@ -116,7 +114,6 @@ function harnessInput(
   verify: (
     snapshot: EvidenceSnapshot,
     signal: AbortSignal,
-    timeoutMs: number,
     report: ActivityReporter,
   ) => Promise<VerifyResult>,
   options: Parameters<typeof makeInput>[2] = {},
@@ -124,9 +121,9 @@ function harnessInput(
   return {
     ...makeInput(
       events,
-      (snapshot, signal, timeoutMs, report) => {
-        harness.verifyCalls.push({ snapshot, signal, timeoutMs })
-        return verify(snapshot, signal, timeoutMs, report)
+      (snapshot, signal, report) => {
+        harness.verifyCalls.push({ snapshot, signal })
+        return verify(snapshot, signal, report)
       },
       options,
     ),
@@ -156,8 +153,6 @@ describe('FortisLoopController', () => {
       'reviewing:',
       'passed:verified',
     ])
-    expect(h.verifyCalls[0]?.timeoutMs).toBe(15_000)
-
     // Same stop notification, same or newer boundary after the terminal state: no new work.
     await h.controller.handleTurnStopping(input)
     await h.controller.handleTurnStopping(harnessInput(h, events, always(passOutcome), { boundarySeq: 999 }))
@@ -371,9 +366,8 @@ describe('FortisLoopController', () => {
     expect(h.verifyCalls).toHaveLength(1)
   })
 
-  it('records timeout, request failures, invalid output, and missing citations as unverified, never as pass', async () => {
+  it('records request failures, invalid output, and missing citations as unverified, never as pass', async () => {
     for (const code of [
-      'timeout',
       'request-failed',
       'invalid-stream',
       'truncated-output',
@@ -544,7 +538,6 @@ describe('FortisLoopController', () => {
     const verify = async (
       _snapshot: EvidenceSnapshot,
       _signal: AbortSignal,
-      _timeoutMs: number,
       report: ActivityReporter,
     ): Promise<VerifyResult> => {
       sawReport = typeof report === 'function'
@@ -588,7 +581,6 @@ describe('FortisLoopController', () => {
     const verify = async (
       _snapshot: EvidenceSnapshot,
       _signal: AbortSignal,
-      _timeoutMs: number,
       report: ActivityReporter,
     ): Promise<VerifyResult> => {
       report({

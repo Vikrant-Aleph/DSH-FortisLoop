@@ -47,7 +47,6 @@ export interface StatusActivity {
 export type ActivityReporter = (activity: StatusActivity) => void
 
 export type UnverifiedCode =
-  | 'timeout'
   | 'request-failed'
   | 'invalid-stream'
   | 'truncated-output'

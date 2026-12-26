@@ -277,11 +277,10 @@ async function disposeContext(ctx: Context): Promise<void> {
 interface ScenarioOptions {
   steps: readonly MainStep[]
   userText: string
-  config?: { enabled?: boolean; timeoutMs?: number }
+  config?: { enabled?: boolean }
   withConnection?: boolean
   withoutSubagents?: boolean
   realSubagents?: boolean
-  timeoutMs?: number
 }
 
 interface ScenarioResult {

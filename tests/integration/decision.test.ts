@@ -44,7 +44,7 @@ function mount(): {
   const steers: { text: string }[] = []
   const snapshots: EvidenceSnapshot[] = []
   const controller = new FortisLoopController({
-    config: { enabled: true, timeoutMs: 500 },
+    config: { enabled: true },
     log: (entry) => logs.push(entry),
   })
   const stop = async (
@@ -60,12 +60,11 @@ function mount(): {
       events,
       signal: new AbortController().signal,
       eligible: true,
-      verify: (snapshot, signal, timeoutMs): Promise<VerifyResult> => {
+      verify: (snapshot, signal): Promise<VerifyResult> => {
         snapshots.push(snapshot)
         return Promise.resolve(responder(snapshot, attempt)).then((text) =>
           runVerification({
             snapshot,
-            timeoutMs,
             signal,
             stream: () => modelStream(text),
           }),

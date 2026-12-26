@@ -16,8 +16,6 @@ English | [Chinese](README.md)
 
 DSH-FortisLoop checks the evidence against your request before DeepSeek Harness ends a turn. It’s on by default. If you asked for a regression test and the agent only changed the code, FortisLoop flags the missing test result and returns the gap to the agent, rechecking after each remediation attempt until the turn's budget of eight verification rounds is spent.
 
-This page is for DeepSeek Harness users and operators: installation, configuration, and what the plugin does in everyday use. Implementation and data boundaries are in [Architecture](docs/architecture.en.md); the full operator guide, compatibility, troubleshooting, and uninstall are in [Usage](docs/usage.en.md); development and release are in [Contributing](CONTRIBUTING.en.md).
-
 ## Installation
 
 Changes on current `main` are not released yet; to use them now, build and install locally from the repository.
@@ -82,7 +80,7 @@ flowchart TD
     R --> B
     V -->|Eighth round still needs repair or steering budget exhausted| N([Not passed · intervention stopped])
     V -->|Blocked| K([Blocked · explain and end])
-    V -->|Verification failed or could not finish - timeout, request failure, invalid conclusion, unavailable verifier| U([Unverified · original flow continues - not a pass])
+    V -->|Verification failed or could not finish - request failure, invalid conclusion, unavailable verifier| U([Unverified · original flow continues - not a pass])
     classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63
     classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46
     classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C
@@ -93,7 +91,7 @@ flowchart TD
     class N,K,U,Z endNode
 ```
 
-*Verification runs only when the plugin is enabled and this is an ordinary main-Agent turn with a real user message (not truncated and not cancelled); otherwise the original flow ends unchanged without verification. Every check that finds an actionable gap with budget remaining returns the gap to the same main Agent and triggers a recheck after the next stop: one initial review plus up to seven rechecks give eight reviews and seven steering messages. An eighth round that still finds an actionable gap, or running out of steering budget, ends not passed and stops intervention; when the user must supply a condition or permission, verification ends blocked and explains why, without retry. Check failures, timeouts, request failures, invalid verdicts, or an unavailable verifier end unverified: the original flow continues, and this is not a pass.*
+*Verification runs only when the plugin is enabled and this is an ordinary main-Agent turn with a real user message (not truncated and not cancelled); otherwise the original flow ends unchanged without verification. Every check that finds an actionable gap with budget remaining returns the gap to the same main Agent and triggers a recheck after the next stop: one initial review plus up to seven rechecks give eight reviews and seven steering messages. An eighth round that still finds an actionable gap, or running out of steering budget, ends not passed and stops intervention; when the user must supply a condition or permission, verification ends blocked and explains why, without retry. Check failures, request failures, invalid verdicts, or an unavailable verifier end unverified: the original flow continues, and this is not a pass.*
 
 ## What the check looks like
 
@@ -105,7 +103,7 @@ For example, ask the main Agent to fix a bug, add a regression test, and run the
 | `Check failed · repair requested` | Verification found gaps and returned them to the same main Agent; the next stop checks again. |
 | `Not passed · intervention stopped` | The last check still found gaps and the budget is spent; automatic retries stop. |
 | A blocked message | You need to supply a condition or permission; the plugin stops intervening. |
-| `Unverified · original flow continues` | Verification timed out, failed, or could not complete; the original flow continues, and this is not a pass. |
+| `Unverified · original flow continues` | Verification failed or could not finish; the original flow continues, and this is not a pass. |
 
 The verdict is a model judgement and can be wrong; a pass means visible evidence supports completion under the review rules, not that the work is correct. See [Usage](docs/usage.en.md#status-and-logs) for complete details and troubleshooting.
 
@@ -116,17 +114,8 @@ No configuration is required: the defaults apply on first load, with missing or 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | `false` skips evidence collection, verification, and steering, and keeps the original stop behaviour. |
-| `timeoutMs` | integer, 1–600000 | `120000` | Deadline in milliseconds for one complete verification subagent run (default 120 seconds). |
 
-For example, to allow 60 seconds for one verifier run:
-
-```yaml
-- id: fortisloop
-  config:
-    timeoutMs: 60000
-```
-
-Invalid values — a non-boolean `enabled`, or a `timeoutMs` that is not an integer in 1..600000 — fail at activation instead of silently falling back. See [Configuration](docs/usage.en.md#configuration) for details.
+Only `enabled` is read; removed legacy keys in existing configs are ignored for compatibility. A non-boolean `enabled` fails at activation instead of silently falling back. The plugin sets no verification timeout and has no other configuration options. See [Configuration](docs/usage.en.md#configuration) for details.
 
 For the complete profile-patch YAML syntax, BOM, and reload rules, see [Configuration](docs/usage.en.md#configuration).
 
@@ -150,7 +139,7 @@ To remove the code as well, use **Plugins → Uninstall**, or run `dsh plugin --
 
 ## Cost and privacy
 
-Each eligible normal user turn starts one fresh verifier subagent run; each remediation adds the main Agent's model and tool work and leads to another verification run. A turn allows at most eight verifier runs and seven steering messages; the default timeout for one verification run is 120 seconds (`timeoutMs`), configurable in the profile patch.
+Each eligible normal user turn starts one fresh verifier subagent run; each remediation adds the main Agent's model and tool work and leads to another verification run. A turn allows at most eight verifier runs and seven steering messages. The plugin sets no timeout for verification; a check may run for a long time until it completes or fails, or is interrupted by new user input, cancellation, disposal, or unload.
 
 The verifier uses the parent's preset, model route, and tools. It receives a bounded, redacted, truncated record of the turn's user text, assistant text, tool calls and results (the evidence snapshot), not the main Agent's reasoning trace. Its prompt asks for read-only inspection and non-mutating checks, but its inherited tools are not a separate sandbox. The run uses the same configured model provider and sends nothing to another service.
 
@@ -161,7 +150,7 @@ Expanding an activity row shows redacted reasoning and tool input/output excerpt
 - **What does DSH-FortisLoop do?** When the main Agent is about to finish an ordinary turn, it independently checks whether the request is actually complete; if gaps remain and budget is left, it returns specific gaps to the same main Agent to fix and rechecks. It is not a test runner or a second main Agent.
 - **What is the verifier subagent, and can it be hidden?** Each verification round runs a fresh DSH subagent that inherits the parent's preset, model route, and tools. Its prompt asks for read-only inspection and non-mutating checks, but inherited tools are not a strict security sandbox. DSH's own Subagents panel lists it as `FortisLoop independent verification`; the plugin has no switch to hide that catalog entry.
 - **Does a pass prove the work is correct?** No. A pass means visible evidence supports your request under the review rules; model judgement and evidence classification can be wrong. When tests were requested, a passing test record after the latest change is required.
-- **What happens on a timeout, invalid reply, or unavailable verifier?** The state is unverified, the original flow continues, the turn is not marked passed, and there is no retry beyond that. Tests the verifier runs itself are only context; they do not replace the evidence recorded when the main flow stopped or its test-pass requirement.
+- **What happens if verification fails, returns an invalid reply, or is unavailable?** The state is unverified, the original flow continues, the turn is not marked passed, and there is no retry beyond that. The plugin sets no timeout for verification; a check runs until it completes or fails, or is interrupted by new user input, cancellation, disposal, or unload. Tests the verifier runs itself are only context; they do not replace the evidence recorded when the main flow stopped or its test-pass requirement.
 - **How many checks can a turn get?** At most eight verifier subagent runs and seven steering messages. An eighth check that still finds gaps, or a turn with no steering budget left, ends as not passed and stops automatic retries; blocked explains the blocker and stops intervening; not passed, pass, blocked, and unverified are terminal.
 - **Which turns are checked?** Ordinary main-Agent turns started by a real user message while the plugin is enabled and the turn is not truncated or cancelled. Subagents, side chats, and scheduled or automatic continuation turns without a real user message are skipped.
 - **Can a manual prompt reproduce the failure→repair loop?** Not reliably with a real model: it may run tests itself on the first round, so a manual prompt does not guarantee a failure→repair loop. For the scripted test method, see [Contributing](CONTRIBUTING.en.md#tests-and-checks).
@@ -171,10 +160,10 @@ Expanding an activity row shows redacted reasoning and tool input/output excerpt
 
 ## Documentation
 
-| Document | Audience | Contents |
-| --- | --- | --- |
-| [Usage](docs/usage.en.md) | Users and operators | Install, compatibility, configuration, everyday behaviour, cost and privacy, troubleshooting, uninstall |
-| [Architecture](docs/architecture.en.md) | Maintainers and developers | Implementation structure, event order, data boundaries, and interfaces |
-| [Contributing](CONTRIBUTING.en.md) | Contributors | Development setup, tests, documentation sync, and release process |
-| [Plugin detail](docs/DETAIL.en.md) | Users evaluating or installing the plugin | Concise overview and key facts |
-| [Changelog](CHANGELOG.en.md) | Anyone following version changes | Published prerelease and current unreleased entries |
+| Document | Contents |
+| --- | --- |
+| [Usage](docs/usage.en.md) | Install, compatibility, configuration, everyday behaviour, cost and privacy, troubleshooting, uninstall |
+| [Architecture](docs/architecture.en.md) | Implementation structure, event order, data boundaries, and interfaces |
+| [Contributing](CONTRIBUTING.en.md) | Development setup, tests, documentation sync, and release process |
+| [Plugin detail](docs/DETAIL.en.md) | Concise overview and key facts |
+| [Changelog](CHANGELOG.en.md) | Published prerelease and current unreleased entries |

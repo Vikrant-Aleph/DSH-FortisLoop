@@ -478,8 +478,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       (body ?? '').split('\n').filter((line) => line.startsWith('- ')).length
     const subheadings = (body: string | undefined) =>
       (body ?? '').split('\n').filter((line) => line.startsWith('### ')).length
-    expect(bullets(enEntries[0]?.body)).toBe(3)
-    expect(bullets(zhEntries[0]?.body)).toBe(3)
+    expect(bullets(enEntries[0]?.body)).toBe(4)
+    expect(bullets(zhEntries[0]?.body)).toBe(4)
     expect(subheadings(enEntries[0]?.body)).toBe(subheadings(zhEntries[0]?.body))
     expect(bullets(enEntries[1]?.body)).toBe(13)
     expect(bullets(zhEntries[1]?.body)).toBe(13)
@@ -513,6 +513,18 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(zhEntries[0]?.body).toContain('不包含此次兼容范围更新')
     expect(enEntries[1]?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
     expect(zhEntries[1]?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
+    expect(enEntries[0]?.body).toContain('no longer has a plugin-imposed timeout')
+    expect(zhEntries[0]?.body).toContain('不再有插件强加的超时时间')
+    expect(enEntries[0]?.body).toContain('`timeoutMs` configuration option')
+    expect(zhEntries[0]?.body).toContain('`timeoutMs`')
+    expect(enEntries[0]?.body).toContain('former 120-second default')
+    expect(zhEntries[0]?.body).toContain('原先的 120 秒默认值')
+    expect(enEntries[0]?.body).toContain('`timeout` unverified code were removed')
+    expect(zhEntries[0]?.body).toContain('`unverified` 代码 `timeout` 已移除')
+    expect(enEntries[0]?.body).toContain(
+      'cancellation, session disposal, new user input, and plugin unload still end it',
+    )
+    expect(zhEntries[0]?.body).toContain('取消、会话销毁、新用户输入与插件卸载仍会终止它')
   })
 
   it('keeps the Unreleased section out of the release notes', async () => {
@@ -524,6 +536,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('暂无未发布变更')
     expect(result.notes).not.toContain('DSH compatibility range widened')
     expect(result.notes).not.toContain('DSH 兼容范围')
+    expect(result.notes).not.toContain('plugin-imposed timeout')
+    expect(result.notes).not.toContain('插件强加的超时时间')
     expect(result.notes).not.toContain('### Changed')
     expect(result.notes).not.toContain('### 变更')
     expect(result.notes).not.toContain('# Changelog')
