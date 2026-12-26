@@ -49,10 +49,10 @@ const readJson = (rel: string): Record<string, unknown> =>
 
 const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
-const CURRENT_VERSION = '0.1.0-beta.4'
+const CURRENT_VERSION = '0.1.0-beta.5'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
-const PREVIOUS_VERSION = '0.1.0-beta.3'
+const PREVIOUS_VERSION = '0.1.0-beta.4'
 const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
 const VERIFIED_DSH_VERSIONS = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']
 const DOC_WITH_META = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
@@ -488,6 +488,19 @@ describe('documentation contract', () => {
     expect(zhReadme).toContain('缓存友好')
     expect(read('docs/usage.md')).not.toContain('必需的共享 `llm` 服务')
     expect(read('docs/usage.en.md')).not.toContain('required shared `llm` service')
+    expect(read('README.md')).not.toContain('v0.1.0-beta.3` 使用相同的独立子 Agent 机制并修正了排障文档')
+    expect(read('README.en.md')).not.toContain(
+      'v0.1.0-beta.3` uses the same independent subagent mechanism and fixed the troubleshooting docs',
+    )
+    expect(read('docs/usage.md')).not.toContain(
+      'v0.1.0-beta.3 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27） | 同上 | 上一版；相同的独立子 Agent 机制，修正了排障文档',
+    )
+    expect(read('docs/usage.en.md')).not.toContain(
+      'v0.1.0-beta.3 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) (2026-12-27) | Same | Previous build; same independent subagent mechanism and corrected troubleshooting docs',
+    )
+    expect(read('CONTRIBUTING.en.md')).not.toContain(
+      'v0.1.0-beta.3) (2026-12-27) uses the same independent subagent mechanism and fixed the troubleshooting docs',
+    )
 
     const implementationTokens = [
       'fortisloop-status-1',

@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 No unreleased changes.
 
+## [0.1.0-beta.5] - 2026-12-27
+
+### Fixed
+
+- Corrected the version attribution in the `0.1.0-beta.4` release documentation: `v0.1.0-beta.3` uses the same independent subagent mechanism but still has the old troubleshooting docs and full Mermaid CLI dev dependencies; the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization all belong to `v0.1.0-beta.4`. Synchronized the bilingual README, Usage, Architecture, and Contributing paragraphs and added documentation contract assertions.
+
 ## [0.1.0-beta.4] - 2026-12-27
 
 ### Changed

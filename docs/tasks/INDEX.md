@@ -6,3 +6,4 @@
 | T-0002 | [发布 0.1.0-beta.2](T-0002-release-0.1.0-beta.2/TASK.md) |
 | T-0003 | [文档交接同步与发布 0.1.0-beta.3](T-0003-docs-v0.1.0-beta.3/TASK.md) |
 | T-0004 | [修正排障文档与依赖体积并发布 0.1.0-beta.4](T-0004-release-0.1.0-beta.4/TASK.md) |
+| T-0005 | [修正版本归因文档并发布 0.1.0-beta.5](T-0005-release-0.1.0-beta.5/TASK.md) |

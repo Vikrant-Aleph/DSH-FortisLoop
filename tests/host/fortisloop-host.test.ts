@@ -550,7 +550,7 @@ beforeAll(async () => {
   fs.mkdirSync('.tmp', { recursive: true })
   fs.writeFileSync(ARTIFACT_PATH, ARTIFACT_CONTENT, 'utf8')
   packed = await loadPackedPlugin()
-  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.4.tgz')
+  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.5.tgz')
   expect(packed.entry.replaceAll('\\', '/')).toContain('/package/dist/index.js')
   expect(packed.module.name).toBe('fortisloop')
   expect(packed.module.inject).toEqual([])

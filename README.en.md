@@ -24,20 +24,20 @@ FortisLoop can ask **the same Agent** to run the tests again and review the new 
 
 ## Installation
 
-The current GitHub prerelease is [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. Verification starts an independent subagent through DSH's `subagents` service and its `spawn` provider; the target profile needs a working session model route, and Web status rows also require the Web Connection service. DSH 0.2.x is unsupported, and the package for npm is not published. The previous `v0.1.0-beta.3` uses the same independent subagent mechanism and fixed the troubleshooting docs and default development dependencies; the earlier `v0.1.0-beta.2` used a shared `llm` direct request and older budget; the older `v0.1.0-beta.1` (2026-12-26) is an earlier build that supports only exact DSH `0.3.0-rc.5`. See [compatibility and test coverage](docs/usage.en.md#compatibility).
+The current GitHub prerelease is [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. Verification starts an independent subagent through DSH's `subagents` service and its `spawn` provider; the target profile needs a working session model route, and Web status rows also require the Web Connection service. DSH 0.2.x is unsupported, and the package for npm is not published. The previous `v0.1.0-beta.4` uses the same independent subagent mechanism and includes the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization; the earlier `v0.1.0-beta.3` uses the same subagent mechanism but still has the old troubleshooting docs and full Mermaid CLI dev dependencies; `v0.1.0-beta.2` used a shared `llm` direct request and older budget; the older `v0.1.0-beta.1` (2026-12-26) is an earlier build that supports only exact DSH `0.3.0-rc.5`. See [compatibility and test coverage](docs/usage.en.md#compatibility).
 
 ### Install the GitHub prerelease
 
-Download both files from the [v0.1.0-beta.4 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) into the same directory:
+Download both files from the [v0.1.0-beta.5 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) into the same directory:
 
-- `dsh-fortisloop-0.1.0-beta.4.tgz`
-- `dsh-fortisloop-0.1.0-beta.4.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.5.tgz`
+- `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`
 
 In PowerShell, compute the downloaded package's SHA-256 and display the published checksum:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.4.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.4.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
 ```
 
 Compare `Hash` with the 64-character value before the filename in the checksum file, ignoring case. Do not install if they differ. Published checksums cover assets downloaded from that page, not files you repack locally.
@@ -46,14 +46,14 @@ Compare `Hash` with the 64-character value before the filename in the checksum f
 - **CLI:** Run the following in the directory containing the tarball. Replace `web` with the non-Desktop profile you use.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
 ```
 
-If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz` instead.
+If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz` instead.
 
 ### Build from source
 
-To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.4` and build it in PowerShell:
+To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.5` and build it in PowerShell:
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git

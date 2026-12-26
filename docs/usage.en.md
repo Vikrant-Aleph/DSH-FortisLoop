@@ -8,13 +8,14 @@ When the main Agent is about to finish an ordinary turn, FortisLoop starts an in
 
 ## <a id="compatibility"></a>Choose a build and check version compatibility
 
-The current GitHub prerelease is [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4), shown as `DSH-FortisLoop 0.1.0-beta.4` in the Plugins page. The `package.json` version on current `main` is also `0.1.0-beta.4`. Earlier prereleases use different mechanisms; choose by version and source.
+The current GitHub prerelease is [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5), shown as `DSH-FortisLoop 0.1.0-beta.5` in the Plugins page. The `package.json` version on current `main` is also `0.1.0-beta.5`. Earlier prereleases use different mechanisms; choose by version and source.
 
 | Source | DSH requirement | Mechanism and use case |
 | --- | --- | --- |
-| [v0.1.0-beta.4 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) (2026-12-27) | `engines.dsh` is `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | Recommended install. An independent `spawn` subagent inherits the main Agent's tools and run permissions; up to 8 reviews and 7 feedbacks per turn, with bilingual docs, icons, and activity child rows. |
-| `v0.1.0-beta.4` source built locally from current `main` | Same | For source changes or local validation. The version matches the published package, but repacking may produce a different checksum; never check a local build against the release-page checksum. |
-| [v0.1.0-beta.3 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) (2026-12-27) | Same | Previous build; same independent subagent mechanism and corrected troubleshooting docs, but default dev dependencies still included the full Mermaid CLI render stack. |
+| [v0.1.0-beta.5 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) (2026-12-27) | `engines.dsh` is `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | Recommended install. An independent `spawn` subagent inherits the main Agent's tools and run permissions; up to 8 reviews and 7 feedbacks per turn, with bilingual docs, icons, and activity child rows. |
+| `v0.1.0-beta.5` source built locally from current `main` | Same | For source changes or local validation. The version matches the published package, but repacking may produce a different checksum; never check a local build against the release-page checksum. |
+| [v0.1.0-beta.4 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) (2026-12-27) | Same | Previous build; same independent subagent mechanism, with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization. |
+| [v0.1.0-beta.3 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) (2026-12-27) | Same | Earlier build; same independent subagent mechanism but with the old troubleshooting docs and full Mermaid CLI dev dependencies. |
 | [v0.1.0-beta.2 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) (2026-12-27) | Same | Earlier build; direct shared-`llm` request and older budget, without the current subagent tool inheritance and activity child rows. |
 | [v0.1.0-beta.1 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) (2026-12-26) | Only `0.3.0-rc.5` | Earlier build with the old review flow, old icon, and `.zh-CN.md` Chinese docs. |
 
@@ -22,7 +23,7 @@ The plugin is not published on npm. Cloning the [repository](https://github.com/
 
 ### Check your environment and the test record
 
-Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.4` declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`: the minimum is `0.3.0-alpha.1`, followed by the rest of the 0.3 series. Only `0.4.0-alpha.1` is included from the 0.4 series. DSH 0.2.x is unsupported.
+Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.5` declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`: the minimum is `0.3.0-alpha.1`, followed by the rest of the 0.3 series. Only `0.4.0-alpha.1` is included from the 0.4 series. DSH 0.2.x is unsupported.
 
 | DSH version | Verification recorded by the project |
 | --- | --- |
@@ -30,7 +31,7 @@ Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.4` declares D
 | `0.3.0-alpha.1`, `0.3.0-rc.1`, `0.4.0-alpha.1` | Earlier installation and runtime checks. The complete current suite was not rerun on each version. |
 | `0.2.x`, other 0.4 versions | Outside the declared range. There is no runtime verification for 0.2.x. |
 
-`v0.1.0-beta.4` requires Node.js `^24.22.3 || >=26.13.1` (not Node 25). The project ran checks on Windows with Node.js 24.22.3 and pnpm 11.28.5. The runtime has no OS-specific branches, but these results do not establish behavior on other platforms. The `packageManager` pin, pnpm 11.28.5, is for development and installation. The plugin does not need pnpm at runtime.
+`v0.1.0-beta.5` requires Node.js `^24.22.3 || >=26.13.1` (not Node 25). The project ran checks on Windows with Node.js 24.22.3 and pnpm 11.28.5. The runtime has no OS-specific branches, but these results do not establish behavior on other platforms. The `packageManager` pin, pnpm 11.28.5, is for development and installation. The plugin does not need pnpm at runtime.
 
 ## Glossary
 
@@ -45,15 +46,15 @@ Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.4` declares D
 
 Installation affects every session in the selected profile. Install trusted code only: Host plugins run in the DSH process. Once enabled, verification can send tool output and file contents to the session's model provider. See [Cost and privacy](#cost-and-privacy).
 
-`v0.1.0-beta.4` requires a working session model route; each review starts an independent subagent through the `subagents` service and its `spawn` provider and inherits the main Agent's tools and run permissions. The plugin declares no required service dependency (`inject = []`); when the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. Status rows also need the Web Connection service. In headless mode, use logs instead. If an older or locally built copy is already installed, check its source. To switch builds, keep a copy of the original package and configuration, [uninstall](#uninstall) the old package, then install the one you want.
+`v0.1.0-beta.5` requires a working session model route; each review starts an independent subagent through the `subagents` service and its `spawn` provider and inherits the main Agent's tools and run permissions. The plugin declares no required service dependency (`inject = []`); when the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. Status rows also need the Web Connection service. In headless mode, use logs instead. If an older or locally built copy is already installed, check its source. To switch builds, keep a copy of the original package and configuration, [uninstall](#uninstall) the old package, then install the one you want.
 
-### Install the v0.1.0-beta.4 GitHub prerelease
+### Install the v0.1.0-beta.5 GitHub prerelease
 
-Download `dsh-fortisloop-0.1.0-beta.4.tgz` and `dsh-fortisloop-0.1.0-beta.4.tgz.sha256` from the [v0.1.0-beta.4 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) into the same directory. Verify them in PowerShell from that directory:
+Download `dsh-fortisloop-0.1.0-beta.5.tgz` and `dsh-fortisloop-0.1.0-beta.5.tgz.sha256` from the [v0.1.0-beta.5 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) into the same directory. Verify them in PowerShell from that directory:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.4.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.4.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
 ```
 
 Compare `Hash` with the SHA-256 at the start of the checksum file, ignoring case. Do not install if they differ. Once they match, **Desktop or Web UI** users can open **Plugins → Add plugin**, enter the absolute path to the downloaded `.tgz`, and select **Enable now**. Closing the dialog instead leaves the bundle off. **CLI** users should follow [Install a tarball from the CLI](#cli-install). Restart if prompted.
@@ -74,18 +75,18 @@ Desktop uses the reserved `desktop` profile, separate from `web`. Prefer the Plu
 
 ### Install an earlier prerelease
 
-Use these only to reproduce old behavior. `v0.1.0-beta.3` (same subagent mechanism with old troubleshooting docs and full Mermaid dev dependencies), `v0.1.0-beta.2` (shared-`llm` direct request and older budget), and `v0.1.0-beta.1` (DSH `0.3.0-rc.5` only, old review flow and old docs) are available from their [releases](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases) pages as `.tgz` and matching `.tgz.sha256`. Verify the hash in the same directory, install, and read the documentation bundled with that package. This guide describes `v0.1.0-beta.4` only.
+Use these only to reproduce old behavior. `v0.1.0-beta.4` (same subagent mechanism with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization), `v0.1.0-beta.3` (same subagent mechanism with old troubleshooting docs and full Mermaid dev dependencies), `v0.1.0-beta.2` (shared-`llm` direct request and older budget), and `v0.1.0-beta.1` (DSH `0.3.0-rc.5` only, old review flow and old docs) are available from their [releases](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases) pages as `.tgz` and matching `.tgz.sha256`. Verify the hash in the same directory, install, and read the documentation bundled with that package. This guide describes `v0.1.0-beta.5` only.
 
 ### <a id="cli-install"></a>Install a tarball from the CLI
 
 Run these commands in the directory containing the tarball you chose. Replace `web` throughout with the same ordinary profile name if you use another one.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
 dsh --profile web --dump-config
 ```
 
-Use `./dsh-fortisloop-0.1.0-beta.4.tgz` in a POSIX shell or an absolute path from a different directory. For a local build or older package, substitute its filename. The first command asks DSH to install the package with pnpm and select the new bundle in that profile. The second previews the composed configuration. Look for `id: fortisloop` and `name: dsh-fortisloop` in the same entry. Keep the full dump private. `--dump-config` is unavailable for `desktop`.
+Use `./dsh-fortisloop-0.1.0-beta.5.tgz` in a POSIX shell or an absolute path from a different directory. For a local build or older package, substitute its filename. The first command asks DSH to install the package with pnpm and select the new bundle in that profile. The second previews the composed configuration. Look for `id: fortisloop` and `name: dsh-fortisloop` in the same entry. Keep the full dump private. `--dump-config` is unavailable for `desktop`.
 
 After a successful CLI install, start or restart that DSH process (for example, `dsh web`).
 

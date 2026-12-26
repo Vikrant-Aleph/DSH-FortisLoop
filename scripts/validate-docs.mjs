@@ -125,6 +125,7 @@ export const STALE_VERIFIER_PATTERNS = [
   /验收本身不会运行测试|验收器不会运行测试/,
   /no tool access|工具权限交给验收模型/,
   /必需的?共享\s*`llm`\s*服务|required shared\s*`llm`\s*service/i,
+  /v?0\.1\.0-beta\.3`?[^\n]{0,140}(?:修正了排障文档|按需 Mermaid CLI|fixed the troubleshooting docs|on-demand Mermaid CLI)/i,
   /timeoutMs[^\n]{0,20}15000|15000[^\n]{0,20}timeoutMs/i,
   /(?:默认|default)[^\n]{0,40}(?:超时|timeout)[^\n]{0,30}(?:15\s*秒|15 seconds|15,?000|15000)/i,
   /验收运行到完成或失败.*(?:或被取消|不被取消)/,
@@ -595,11 +596,11 @@ export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
 }
 
 const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const CURRENT_VERSION = '0.1.0-beta.4'
+const CURRENT_VERSION = '0.1.0-beta.5'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.3`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.4`
 const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
 
 /** Structural and content checks for one README (language-dependent). */

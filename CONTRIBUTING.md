@@ -103,9 +103,9 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 两个工作流都在 `ubuntu-latest` 上用上述工具链和冻结锁文件安装，依次检查格式、lint、类型、构建、覆盖率、文档、宿主、打包和渲染。它们逐项调用脚本，并未执行本地 `pnpm verify` 最后的 `pnpm eval:offline:check`。
 
-### 发布运行手册（示例：v0.1.0-beta.4）
+### 发布运行手册（示例：v0.1.0-beta.5）
 
-[DSH-FortisLoop v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) 是 2026-12-27 的 GitHub prerelease，要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，验收通过独立 `spawn` 子 Agent，继承工具与运行权限，每轮 8 次验收、7 条反馈。它的发布资产名是 `dsh-fortisloop-0.1.0-beta.4.tgz`，校验文件是 `dsh-fortisloop-0.1.0-beta.4.tgz.sha256`。上一版 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27）使用相同的独立子 Agent 机制并修正了排障文档、移除默认 Mermaid CLI 开发依赖；更早的 [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27）使用共享 `llm` 的直接请求和旧预算，[v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26）仅支持 DSH `0.3.0-rc.5`。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
+[DSH-FortisLoop v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) 是 2026-12-27 的 GitHub prerelease，要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，验收通过独立 `spawn` 子 Agent，继承工具与运行权限，每轮 8 次验收、7 条反馈。它的发布资产名是 `dsh-fortisloop-0.1.0-beta.5.tgz`，校验文件是 `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`。上一版 [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27）使用相同的独立子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；更早的 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27）使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；[v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27）使用共享 `llm` 的直接请求和旧预算，[v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26）仅支持 DSH `0.3.0-rc.5`。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
 
 1. 为新版本选择完整 SemVer `X.Y.Z`，可带预发布后缀，不带构建元数据。`package.json` 写版本，标签为 `v` 加同一版本。同步更新双语文档、校验器、宿主包名断言和发布夹具中的当前版本引用，保留历史记录。依赖元数据变化时用 `pnpm install --lockfile-only` 更新锁文件。
 2. 将实际交付的条目从 `CHANGELOG.md` 与 `CHANGELOG.en.md` 的 `## [Unreleased]` 移至 `## [X.Y.Z] - YYYY-MM-DD`。未发布标题不带日期。解析器也接受 `## [X.Y.Z]`，但发布时要人工核对两边的真实日期和内容。两份文件的标签集合必须一致，标签不得重复，所有版本正文都不能为空。

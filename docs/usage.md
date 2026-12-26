@@ -8,13 +8,14 @@
 
 ## <a id="compatibility"></a>选择安装包与版本兼容性
 
-当前 GitHub 预发布版是 [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)，插件页显示 `DSH-FortisLoop 0.1.0-beta.4`。本仓库当前 `main` 的 `package.json` 版本也是 `0.1.0-beta.4`。更早的预发布版机制不同，请按版本和来源选包。
+当前 GitHub 预发布版是 [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5)，插件页显示 `DSH-FortisLoop 0.1.0-beta.5`。本仓库当前 `main` 的 `package.json` 版本也是 `0.1.0-beta.5`。更早的预发布版机制不同，请按版本和来源选包。
 
 | 来源 | DSH 要求 | 验收机制与适用场景 |
 | --- | --- | --- |
-| [v0.1.0-beta.4 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27） | `engines.dsh` 为 `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 推荐安装。独立 `spawn` 子 Agent 验收，继承主 Agent 工具与运行权限，每轮 8 次验收、7 条反馈；含双语描述、图标与活动子行。 |
-| 由当前 `main` 在本地构建的 `v0.1.0-beta.4` 源码 | 同上 | 适合修改源码或验证本地改动。版本号与发布包相同，重新打包的校验值可能不同；不要用发布页校验值核对本地构建。 |
-| [v0.1.0-beta.3 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27） | 同上 | 上一版；相同的独立子 Agent 机制，修正了排障文档，但默认开发依赖仍包含 full Mermaid CLI 渲染链。 |
+| [v0.1.0-beta.5 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5)（2026-12-27） | `engines.dsh` 为 `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 推荐安装。独立 `spawn` 子 Agent 验收，继承主 Agent 工具与运行权限，每轮 8 次验收、7 条反馈；含双语描述、图标与活动子行。 |
+| 由当前 `main` 在本地构建的 `v0.1.0-beta.5` 源码 | 同上 | 适合修改源码或验证本地改动。版本号与发布包相同，重新打包的校验值可能不同；不要用发布页校验值核对本地构建。 |
+| [v0.1.0-beta.4 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27） | 同上 | 上一版；相同的独立子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化。 |
+| [v0.1.0-beta.3 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27） | 同上 | 更早版本；相同的独立子 Agent 机制，但保留旧排障说明并包含完整 Mermaid CLI 开发依赖。 |
 | [v0.1.0-beta.2 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27） | 同上 | 更早版本；共享 `llm` 的直接请求、旧预算，不含当前子 Agent 工具继承与活动子行。 |
 | [v0.1.0-beta.1 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26） | 仅 `0.3.0-rc.5` | 更早的构建，使用旧验收流程、旧图标和 `.zh-CN.md` 中文文档。 |
 
@@ -22,7 +23,7 @@
 
 ### 核对运行环境和验证记录
 
-用 `dsh --version` 查看将要使用的 CLI 版本。`v0.1.0-beta.4` 声明支持 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`：最低为 `0.3.0-alpha.1`，覆盖从该版本起的 0.3 系列，0.4 系列只纳入 `0.4.0-alpha.1`。不支持 0.2.x。
+用 `dsh --version` 查看将要使用的 CLI 版本。`v0.1.0-beta.5` 声明支持 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`：最低为 `0.3.0-alpha.1`，覆盖从该版本起的 0.3 系列，0.4 系列只纳入 `0.4.0-alpha.1`。不支持 0.2.x。
 
 | DSH 版本 | 项目记录的验证范围 |
 | --- | --- |
@@ -30,7 +31,7 @@
 | `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.4.0-alpha.1` | 有较早的安装和运行验证记录，未用当前整套测试逐版本复跑。 |
 | `0.2.x`、其他 0.4 版本 | 不在声明范围内；没有 0.2.x 运行验证。 |
 
-`v0.1.0-beta.4` 要求 Node.js `^24.22.3 || >=26.13.1`（不含 Node 25）。项目在 Windows 上使用 Node.js 24.22.3 和 pnpm 11.28.5 验证；运行时代码没有按操作系统分支，但这里不推断其他平台的结果。`packageManager` 固定的 pnpm 11.28.5 用于开发和安装，插件运行时不依赖 pnpm。
+`v0.1.0-beta.5` 要求 Node.js `^24.22.3 || >=26.13.1`（不含 Node 25）。项目在 Windows 上使用 Node.js 24.22.3 和 pnpm 11.28.5 验证；运行时代码没有按操作系统分支，但这里不推断其他平台的结果。`packageManager` 固定的 pnpm 11.28.5 用于开发和安装，插件运行时不依赖 pnpm。
 
 ## 术语速查
 
@@ -45,15 +46,15 @@
 
 安装会影响所选配置档案中的所有会话。只安装可信来源的插件：宿主插件在 DSH 进程中运行。启用后，验收可能向会话的模型提供方发送工具输出和文件内容，详见[费用与隐私](#cost-and-privacy)。
 
-`v0.1.0-beta.4` 需要可用的会话模型路由；每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
+`v0.1.0-beta.5` 需要可用的会话模型路由；每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
 
-### 安装 v0.1.0-beta.4 GitHub 预发布版
+### 安装 v0.1.0-beta.5 GitHub 预发布版
 
-从 [v0.1.0-beta.4 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) 下载 `dsh-fortisloop-0.1.0-beta.4.tgz` 和 `dsh-fortisloop-0.1.0-beta.4.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
+从 [v0.1.0-beta.5 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) 下载 `dsh-fortisloop-0.1.0-beta.5.tgz` 和 `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.4.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.4.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
 ```
 
 将 `Hash` 与校验文件开头的 SHA-256 逐位比较（忽略大小写）。不一致就不要安装。匹配后，**桌面或网页界面**可打开 **插件 → 添加插件**，填入下载的 `.tgz` 的绝对路径，安装后点 **立即启用**；直接关闭对话框会让插件保持关闭。**命令行**按[安装压缩包](#cli-install)操作。按界面提示决定是否重启。
@@ -74,18 +75,18 @@ pnpm build
 
 ### 安装更早的预发布版
 
-仅在需要复现旧行为时使用。`v0.1.0-beta.3`（相同子 Agent 机制、旧排障说明与全量 Mermaid 开发依赖）、`v0.1.0-beta.2`（共享 `llm` 的直接请求、旧预算）与 `v0.1.0-beta.1`（仅 DSH `0.3.0-rc.5`、旧验收流程与旧文档）可从各自[发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases)下载 `.tgz` 和对应的 `.tgz.sha256`，按同目录哈希方式核对后安装，并查阅随包文档。当前指南只描述 `v0.1.0-beta.4`。
+仅在需要复现旧行为时使用。`v0.1.0-beta.4`（相同子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化）、`v0.1.0-beta.3`（相同子 Agent 机制、旧排障说明与全量 Mermaid 开发依赖）、`v0.1.0-beta.2`（共享 `llm` 的直接请求、旧预算）与 `v0.1.0-beta.1`（仅 DSH `0.3.0-rc.5`、旧验收流程与旧文档）可从各自[发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases)下载 `.tgz` 和对应的 `.tgz.sha256`，按同目录哈希方式核对后安装，并查阅随包文档。当前指南只描述 `v0.1.0-beta.5`。
 
 ### <a id="cli-install"></a>命令行安装压缩包
 
 在所选压缩包的目录中运行。下文用 `web` 举例，其他普通配置档案请把所有命令中的 `web` 换成同一个档案名。
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
 dsh --profile web --dump-config
 ```
 
-POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.4.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
+POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.5.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
 
 安装成功后，启动或重启相应的 DSH 进程（例如 `dsh web`）。
 
