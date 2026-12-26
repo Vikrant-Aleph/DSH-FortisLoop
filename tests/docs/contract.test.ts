@@ -274,12 +274,14 @@ describe('documentation contract', () => {
       expect(text).toContain('DSH-FortisLoop')
       expect(text).toContain('0.1.0-beta.1')
       expect(text).toContain('v0.1.0-beta.1')
-      expect(text).toContain('2026-12-26')
-      expect(text).toContain('DSH-FortisLoop 0.1.0-beta.1')
       expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz')
-      expect(text).toContain('dsh-fortisloop-0.1.0-beta.1.tgz.sha256')
       expect(text).toContain('https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1')
+      expect(text).toContain('git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git')
+      expect(text).toContain('cd DSH-FortisLoop')
       expect(text).toContain('dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz')
+      expect(text).toContain(
+        'npx @deepseek-ai/dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
+      )
       expect(text).toContain('pnpm pack')
       expect(text).toContain('dsh-fortisloop')
       expect(text).toContain(DSH_RANGE)
@@ -292,18 +294,22 @@ describe('documentation contract', () => {
       expect(text).toContain('`timeoutMs`')
       expect(text).toContain('`120000`')
       expect(text).toMatch(/1[–.]+600000/)
-      expect(text).toMatch(/npm is not published|npm 也未发布|没有 npm 发布|没有发布到 npm/)
+      expect(text).toMatch(/npm is not published|npm 也未发布|npm 尚未发布|没有 npm 发布|没有发布到 npm/)
       expect(text).not.toContain('dsh-fortisloop-0.1.0.tgz')
     }
     expect(read('README.en.md')).toContain('GitHub prerelease')
     expect(read('README.md')).toContain('GitHub 预发布版')
     expect(read('README.md')).not.toContain('GitHub prerelease')
-    expect(read('README.en.md')).toContain('Current main versus the published beta.1')
-    expect(read('README.en.md')).toContain('unreleased post-beta.1 changes')
-    expect(read('README.en.md')).toContain('old 36×36 icon')
-    expect(read('README.md')).toContain('当前 main 与已发布的 beta.1')
-    expect(read('README.md')).toContain('beta.1 之后尚未发布的改动')
-    expect(read('README.md')).toContain('旧的 36×36 图标')
+    expect(read('README.en.md')).toContain('Build and install current main locally')
+    expect(read('README.en.md')).toContain('earlier build')
+    expect(read('README.md')).toContain('本地构建安装（当前 main，尚未发布）')
+    expect(read('README.md')).toContain('较早的构建')
+    for (const readme of READMES) {
+      const text = read(readme)
+      expect(text, readme).not.toContain('old 36×36 icon')
+      expect(text, readme).not.toContain('旧的 36×36 图标')
+      expect(text, readme).not.toContain('.zh-CN.md')
+    }
     for (const file of DOC_FILES) {
       expect(read(file), file).not.toMatch(/0\.1\.0-beta\.2|v0\.1\.0-beta\.2/)
     }
@@ -426,7 +432,6 @@ describe('documentation contract', () => {
       expect(zhReadme, token).toContain(token)
     }
     for (const token of [
-      'Reviewing evidence…',
       'Check failed · repair requested',
       'Check passed · latest tests passed',
       'Check passed · evidence supports completion',
@@ -436,7 +441,6 @@ describe('documentation contract', () => {
       expect(enReadme, token).toContain(token)
     }
     for (const token of [
-      '正在验收…',
       '验收未通过 · 已请求修复',
       '验收通过 · 最新测试通过',
       '验收通过 · 证据充分',
@@ -495,8 +499,11 @@ describe('documentation contract', () => {
       expect(text, file).not.toContain('cart-session')
     }
     expect(read('docs/usage.en.md')).toContain('What you will see')
+    expect(read('docs/usage.en.md')).toContain('Reviewing evidence…')
     expect(read('docs/usage.en.md')).toContain('Logs and diagnostics')
     expect(read('docs/usage.md')).toContain('你会看到什么')
+    expect(read('docs/usage.md')).toContain('正在验收…')
+    expect(read('docs/usage.md')).toContain('正在修复')
     expect(read('docs/usage.md')).toContain('日志与诊断')
 
     expect(read('docs/DETAIL.en.md')).toContain('What it does')

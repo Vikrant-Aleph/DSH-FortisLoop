@@ -292,11 +292,8 @@ const README_CONTRACT = {
     ],
     alt: 'DSH-FortisLoop icon',
     switchLink: '[Chinese](README.md)',
-    costNote: 'Cost note:',
-    disableLink: '[turn it off](#disable)',
     statusQuestion: 'Where is the FortisLoop status shown?',
     statusRowTokens: [
-      'Reviewing evidence…',
       'Check failed · repair requested',
       'Check passed · latest tests passed',
       'Check passed · evidence supports completion',
@@ -323,17 +320,13 @@ const README_CONTRACT = {
     ],
     alt: 'DSH-FortisLoop 图标',
     switchLink: '[English](README.en.md)',
-    costNote: '费用提示',
-    disableLink: '[关闭它](#disable)',
     statusQuestion: '在哪里看到 FortisLoop 状态？',
     statusRowTokens: [
-      '正在验收…',
       '验收未通过 · 已请求修复',
       '验收通过 · 最新测试通过',
       '验收通过 · 证据充分',
       '未通过 · 已停止干预',
       '未验证 · 已放行原流程',
-      '正在修复',
       'FortisLoop independent verification',
     ],
   },
@@ -840,16 +833,16 @@ export function validateReadme(root, file) {
     '^24.22.3 || >=26.13.1',
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
-    '2026-12-26',
-    'DSH-FortisLoop 0.1.0-beta.1',
     'dsh-fortisloop-0.1.0-beta.1.tgz',
-    'dsh-fortisloop-0.1.0-beta.1.tgz.sha256',
     OFFICIAL_REPOSITORY_URL,
     OFFICIAL_RELEASE_URL,
+    'git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git',
+    'cd DSH-FortisLoop',
     'pnpm install --frozen-lockfile',
     'pnpm build',
     'pnpm pack',
     'dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
+    'npx @deepseek-ai/dsh plugin --profile web add .\\dsh-fortisloop-0.1.0-beta.1.tgz',
     '`enabled`',
     '`timeoutMs`',
     '`true`',
@@ -870,14 +863,12 @@ export function validateReadme(root, file) {
   if (file === 'README.md' && !text.includes('GitHub 预发布版')) {
     issue(issues, `${file}: expected fact "GitHub 预发布版" is missing`)
   }
-  if (file === 'README.en.md' && !text.includes('unreleased post-beta.1 changes')) {
-    issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
+  if (file === 'README.en.md' && !text.includes('earlier build')) {
+    issue(issues, `${file}: expected the earlier-build caveat for the published beta.1 asset`)
   }
-  if (file === 'README.md' && !text.includes('beta.1 之后尚未发布的改动')) {
-    issue(issues, `${file}: expected the unreleased main-refresh caveat for the published beta.1 asset`)
+  if (file === 'README.md' && !text.includes('较早的构建')) {
+    issue(issues, `${file}: expected the earlier-build caveat for the published beta.1 asset`)
   }
-  if (!text.includes(contract.costNote)) issue(issues, `${file}: the one-line cost note is missing`)
-  if (!text.includes(contract.disableLink)) issue(issues, `${file}: the in-page disable link is missing`)
   if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
   if (!text.includes(contract.statusQuestion)) {
     issue(issues, `${file}: FAQ must include the question ${JSON.stringify(contract.statusQuestion)}`)

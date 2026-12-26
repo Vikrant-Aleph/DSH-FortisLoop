@@ -20,35 +20,28 @@ DSH-FortisLoop 在 DeepSeek Harness 准备结束一轮任务时，独立核对�
 
 ## 安装方式
 
-**当前 main 与已发布的 beta.1。** 按你的安装来源选择：
+当前 `main` 上的改动尚未发布；要现在使用，请从仓库本地构建并安装。
 
-| 来源 | 支持的 DSH 版本 | 说明 |
-| --- | --- | --- |
-| 当前 `main`（尚未发布） | 见下方的新范围 | 包含 beta.1 之后尚未发布的改动：新的兼容范围、双语元数据、新图标与当前文档；`package.json` 版本仍是 `0.1.0-beta.1`。请从源码本地构建，npm 也未发布，目前没有新标签或发布页面。 |
-| 已发布的 [v0.1.0-beta.1 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（标签 `v0.1.0-beta.1`，2026-12-26） | 仅 `0.3.0-rc.5` | 较早的构建，带旧的 36×36 图标、旧文档结构和仅英文描述；不包含当前 `main` 的范围、双语元数据或新图标。 |
+### 本地构建安装（当前 main，尚未发布）
 
-**从当前 main 本地构建并安装（尚未发布）。** 在仓库根目录使用 PowerShell：
+在仓库根目录使用 PowerShell：
 
 ```powershell
+git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
+cd DSH-FortisLoop
 pnpm install --frozen-lockfile
 pnpm build
 pnpm pack
 dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`pnpm pack` 生成 `dsh-fortisloop-0.1.0-beta.1.tgz`；文件名与旧发布压缩包相同，但内容来自当前 `main`，因为版本号尚未更新。`dsh plugin --profile web add` 会把安装转发给 `web` 配置档案中的 pnpm，并选中新插件包；请把 `web` 换成实际使用的命令行配置档案，不在压缩包目录时传入绝对路径。POSIX shell 中参数写作 `./dsh-fortisloop-0.1.0-beta.1.tgz`。要从该配置档案启动网页应用，运行 `dsh web`。
+把 `web` 换成你的 DSH 配置档案。若终端里没有 `dsh`，改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz`。本地生成的压缩包仍名 `dsh-fortisloop-0.1.0-beta.1.tgz`，因为 `package.json` 的版本仍是 `0.1.0-beta.1`。
 
-当前 `main` 要求 Node.js `^24.22.3 || >=26.13.1` 与 DeepSeek Harness `^0.3.0-alpha.1 || 0.4.0-alpha.1`；最低支持并验证的 DSH 版本是 `0.3.0-alpha.1`，`0.4.0-alpha.1` 是唯一显式纳入并验证的例外，其他 0.4 alpha 不在范围内；更早的 DSH 0.2.x 不受支持。完整兼容矩阵、已验证版本与 pnpm 工具链说明见[使用指南](docs/usage.md#compatibility)。
+在正在运行的 DSH 界面中，也可以打开 **插件 → 添加插件**，填入已构建检出目录的绝对路径；安装后重启该配置档案，或按界面提示重启。
 
-**已发布的 `v0.1.0-beta.1` 资产（较早构建）。** 如需安装已发布的旧版本，请从 [v0.1.0-beta.1 发布页面](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 下载 `dsh-fortisloop-0.1.0-beta.1.tgz` 与 `dsh-fortisloop-0.1.0-beta.1.tgz.sha256`，对照校验文件验证发布压缩包的 SHA-256，然后在包含该压缩包的目录中运行上文的 `dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz` 命令。该资产要求精确的 DSH `0.3.0-rc.5`，并带有旧图标、旧文档结构与仅英文描述；它不包含当前 `main` 的范围、双语元数据或新图标。
+已发布的 [v0.1.0-beta.1 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 是较早的构建，只支持精确的 DSH `0.3.0-rc.5`，不包含当前 `main` 的新兼容范围、新图标与当前文档；npm 尚未发布。
 
-在正在运行的 DSH 网页界面（包括桌面应用）中，也可以打开 **插件 → 添加插件**，填入已构建检出目录的绝对路径。插件管理器会安装并启用插件包，并报告是否已生效。桌面应用的保留配置档案请使用**插件**页面。当前 `main` 的本地构建请使用上文的 `dsh plugin --profile <name> add <tarball>` 命令；已发布旧资产的限制见上文。
-
-**重启说明。** 通过命令行安装只会把配置档案写好供下次启动使用：命令结束后重启 DSH，再新建一个对话。通过插件页面安装时，插件管理器会在当前进程中应用；如果它提示需要重启，请重启 DSH。若回复中没有出现 FortisLoop 状态行，刷新页面；客户端会立即读取该轮次的状态历史，并在轮次尚未结束时持续刷新。
-
-**确认已生效。** 在 **插件 → 已安装** 中应能看到 DSH-FortisLoop 0.1.0-beta.1，并且 `fortisloop` 行已启用。在网页对话中，受验收轮次的助手回复会出现 `正在验收…` 行；如果发现缺口且还有预算，该尝试会就地变为 `验收未通过 · 已请求修复`，缺口交还给同一个主 Agent，并在下一次停止后复验。终态结果是 `验收通过 · 最新测试通过`、`验收通过 · 证据充分`、`未通过 · 已停止干预`、`受阻 · …` 或 `未验证 · 已放行原流程`。不存在 FortisLoop 的“正在修复”行；主 Agent 的修复步骤仍显示在 DSH 原生过程摘要中。带有验收子 Agent 活动的行可以展开，查看脱敏推理摘录与工具输入/输出摘要。完整状态与日志说明见[使用指南](docs/usage.md#status-and-logs)。
-
-费用提示：每个符合条件的用户轮次会启动一次新的验收子 Agent 运行；每次修复还会增加主 Agent 自己的模型与工具开销，并带来下一次验收。每轮最多八次验收子 Agent 运行和七条引导消息。验收子 Agent 继承父 Agent 的预设、模型路由与工具，一次运行可能发起多次模型与工具调用。你可以[关闭它](#disable)。
+当前 `main` 需要 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`（最低并验证 `0.3.0-alpha.1`；`0.4.0-alpha.1` 显式纳入并验证，更早的 DSH 0.2.x 不支持）与 Node.js `^24.22.3 || >=26.13.1`。完整兼容矩阵与 pnpm 工具链说明见[使用指南](docs/usage.md#compatibility)；安装后如何确认生效见[使用指南](docs/usage.md#status-and-logs)。
 
 ## 安装前后发生了什么
 

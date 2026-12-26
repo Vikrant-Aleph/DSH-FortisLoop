@@ -20,35 +20,28 @@ This page is for DeepSeek Harness users and operators: installation, configurati
 
 ## Installation
 
-**Current main versus the published beta.1.** Choose your installation source:
+Changes on current `main` are not released yet; to use them now, build and install locally from the repository.
 
-| Source | Supported DSH version | Notes |
-| --- | --- | --- |
-| Current `main` (unreleased) | See the new range below | Contains unreleased post-beta.1 changes: new compatibility range, bilingual metadata, new icon, and current docs; `package.json` version remains `0.1.0-beta.1`. Build locally from source; npm is not published, and there is no new tag or release page yet. |
-| Published [v0.1.0-beta.1 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) (tag `v0.1.0-beta.1`, 2026-12-26) | Only `0.3.0-rc.5` | Earlier build with the old 36×36 icon, old docs layout, and an English-only description; it does not include current `main`'s range, bilingual metadata, or new icon. |
+### Build and install current main locally
 
-**Build and install the unreleased changes on current main locally.** From the repository root in PowerShell:
+From the repository root in PowerShell:
 
 ```powershell
+git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
+cd DSH-FortisLoop
 pnpm install --frozen-lockfile
 pnpm build
 pnpm pack
 dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz
 ```
 
-`pnpm pack` writes `dsh-fortisloop-0.1.0-beta.1.tgz` in the repository root; the filename matches the old release tarball, but the contents come from current `main` because the version has not been bumped yet. `dsh plugin --profile web add` forwards the install to pnpm in the `web` profile and selects the new bundle; replace `web` with the CLI profile you use, and pass an absolute tarball path if you are not in its directory. On POSIX shells the argument is `./dsh-fortisloop-0.1.0-beta.1.tgz`. To start the Web app from that profile, run `dsh web`.
+Replace `web` with your DSH profile. If `dsh` is not on your `PATH`, use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz` instead. The local tarball keeps the name `dsh-fortisloop-0.1.0-beta.1.tgz` because `package.json` version is still `0.1.0-beta.1`.
 
-Current `main` requires Node.js `^24.22.3 || >=26.13.1` and DeepSeek Harness `^0.3.0-alpha.1 || 0.4.0-alpha.1`; the minimum supported and verified DSH version is `0.3.0-alpha.1`, and `0.4.0-alpha.1` is the only explicitly included and verified exception; other 0.4 alphas are out of range, and earlier DSH 0.2.x is unsupported. See [Compatibility](docs/usage.en.md#compatibility) for the full compatibility matrix, verified versions, and the pnpm toolchain note.
+In a running DSH UI, you can also open **Plugins → Add plugin** and enter the absolute path of the built checkout; restart that profile after installing, or follow the restart prompt.
 
-**The published `v0.1.0-beta.1` asset (earlier build).** To install the earlier published build, download `dsh-fortisloop-0.1.0-beta.1.tgz` and `dsh-fortisloop-0.1.0-beta.1.tgz.sha256` from the [v0.1.0-beta.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1), verify the tarball's SHA-256 against the checksum file, and run the `dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.1.tgz` command above in the directory containing it. That asset requires exactly DSH `0.3.0-rc.5` and ships the old icon, old docs layout, and English-only description; it does not include current `main`'s range, bilingual metadata, or new icon.
+The published [v0.1.0-beta.1 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) is the earlier build: it supports only exact DSH `0.3.0-rc.5` and does not include current `main`'s new compatibility range, new icon, or current docs; npm is not published.
 
-In a running DSH Web UI, including the Desktop app, you can instead open **Plugins → Add plugin** and enter the absolute path of the built checkout directory. Plugin Manager installs and enables the bundle and reports whether it applied. For the reserved Desktop profile, use the Plugins page. For the current `main` local build, use the `dsh plugin --profile <name> add <tarball>` command above; see the notes above for the earlier published asset.
-
-**Restart guidance.** A CLI install writes the profile for the next launch: restart DSH after the command finishes, then open a new conversation. An install from the Plugins page is applied by Plugin Manager in the running process; if it reports that a restart is required, restart DSH. If no FortisLoop status rows appear in a reply, reload the page; the client reads that turn's status history immediately and keeps refreshing it while the turn is open.
-
-**Confirm it is active.** In **Plugins → Installed**, DSH-FortisLoop 0.1.0-beta.1 should be listed with its `fortisloop` row enabled. In a Web conversation, a checked turn's assistant reply shows a `Reviewing evidence…` row while verification runs; if gaps are found and budget remains, that attempt updates in place to `Check failed · repair requested`, returns the gap to the same main Agent, and verifies again after the next stop. Terminal outcomes are `Check passed · latest tests passed`, `Check passed · evidence supports completion`, `Not passed · intervention stopped`, a blocked message, or `Unverified · original flow continues`. There is no FortisLoop repair row; main-Agent remediation steps stay in DSH's native process summary. Rows with verifier activity can expand to show redacted reasoning and tool input/output summaries. See [Usage](docs/usage.en.md#status-and-logs) for states and logs.
-
-Cost note: each eligible user turn starts one fresh verifier subagent run; each remediation also adds main-Agent model and tool work and leads to another verifier run. At most eight verifier runs and seven steering messages occur per turn. The verifier inherits the parent's preset, model route, and tools, so one run can make several model and tool calls. You can [turn it off](#disable).
+Current `main` requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` (minimum supported and verified `0.3.0-alpha.1`; `0.4.0-alpha.1` is explicitly included and verified, and earlier DSH 0.2.x is unsupported) and Node.js `^24.22.3 || >=26.13.1`. See [Compatibility](docs/usage.en.md#compatibility) for the full compatibility matrix and pnpm toolchain note, and [Usage](docs/usage.en.md#status-and-logs) for checking that it is active after installation.
 
 ## How the loop changes
 
