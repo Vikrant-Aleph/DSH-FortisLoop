@@ -271,7 +271,7 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ## <a id="compatibility"></a>兼容性与验证范围
 
-`v0.1.0-beta.3`（2026-12-27）声明 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低 `0.3.0-alpha.1`，不包括 0.2.x 或其他 0.4 alpha。上一版 `v0.1.0-beta.2` 使用共享 `llm` 的直接请求与旧预算；更早的 `v0.1.0-beta.1` 旧资产只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
+`v0.1.0-beta.4`（2026-12-27）声明 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低 `0.3.0-alpha.1`，不包括 0.2.x 或其他 0.4 alpha。上一版 `v0.1.0-beta.3` 使用相同的独立子 Agent 机制并修正了排障文档与开发依赖；更早的 `v0.1.0-beta.2` 使用共享 `llm` 的直接请求与旧预算；`v0.1.0-beta.1` 旧资产只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
 
 [更新日志](../CHANGELOG.md)记录的 8/8 对应开发依赖固定的 DSH `0.3.0-rc.5`。`tests/host/fortisloop-host.test.ts` 在真实 Agent Loop 中加载打包入口，使用脚本化模型和工具，连接路由也用测试替身。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的依据是较早的安装与运行验证，不能据此声称完整 8 项套件在每个版本都通过。
 

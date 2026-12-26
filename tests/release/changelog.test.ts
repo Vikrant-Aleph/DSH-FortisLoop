@@ -461,24 +461,17 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
     const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
-    expect(enEntries.map((entry) => entry.label)).toEqual([
-      'Unreleased',
-      CURRENT_VERSION,
-      PREVIOUS_VERSION,
-      '0.1.0-beta.1',
-    ])
-    expect(zhEntries.map((entry) => entry.label)).toEqual([
-      'Unreleased',
-      CURRENT_VERSION,
-      PREVIOUS_VERSION,
-      '0.1.0-beta.1',
-    ])
+    const labels = ['Unreleased', CURRENT_VERSION, PREVIOUS_VERSION, '0.1.0-beta.2', '0.1.0-beta.1']
+    expect(enEntries.map((entry) => entry.label)).toEqual(labels)
+    expect(zhEntries.map((entry) => entry.label)).toEqual(labels)
     expect(enEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
     expect(zhEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
     expect(enEntries[2]?.date).toBe(PREVIOUS_RELEASE_DATE)
     expect(zhEntries[2]?.date).toBe(PREVIOUS_RELEASE_DATE)
-    expect(enEntries[3]?.date).toBe('2026-12-26')
-    expect(zhEntries[3]?.date).toBe('2026-12-26')
+    expect(enEntries[3]?.date).toBe('2026-12-27')
+    expect(zhEntries[3]?.date).toBe('2026-12-27')
+    expect(enEntries[4]?.date).toBe('2026-12-26')
+    expect(zhEntries[4]?.date).toBe('2026-12-26')
     expect(en).toContain('## [Unreleased]\n')
     expect(en).toContain(`## [${CURRENT_VERSION}] - ${CURRENT_RELEASE_DATE}\n`)
     expect(zh).toContain('## [Unreleased]\n')
@@ -497,39 +490,53 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       (body ?? '').split('\n').filter((line) => line.startsWith('### ')).length
     expect(enEntries[1]?.body).toContain('### Changed')
     expect(zhEntries[1]?.body).toContain('### 变更')
-    expect(enEntries[1]?.body).toContain('### Fixed')
-    expect(zhEntries[1]?.body).toContain('### 修复')
     expect(enEntries[2]?.body).toContain('### Changed')
     expect(zhEntries[2]?.body).toContain('### 变更')
-    expect(enEntries[3]?.body).toContain('### Added')
-    expect(zhEntries[3]?.body).toContain('### 新增')
+    expect(enEntries[2]?.body).toContain('### Fixed')
+    expect(zhEntries[2]?.body).toContain('### 修复')
+    expect(enEntries[3]?.body).toContain('### Changed')
+    expect(zhEntries[3]?.body).toContain('### 变更')
+    expect(enEntries[4]?.body).toContain('### Added')
+    expect(zhEntries[4]?.body).toContain('### 新增')
     expect(bullets(enEntries[0]?.body)).toBe(0)
     expect(bullets(zhEntries[0]?.body)).toBe(0)
-    expect(bullets(enEntries[1]?.body)).toBe(6)
-    expect(bullets(zhEntries[1]?.body)).toBe(6)
-    expect(bullets(enEntries[2]?.body)).toBe(7)
-    expect(bullets(zhEntries[2]?.body)).toBe(7)
-    expect(bullets(enEntries[3]?.body)).toBe(13)
-    expect(bullets(zhEntries[3]?.body)).toBe(13)
-    expect(subheadings(enEntries[1]?.body)).toBe(2)
-    expect(subheadings(zhEntries[1]?.body)).toBe(2)
-    expect(subheadings(enEntries[2]?.body)).toBe(subheadings(zhEntries[2]?.body))
+    expect(bullets(enEntries[1]?.body)).toBe(2)
+    expect(bullets(zhEntries[1]?.body)).toBe(2)
+    expect(bullets(enEntries[2]?.body)).toBe(6)
+    expect(bullets(zhEntries[2]?.body)).toBe(6)
+    expect(bullets(enEntries[3]?.body)).toBe(7)
+    expect(bullets(zhEntries[3]?.body)).toBe(7)
+    expect(bullets(enEntries[4]?.body)).toBe(13)
+    expect(bullets(zhEntries[4]?.body)).toBe(13)
+    expect(subheadings(enEntries[1]?.body)).toBe(1)
+    expect(subheadings(zhEntries[1]?.body)).toBe(1)
+    expect(subheadings(enEntries[2]?.body)).toBe(2)
+    expect(subheadings(zhEntries[2]?.body)).toBe(2)
+    expect(subheadings(enEntries[3]?.body)).toBe(subheadings(zhEntries[3]?.body))
     expect(en).not.toMatch(/[\u3400-\u9fff]/)
     expect(en).not.toContain('\r')
     expect(zh).not.toContain('\r')
   })
 
-  it('records the post-beta.2 changes as beta.3 while keeping beta.2 and beta.1 history', async () => {
+  it('records the beta.4 fixes while keeping beta.3, beta.2, and beta.1 history', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
     const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
-    const enBeta3 = enEntries[1]
-    const zhBeta3 = zhEntries[1]
-    const enBeta2 = enEntries[2]
-    const zhBeta2 = zhEntries[2]
-    const enBeta1 = enEntries[3]
-    const zhBeta1 = zhEntries[3]
+    const enBeta4 = enEntries[1]
+    const zhBeta4 = zhEntries[1]
+    const enBeta3 = enEntries[2]
+    const zhBeta3 = zhEntries[2]
+    const enBeta2 = enEntries[3]
+    const zhBeta2 = zhEntries[3]
+    const enBeta1 = enEntries[4]
+    const zhBeta1 = zhEntries[4]
+    for (const fact of ['Installed but not running', 'Mermaid CLI', '197.7 MB', 'pnpm dlx']) {
+      expect(enBeta4?.body).toContain(fact)
+    }
+    for (const fact of ['显示已安装但不运行', 'Mermaid CLI', '197.7 MB', 'pnpm dlx']) {
+      expect(zhBeta4?.body).toContain(fact)
+    }
     for (const fact of [
       'up to 8 reviews and 7 automatic remediation messages',
       '`subagents` service',
@@ -573,23 +580,27 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('[Unreleased]')
     expect(result.notes).not.toContain('No unreleased changes')
     expect(result.notes).not.toContain('暂无未发布变更')
-    expect(result.notes).toContain('Independent verification returns to a fresh')
-    expect(result.notes).toContain('独立验收恢复为全新的独立进程内子 Agent')
+    expect(result.notes).toContain('Installed but not running')
+    expect(result.notes).toContain('显示已安装但不运行')
+    expect(result.notes).toContain('Mermaid CLI')
     expect(result.notes).toContain('### Changed')
     expect(result.notes).toContain('### 变更')
-    expect(result.notes).not.toContain('single tool-less direct model request')
-    expect(result.notes).not.toContain('一次无工具的直接模型请求')
+    expect(result.notes).not.toContain('Independent verification returns to a fresh')
+    expect(result.notes).not.toContain('独立验收恢复为全新的独立进程内子 Agent')
     expect(result.notes).not.toContain('# Changelog')
     expect(result.notes).not.toContain('# 更新日志')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
-    expect(previous.notes).toContain('single tool-less direct model request')
-    expect(previous.notes).toContain('一次无工具的直接模型请求')
-    expect(previous.notes).toContain('NEEDS_CLARIFICATION')
-    const older = extractReleaseNotes({ version: '0.1.0-beta.1', english: en, chinese: zh })
-    expect(older.notes).toContain('Repeated remediation while the verdict is `revise`')
-    expect(older.notes).toContain('第八次验收仍为 `revise`')
-    expect(older.notes).not.toContain('NEEDS_CLARIFICATION')
+    expect(previous.notes).toContain('Independent verification returns to a fresh')
+    expect(previous.notes).toContain('独立验收恢复为全新的独立进程内子 Agent')
+    const older = extractReleaseNotes({ version: '0.1.0-beta.2', english: en, chinese: zh })
+    expect(older.notes).toContain('single tool-less direct model request')
+    expect(older.notes).toContain('一次无工具的直接模型请求')
+    expect(older.notes).toContain('NEEDS_CLARIFICATION')
+    const oldest = extractReleaseNotes({ version: '0.1.0-beta.1', english: en, chinese: zh })
+    expect(oldest.notes).toContain('Repeated remediation while the verdict is `revise`')
+    expect(oldest.notes).toContain('第八次验收仍为 `revise`')
+    expect(oldest.notes).not.toContain('NEEDS_CLARIFICATION')
   })
 
   it('matches the checked-in final release body byte-for-byte', async () => {
@@ -619,13 +630,11 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     const bullets = (body: string) => body.split('\n').filter((line) => line.startsWith('- ')).length
     const subheadings = (body: string) => body.split('\n').filter((line) => line.startsWith('### ')).length
-    expect(bullets(result.english)).toBe(6)
+    expect(bullets(result.english)).toBe(2)
     expect(bullets(result.chinese)).toBe(bullets(result.english))
     expect(subheadings(result.chinese)).toBe(subheadings(result.english))
-    expect(subheadings(result.english)).toBe(2)
+    expect(subheadings(result.english)).toBe(1)
     expect(result.english).toContain('### Changed')
     expect(result.chinese).toContain('### 变更')
-    expect(result.english).toContain('### Fixed')
-    expect(result.chinese).toContain('### 修复')
   })
 })

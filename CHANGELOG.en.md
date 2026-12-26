@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 No unreleased changes.
 
+## [0.1.0-beta.4] - 2026-12-27
+
+### Changed
+
+- Fixed the “Installed but not running” troubleshooting row in Usage: it no longer requires the nonexistent shared `llm` service and now checks the session model route, `subagents` service, `spawn` provider, and `enabled`; added bilingual documentation contract assertions to prevent regression.
+- Mermaid CLI is no longer a default development dependency: `@mermaid-js/mermaid-cli` is removed from `devDependencies`, and `docs:render` fetches `pnpm dlx @mermaid-js/mermaid-cli@11.17.1` on demand when no local CLI exists. After a fresh `pnpm install --frozen-lockfile`, `node_modules` drops from about 583.7 MB / 34,219 files to about 197.7 MB / 4,260 files, with full verification still passing.
+
 ## [0.1.0-beta.3] - 2026-12-27
 
 ### Changed

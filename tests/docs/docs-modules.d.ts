@@ -43,6 +43,7 @@ declare module '*/render-diagrams.mjs' {
   export const README_FILES: string[]
   export const DIAGRAMS_PER_README: number
   export const MERMAID_CLI_RELATIVE_PATH: string
+  export const MERMAID_CLI_PACKAGE: string
   export const MIN_PNG_BYTES: number
   export interface DiagramJob {
     readmeFile: string

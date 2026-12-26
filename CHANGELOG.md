@@ -10,6 +10,13 @@
 
 暂无未发布变更。
 
+## [0.1.0-beta.4] - 2026-12-27
+
+### 变更
+
+- 修正使用指南“显示已安装但不运行”的排障项：移除当前版本不存在的必需共享 `llm` 服务要求，改为检查会话模型路由、`subagents` 服务、`spawn` provider 及 `enabled`；新增中英文文档契约断言防止回归。
+- Mermaid CLI 不再作为默认开发依赖：从 `devDependencies` 移除 `@mermaid-js/mermaid-cli`；`docs:render` 在本地没有 CLI 时通过 `pnpm dlx @mermaid-js/mermaid-cli@11.17.1` 按需拉取。全新 `pnpm install --frozen-lockfile` 后 `node_modules` 从约 583.7 MB / 34,219 文件降至约 197.7 MB / 4,260 文件，完整验证仍通过。
+
 ## [0.1.0-beta.3] - 2026-12-27
 
 ### 变更

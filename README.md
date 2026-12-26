@@ -24,20 +24,20 @@ FortisLoop 可以把缺少的证据反馈给**同一个主 Agent**，让它先�
 
 ## 安装方式
 
-当前 GitHub 预发布版是 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.2` 使用共享 `llm` 的直接请求和不同的验收/反馈预算；更早的 `v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
+当前 GitHub 预发布版是 [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.3` 使用相同的独立子 Agent 机制并修正了排障文档与默认开发依赖；更早的 `v0.1.0-beta.2` 使用共享 `llm` 的直接请求和旧预算；`v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
 
 ### 安装 GitHub 预发布版
 
-从 [v0.1.0-beta.3 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) 将以下两个文件下载到同一目录：
+从 [v0.1.0-beta.4 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) 将以下两个文件下载到同一目录：
 
-- `dsh-fortisloop-0.1.0-beta.3.tgz`
-- `dsh-fortisloop-0.1.0-beta.3.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.4.tgz`
+- `dsh-fortisloop-0.1.0-beta.4.tgz.sha256`
 
 在 PowerShell 中计算下载包的 SHA-256 并查看随附校验值：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.3.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.3.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.4.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.4.tgz.sha256
 ```
 
 将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。发布页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
@@ -46,14 +46,14 @@ Get-Content .\dsh-fortisloop-0.1.0-beta.3.tgz.sha256
 - **命令行**：在压缩包所在目录运行以下命令。把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz`，先确认所用 CLI 版本兼容。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.4.tgz`，先确认所用 CLI 版本兼容。
 
 ### 从源码构建
 
-需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.3` 的源码并构建：
+需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.4` 的源码并构建：
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git

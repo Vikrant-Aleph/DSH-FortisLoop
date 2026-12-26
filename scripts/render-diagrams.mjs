@@ -3,8 +3,9 @@
  * Render every Mermaid block in the two READMEs and prove the PNG output is real.
  *
  * Default: read README.md (Chinese default) and README.en.md (English), expect exactly two mermaid blocks
- * in each (four total), render each with @mermaid-js/mermaid-cli in a headless
- * Chrome/Edge, validate the PNG signature/IHDR/IEND and delete the temp files.
+ * in each (four total), render each with Mermaid CLI in a headless Chrome/Edge,
+ * validate the PNG signature/IHDR/IEND and delete the temp files. The CLI is
+ * fetched on demand with `pnpm dlx` unless a local installation is present.
  * `--out-dir <dir>` keeps copies of the rendered PNGs (for example docs/previews,
  * which is git-ignored) after validation.
  */
@@ -19,6 +20,7 @@ import { parseArgs } from 'node:util'
 export const README_FILES = ['README.md', 'README.en.md']
 export const DIAGRAMS_PER_README = 2
 export const MERMAID_CLI_RELATIVE_PATH = 'node_modules/@mermaid-js/mermaid-cli/src/cli.js'
+export const MERMAID_CLI_PACKAGE = '@mermaid-js/mermaid-cli@11.17.1'
 export const MIN_PNG_BYTES = 1024
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
@@ -210,13 +212,21 @@ export function renderReadmeDiagrams({
   env = process.env,
   platform = process.platform,
   exists = fs.existsSync,
+  pnpmCli: pnpmCliOption,
   log = (message) => process.stdout.write(`${message}\n`),
   spawn = spawnSync,
 } = {}) {
   const browserPath = detectBrowserExecutable({ env, platform, exists })
   const cliPath = path.join(root, MERMAID_CLI_RELATIVE_PATH)
-  if (!exists(cliPath))
-    throw new Error(`mermaid-cli entry not found at ${cliPath}; run pnpm install --frozen-lockfile`)
+  const pnpmCliCandidate = pnpmCliOption ?? env.npm_execpath
+  const pnpmCli = typeof pnpmCliCandidate === 'string' ? pnpmCliCandidate.trim() : ''
+  const localCli = exists(cliPath)
+  if (!localCli && pnpmCli.length === 0) {
+    throw new Error(
+      'mermaid-cli is not installed locally and npm_execpath is unavailable; run `pnpm docs:render` (it fetches the pinned Mermaid CLI with pnpm dlx)',
+    )
+  }
+  const cliArgs = localCli ? [cliPath] : [pnpmCli, 'dlx', MERMAID_CLI_PACKAGE]
   const jobs = readDiagramJobs(root)
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-diagrams-'))
   const targetDir =
@@ -239,7 +249,7 @@ export function renderReadmeDiagrams({
       )
       const result = spawn(
         process.execPath,
-        [cliPath, '-i', sourcePath, '-o', outputPath, '-p', configPath, '-b', 'white', '-s', '2'],
+        [...cliArgs, '-i', sourcePath, '-o', outputPath, '-p', configPath, '-b', 'white', '-s', '2'],
         {
           cwd: root,
           env: { ...env, PUPPETEER_SKIP_DOWNLOAD: 'true' },
@@ -291,9 +301,11 @@ function printHelp() {
     [
       'Usage: node scripts/render-diagrams.mjs [--out-dir <dir>]',
       '',
-      'Renders the two Mermaid blocks in README.md (Chinese) and README.en.md (English) with mermaid-cli,',
+      'Renders the two Mermaid blocks in README.md (Chinese) and README.en.md (English) with Mermaid CLI,',
       'validates each PNG, and removes the OS temp directory. --out-dir keeps the four',
       'validated previews in that directory (docs/previews is git-ignored).',
+      'Run via `pnpm docs:render`: the CLI is fetched on demand with `pnpm dlx` unless installed locally,',
+      'so the first run needs network access. Direct `node` invocation requires npm_execpath or a local CLI.',
       'Set PUPPETEER_EXECUTABLE_PATH to choose a Chrome/Edge executable explicitly.',
       '',
     ].join('\n'),

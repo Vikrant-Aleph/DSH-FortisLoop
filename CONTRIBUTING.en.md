@@ -4,7 +4,7 @@ English | [Chinese](CONTRIBUTING.md)
 
 ## Quick start
 
-From the [DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop) repository root, use Node.js `24.22.3` and pnpm `11.28.5`. The full check also needs `npm`, `tar`, and Chrome or Edge.
+From the [DSH-FortisLoop](https://github.com/Vikrant-Aleph/DSH-FortisLoop) repository root, use Node.js `24.22.3` and pnpm `11.28.5`. The full check also needs `npm`, `tar`, Chrome or Edge, and network access on the first Mermaid render (`pnpm docs:render` fetches the pinned Mermaid CLI on demand).
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -15,7 +15,7 @@ pnpm verify
 
 ### Dependencies and disk footprint
 
-The release tarball ships built `dist/`, the client, docs, and the single runtime dependency `@deepseek-ai/schemastery`; it does not contain `node_modules`. Most local `node_modules` size comes from development and verification tools: the platform Biome binary, the Mermaid CLI/render stack and its optional layout engines, TypeScript/Vitest, and bundling dependencies. `pnpm verify` and `pnpm docs:render` need the full development dependencies; do not delete them to shrink the folder. To run from an existing build or reclaim disk temporarily, `pnpm install --prod --frozen-lockfile` installs production dependencies only; run `pnpm install --frozen-lockfile` again before development or verification.
+The release tarball ships built `dist/`, the client, docs, and the single runtime dependency `@deepseek-ai/schemastery`; it does not contain `node_modules`. Default development dependencies no longer include the Mermaid CLI/render stack used only by `docs:render` (ELK, ZenUML, Canvas, and related packages once took roughly 386 MB). A fresh `pnpm install --frozen-lockfile` therefore reduces `node_modules` from about 583.7 MB / 34,219 files to about 197.7 MB / 4,260 files. `docs:render` still works directly: it uses a local CLI when present, otherwise fetches `@mermaid-js/mermaid-cli@11.17.1` through `pnpm dlx` into pnpm's cache outside the project; you can explicitly `pnpm add -D @mermaid-js/mermaid-cli@11.17.1` for offline rendering, at the cost of restoring that development footprint. To run from an existing build or reclaim disk temporarily, `pnpm install --prod --frozen-lockfile` installs production dependencies only; run `pnpm install --frozen-lockfile` again before development or verification.
 
 ## Development setup
 
@@ -103,9 +103,9 @@ Neither ordinary commits nor version bumps publish a release. `.github/workflows
 
 Both workflows use `ubuntu-latest`, the toolchain above, and a frozen lockfile. They run formatting, lint, type checks, build, coverage, docs tests, host tests, pack checks, and rendering in that order. They call individual scripts and omit the final `pnpm eval:offline:check` step of local `pnpm verify`.
 
-### Release runbook (example: v0.1.0-beta.3)
+### Release runbook (example: v0.1.0-beta.4)
 
-[DSH-FortisLoop v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) is the GitHub prerelease dated 2026-12-27 and requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`; verification runs through an independent `spawn` subagent inheriting tools and run permissions, with up to 8 reviews and 7 feedback messages per turn. Its assets are `dsh-fortisloop-0.1.0-beta.3.tgz` and `dsh-fortisloop-0.1.0-beta.3.tgz.sha256`. The previous [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) (2026-12-27) used a shared-`llm` direct request and old budget; [v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) (2026-12-26) supports only DSH `0.3.0-rc.5`. A release-page checksum applies only to its original asset. **Never reuse or move a published tag.**
+[DSH-FortisLoop v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) is the GitHub prerelease dated 2026-12-27 and requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`; verification runs through an independent `spawn` subagent inheriting tools and run permissions, with up to 8 reviews and 7 feedback messages per turn. Its assets are `dsh-fortisloop-0.1.0-beta.4.tgz` and `dsh-fortisloop-0.1.0-beta.4.tgz.sha256`. The previous [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) (2026-12-27) uses the same independent subagent mechanism and fixed the troubleshooting docs and on-demand Mermaid CLI; the earlier [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) (2026-12-27) used a shared-`llm` direct request and old budget; [v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) (2026-12-26) supports only DSH `0.3.0-rc.5`. A release-page checksum applies only to its original asset. **Never reuse or move a published tag.**
 
 1. Choose a new full SemVer `X.Y.Z`, optionally with a prerelease suffix but no build metadata. Set the version in `package.json` and prefix it with `v` for the tag. Update current-version references in both languages, validators, host tarball assertions, and release fixtures. Preserve historical records. If dependency metadata changes, refresh the lockfile with `pnpm install --lockfile-only`.
 2. Move the entries being shipped from `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md` and `CHANGELOG.en.md`. Keep the unreleased heading undated. The parser also accepts `## [X.Y.Z]`, so manually check the actual release date and content in both languages. Both files must have the same set of labels, no duplicates, and a nonempty body for every version.

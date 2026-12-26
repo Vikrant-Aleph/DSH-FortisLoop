@@ -164,7 +164,8 @@ describe('Mermaid renderer helpers', () => {
         outDir: outputDir,
         env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: fakeBrowser },
         platform: 'win32',
-        exists: (candidate: string) => candidate === fakeBrowser || fs.existsSync(candidate),
+        exists: (candidate: string) => candidate === fakeBrowser,
+        pnpmCli: 'C:/fake/pnpm.mjs',
         spawn: fakeSpawn,
         log: (message: string) => {
           logs.push(message)
@@ -192,6 +193,7 @@ describe('Mermaid renderer helpers', () => {
         'zh-figure-2.png',
       ])
       expect(calls[0]).toEqual(expect.arrayContaining(['-i', '-o', '-p', '-b', 'white', '-s', '2']))
+      expect(calls[0]?.slice(0, 3)).toEqual(['C:/fake/pnpm.mjs', 'dlx', '@mermaid-js/mermaid-cli@11.17.1'])
       expect(calls[0]?.some((argument) => argument.endsWith('puppeteer-config.json'))).toBe(true)
       expect(logs).toHaveLength(4)
       expect(logs[0]).toContain('README.md figure 1')
@@ -208,6 +210,7 @@ describe('Mermaid renderer helpers', () => {
       env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: fakeBrowser },
       platform: 'win32',
       exists,
+      pnpmCli: 'C:/fake/pnpm.mjs',
     }
     expect(() =>
       renderReadmeDiagrams({
@@ -229,6 +232,7 @@ describe('Mermaid renderer helpers', () => {
         env: {},
         platform: 'linux',
         exists: () => false,
+        pnpmCli: 'C:/fake/pnpm.mjs',
         spawn: () => ({ status: 0, stdout: '', stderr: '' }),
         log: () => {},
       }),
