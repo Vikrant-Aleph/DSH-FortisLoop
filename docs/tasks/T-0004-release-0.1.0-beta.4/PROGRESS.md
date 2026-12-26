@@ -5,4 +5,7 @@
 - 清理与测试资产：更新 `scripts/render-diagrams.mjs`、`tests/docs/render-diagrams.test.ts` 的按需调用断言与 `tests/docs/docs-modules.d.ts`；`CONTRIBUTING.md`/`.en.md` 将依赖体积说明改为实际结果并注明首次渲染需要网络。
 - 版本：`package.json` -> `0.1.0-beta.4`；双语 CHANGELOG 新增 beta.4 小节（文档修正、Mermaid CLI 按需化），保留 beta.3/beta.2/beta.1 历史；README、usage、architecture、DETAIL、CONTRIBUTING 与校验器当前版本同步为 beta.4；生成 `tests/release/fixtures/v0.1.0-beta.4-release-notes.md`，beta.3 fixture 保留为上一版快照；文档/发布契约测试已同步。
 - 本地完整验证：`pnpm verify` 退出 0；覆盖率/发布套件 449 项、文档契约 21 项、真实 DSH Host 8 项通过；覆盖率 97.66% statements / 93.61% branches / 98.43% functions / 99.29% lines；`docs:render` 通过（4/4，使用按需 Mermaid CLI）；打包检查 `dsh-fortisloop-0.1.0-beta.4.tgz` 39 个文件；`release:verify`、`git diff --check` 通过。`node_modules` 在完整验证后为约 197.7 MB / 4,260 文件（初始量测 583.7 MB / 34,219 文件）。
-- 状况：beta.4 候选已通过本地验证，准备提交、打标签、推送并跟踪远端发布。
+- 发布提交：`ecf61aa7656edd8b4c1ecfbcfe44671f131b8987`（`chore(release): v0.1.0-beta.4`）；附注标签 `v0.1.0-beta.4`，标签对象 `9510b357ffb747a14c5ef8ef39d5dbcb4a72ee82`，解引用指向同一提交。已推送 `origin/main` 与标签，未修改或移动 `v0.1.0-beta.3` 及其资产。
+- 远端关联工作流：CI（Verify）`52005067932`：completed / success（21 个步骤成功）；Release（Publish GitHub Release）`52005073967`：completed / success（24 个步骤成功）。
+- 远端 Release：`DSH-FortisLoop v0.1.0-beta.4`，`draft: false`、`prerelease: true`，id `498834971`，发布时间 `2026-12-26T20:36:09Z`（新加坡时间 `2026-12-27 04:36:09`）。附件 `dsh-fortisloop-0.1.0-beta.4.tgz`（164,182 字节）SHA-256 `38d79d04e5bfd3d124bf044478c30a67ca36c5a5716f8a1c5c64ef8bcc92fa82`，与随附 `.sha256` 和 API digest 一致；下载正文与本地预览一致（1,122 字符）。
+- 发布结果已记录在[实施报告](IMPLEMENTATION-004.md)；该报告与更新后的 PROGRESS 作为后续 `main` 文档提交交付，不移动 beta.4 标签、不更改远端 Release。
