@@ -6,7 +6,7 @@
 
 这组评测回答一个具体问题：给定相同的对话和工具记录，旧策略模拟和当前核心分别会放行、要求补证，还是请用户做决定？全部 11 个任务都是合成样本，不连接模型提供方，不需要密钥。
 
-以 `missing-test-then-fixed` 为例，两组都经历两次请求、一次反馈后通过。换成 `persistent-test-failure`，两组都没有通过，但旧策略用尽 8 次请求，当前实现用 2 次就结束。读结果时要同时看**最后的结论**和**得到结论的代价**。
+以 `missing-test-then-fixed` 为例，两组都经历两次请求、一次反馈后通过。换成 `persistent-test-failure`，旧策略用尽 8 次请求和 7 条反馈后判为 `not-passed`；当前核心同样用尽 8 次验收和 7 条反馈，保留更具体的 `incomplete` 结论。对照脚本把当前核心驱动到真实终止状态；读结果时要同时看**最后的结论**、**得到的证据质量**和**花费的请求数**。 本次快照中当前核心的请求/反馈总数为 33/23，高于旧策略的 26/15；它继续补证并减少了错误放行与拒绝，这不是线上费用对比。
 
 ## <a id="reproduce"></a>运行与更新快照
 
@@ -37,9 +37,9 @@ node --input-type=module -e "import { runOfflineEvaluation, assertOfflineEvaluat
 | --- | --- | --- |
 | 输入 | 需求只取当前轮 `source=user` 文本，工具等记录仍借用当前快照逻辑。 | `buildEvidenceSnapshot` 选取任务范围，`buildVerifierUserMessage` 构造模型可见文本。 |
 | 判断 | `legacyJudge` 模拟 `pass`、`revise`、`blocked`，不区分澄清，也不单独处理用户授权选择。 | `newJudge` 读取序列化输入并返回脚本化响应。`runVerification` 解析五字段结果，再应用测试证据规则。 |
-| 循环 | 脚本模拟最多 8 次验收、7 条反馈。 | `FortisLoopController` 处理首次验收、一次自动修复反馈与复验，以及等待澄清。 |
+| 循环 | 脚本模拟最多 8 次验收、7 条反馈。 | `FortisLoopController` 在同一次轮次内最多进行 8 次验收、发送 7 条自动修复反馈，直到通过、其他终态或预算耗尽；澄清等待另按控制器规则处理。 |
 
-这不是两版已发布插件的对跑。两组判断规则也不同，无法把差异单独归因于某条提示词。脚本不运行真实主 Agent，不实际执行样本中的命令，也没有提供宿主的文件读取器。需要验证打包后的插件与 DSH 的交互时，运行[宿主测试](../../CONTRIBUTING.md#tests-and-checks)。
+这不是两版已发布插件的对跑。两组判断规则也不同，无法把差异单独归因于某条提示词。`after` 在当前核心中调用的是 `runVerification` 直接流协议路径，不是 Host 的独立子 Agent 启动路径；脚本不运行真实主 Agent，不实际执行样本中的命令，也没有提供宿主的文件读取器。测试子 Agent 工具/权限、打包入口与 DSH 的集成请运行[宿主测试](../../CONTRIBUTING.md#tests-and-checks)。
 
 ## 如何读结果
 

@@ -530,7 +530,7 @@ export function computeTestGate(records: readonly EvidenceRecord[], required: bo
 }
 
 const ANSWER_TASK_PATTERN =
-  /(翻译|译成|译文|润色|改写|重写|校对|proofread|rewrite|polish|写作|撰写|文章|故事|诗歌|作文|论文|邮件|小说|文案|写[^，,。！？!?；;\n]{0,18}(?:诗|词|故事|文章|作文|邮件|信|文案|小说|报告|演讲稿|散文|短文|歌词|对联|口号|标题|句子|祝福|通知)|总结|摘要|概括|解释|说明|分析|回答|答复|如何|怎么|怎样|\btranslate\b|\btranslation\b|\bhow\b|\bwhy\b|\b(?:write|compose|draft)\s+(?:a|an|the)?\s*(?:poem|story|essay|email|letter|article|post|summary|report|speech|song|haiku|paragraph|caption|tweet)\b|\b(?:explain|describe|summari[sz]e|answer|reply|analy[sz]e)\b)/i
+  /(翻译|译成|译文|润色|改写|重写|校对|proofread|rewrite|polish|写作|撰写|文章|故事|诗歌|作文|论文|邮件|小说|文案|写[^，,。！？!?；;\n]{0,18}(?:诗|词|故事|文章|作文|邮件|信|文案|小说|报告|演讲稿|散文|短文|歌词|对联|口号|标题|句子|祝福|通知)|总结|摘要|概括|解释|说明|分析|回答|答复|如何|怎么|怎样|为什么|为何|哪里|哪儿|哪个|哪些|什么|是否|\btranslate\b|\btranslation\b|\bhow\b|\bwhy\b|\bwhere\b|\bwhat\b|\bwhich\b|\bwho\b|\bwhen\b|\b(?:write|compose|draft)\s+(?:a|an|the)?\s*(?:poem|story|essay|email|letter|article|post|summary|report|speech|song|haiku|paragraph|caption|tweet)\b|\b(?:explain|describe|summari[sz]e|answer|reply|analy[sz]e)\b)/i
 const EXECUTION_TASK_PATTERN =
   /(修复|修好|修改代码|改代码|实现|重构|调试|添加|删除|移除|安装|部署|运行测试|跑测试|导出|上传|保存|创建|写入|修改文件|编辑文件|\bfix\b|\bdebug\b|\bimplement\b|\brefactor\b|\bmodify\b|\bchange\b|\bedit\b|\badd\b|\bremove\b|\bdelete\b|\binstall\b|\bdeploy\b|\bexport\b|\bupload\b|\bcreate\b|\btests?\b)/i
 const MAX_REQUIREMENTS = 24

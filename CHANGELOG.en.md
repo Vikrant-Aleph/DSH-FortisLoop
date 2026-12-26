@@ -10,6 +10,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 No unreleased changes.
 
+## [0.1.0-beta.3] - 2026-12-27
+
+### Changed
+
+- Independent verification returns to a fresh, independent in-process subagent: it is started through the optional `subagents` service and its `spawn` provider, has its own context and inherits the main Agent's tools and run permissions for read-only inspection and non-mutating checks under the verifier prompt, and does not replay main-Agent history. Each turn again allows up to 8 reviews and 7 automatic remediation messages; after the eighth review it does not auto-continue. The current workspace host suite passes 8/8 (including a real-subagent tool probe).
+- Synchronized and reorganized the bilingual README, usage, architecture, contributing guide, and offline evaluation documentation: added a 30-second data flow, glossary, common change recipes, dependency-footprint notes, prompt-cache layout, and security boundaries; clarified that `review.ts` is the legacy direct-stream path only. The offline probe now drives the current core to its real 8/7 terminal state and refreshes its results.
+
+### Fixed
+
+- Verification requests now impose no plugin-side output limit: no fixed `maxTokens` is sent and responses are no longer truncated at 32,000 characters; DSH/provider model default call limits apply. A provider-observed `max-tokens` finish is still reported as `truncated-output`; other failed endings are `request-failed`. Verification has no plugin-imposed timeout or deadline.
+- FortisLoop status rows support expandable child rows like DSH inline activity summaries: they show the verifier subagent's real reasoning (Thinking) and tool activities (such as Read or commands), with redacted, bounded summaries and input/output details, expanded row by row and never logged. Main-Agent repair steps are not collected; they remain in DSH's native process summary.
+- Fixed recognition of pure question-style answer tasks: when a user question uses English or Chinese question forms expressing `why`, `where`, `what`, `which`, `who`, `when`, or whether, and contains no actual execution instruction, the final answer text is now passed to independent verification as `deliverable`; mixed requests with real fix/implement actions remain execution tasks.
+- FortisLoop status-row activity child rows now use DSH native icon components loaded through `dsh.client.external` (`@deepseek-ai/dsh-client-ui-primitives/client`): thinking uses `IconThinkOutlineRegular`, other kinds follow the native process-summary mapping, and expansion uses the native Chevron components; custom inline SVG icons are removed.
+
 ## [0.1.0-beta.2] - 2026-12-27
 
 ### Changed

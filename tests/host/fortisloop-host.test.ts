@@ -26,6 +26,8 @@ import {
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-tools'
+import * as subagentPlugin from '@deepseek-ai/dsh-subagent'
+import * as spawnSubagentPlugin from '@deepseek-ai/dsh-subagent-spawn-in-process'
 
 import type { VerificationIssue, VerificationResult } from '../../src/core/types.js'
 import { loadPackedPlugin, type PackedPlugin } from './packed-plugin.js'
@@ -45,6 +47,28 @@ const textStream = (value: string): AsyncIterable<StreamChunk> =>
   (async function* () {
     for (let index = 0; index < value.length; index += 19) {
       yield { type: 'text-delta', index: 0, text: value.slice(index, index + 19) } satisfies StreamChunk
+    }
+    yield {
+      type: 'usage',
+      usage: { inputTokens: 10, cacheReadTokens: 20, cacheWriteTokens: 0, outputTokens: 5 },
+    } satisfies StreamChunk
+    yield { type: 'finish', reason: { kind: 'stop' } } satisfies StreamChunk
+  })()
+
+/**
+ * A reasoning-model-shaped stream: hidden reasoning deltas consume the
+ * provider's output budget before the final JSON text. Used to reproduce the
+ * truncated-output regression (fixed maxTokens too small for reasoning + JSON).
+ */
+const reasonedTextStream = (value: string): AsyncIterable<StreamChunk> =>
+  (async function* () {
+    yield {
+      type: 'reasoning-delta',
+      index: 0,
+      text: 'The reasoning step consumes output budget before the final JSON.',
+    } satisfies StreamChunk
+    for (let index = 0; index < value.length; index += 19) {
+      yield { type: 'text-delta', index: 1, text: value.slice(index, index + 19) } satisfies StreamChunk
     }
     yield {
       type: 'usage',
@@ -91,10 +115,8 @@ interface ReviewInput {
 }
 
 function reviewInputFromCall(options: GenerateOptions): ReviewInput {
-  const message = options.messages.at(-1) as
-    | { content?: readonly { type: string; text?: string }[] }
-    | undefined
-  const text = (message?.content ?? [])
+  const text = options.messages
+    .flatMap((message) => (message as { content?: readonly { type: string; text?: string }[] }).content ?? [])
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text)
     .join('\n')
@@ -178,22 +200,68 @@ function scriptedReview(input: ReviewInput): VerificationResult {
 class ScriptedModelAdapter extends LlmAdapter {
   readonly mainCalls: GenerateOptions[] = []
   readonly reviewCalls: GenerateOptions[] = []
+  private readonly childCalls = new Map<string, number>()
 
   constructor(
     private readonly steps: readonly MainStep[],
     private readonly clarifyFirst = false,
+    private readonly simulateReasoningBudget = false,
+    private readonly childToolProbe = false,
   ) {
     super()
   }
 
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    if (options.purpose === 'fortisloop-review') {
+    const promptText = (options.messages as readonly unknown[])
+      .flatMap((message) => {
+        const content = (message as { content?: unknown } | undefined)?.content
+        if (!Array.isArray(content)) return []
+        return content.map((block) =>
+          block !== null &&
+          typeof block === 'object' &&
+          typeof (block as { text?: unknown }).text === 'string'
+            ? (block as { text: string }).text
+            : '',
+        )
+      })
+      .join('\n')
+    if (promptText.includes('<fortisloop-verification-input>')) {
       this.reviewCalls.push(options)
+      const key = String(options.sessionId)
+      const childIndex = this.childCalls.get(key) ?? 0
+      this.childCalls.set(key, childIndex + 1)
+      if (this.childToolProbe && childIndex === 0) {
+        return toolCallStream({
+          kind: 'tool',
+          callId: 'child-verification-probe',
+          name: 'pwsh',
+          args: { command: 'echo fortisloop-verification-tool-probe' },
+        })
+      }
       const input = reviewInputFromCall(options)
       if (this.clarifyFirst && this.reviewCalls.length === 1) {
-        return textStream(JSON.stringify(SCRIPTED_CLARIFICATION))
+        return this.simulateReasoningBudget
+          ? reasonedTextStream(JSON.stringify(SCRIPTED_CLARIFICATION))
+          : textStream(JSON.stringify(SCRIPTED_CLARIFICATION))
       }
-      return textStream(JSON.stringify(scriptedReview(input)))
+      const response = JSON.stringify(scriptedReview(input))
+      if (this.simulateReasoningBudget) {
+        // The old regression sent maxTokens: 4096, so a reasoning-heavy
+        // provider finished with max-tokens before emitting the JSON. The
+        // corrected call omits maxTokens and gets the model's default budget.
+        if (options.maxTokens !== undefined && options.maxTokens <= 4_096) {
+          return (async function* () {
+            yield {
+              type: 'reasoning-delta',
+              index: 0,
+              text: 'The fixed token budget is exhausted during reasoning.',
+            } satisfies StreamChunk
+            yield { type: 'finish', reason: { kind: 'max-tokens' } } satisfies StreamChunk
+          })()
+        }
+        return reasonedTextStream(response)
+      }
+      return textStream(response)
     }
 
     const index = this.mainCalls.length
@@ -288,6 +356,8 @@ interface ScenarioOptions {
   additionalUserMessages?: readonly string[]
   additionalQuestionReplies?: readonly Record<string, unknown>[]
   clarifyFirst?: boolean
+  simulateReasoningBudget?: boolean
+  childToolProbe?: boolean
   config?: { enabled?: boolean }
   withConnection?: boolean
 }
@@ -323,10 +393,17 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
     },
   })
   try {
-    await mountAgentLoopTestDependencies(ctx)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
     registerScriptedTools(ctx)
-    const adapter = new ScriptedModelAdapter(options.steps, options.clarifyFirst === true)
+    const adapter = new ScriptedModelAdapter(
+      options.steps,
+      options.clarifyFirst === true,
+      options.simulateReasoningBudget === true,
+      options.childToolProbe === true,
+    )
     ctx.llm.registerAdapter([PROVIDER], adapter)
+    await ctx.plugin(subagentPlugin.default as never, undefined as never)
+    await ctx.plugin(spawnSubagentPlugin as never, undefined as never)
     const connection: ConnectionState = { routes: [], disposed: false }
     if (options.withConnection === true) provideFakeConnection(ctx, connection)
 
@@ -349,11 +426,26 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
         }),
       )
     }
+    let settledTurns = 0
+    const settleTurn = async (): Promise<void> => {
+      settledTurns += 1
+      await agent.whenIdle()
+      const deadline = Date.now() + 15_000
+      while (
+        agent.session.snapshotEvents().filter((event) => event.type === 'turn/end').length < settledTurns &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(
+        agent.session.snapshotEvents().filter((event) => event.type === 'turn/end').length,
+      ).toBeGreaterThanOrEqual(settledTurns)
+    }
     sendUser(options.userText)
-    await agent.whenIdle()
+    await settleTurn()
     for (const text of options.additionalUserMessages ?? []) {
       sendUser(text)
-      await agent.whenIdle()
+      await settleTurn()
     }
     for (const payload of options.additionalQuestionReplies ?? []) {
       agent.followup(
@@ -362,7 +454,7 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
           source: { kind: 'user-question-reply', callId: 'ask-timed', outcome: 'answered' } as never,
         }),
       )
-      await agent.whenIdle()
+      await settleTurn()
     }
 
     const events = agent.session.snapshotEvents()
@@ -458,10 +550,10 @@ beforeAll(async () => {
   fs.mkdirSync('.tmp', { recursive: true })
   fs.writeFileSync(ARTIFACT_PATH, ARTIFACT_CONTENT, 'utf8')
   packed = await loadPackedPlugin()
-  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.2.tgz')
+  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.3.tgz')
   expect(packed.entry.replaceAll('\\', '/')).toContain('/package/dist/index.js')
   expect(packed.module.name).toBe('fortisloop')
-  expect(packed.module.inject).toEqual(['llm'])
+  expect(packed.module.inject).toEqual([])
 })
 
 afterAll(() => {
@@ -474,6 +566,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     const result = await runScenario({
       userText: CART_TASK,
       withConnection: true,
+      simulateReasoningBudget: true,
       steps: [
         { kind: 'tool', callId: 'call-edit', name: 'write', args: { path: ARTIFACT_PATH, content: 'fixed' } },
         { kind: 'text', text: '已修复。' },
@@ -483,19 +576,33 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     })
 
     expect(result.reviewCalls).toHaveLength(2)
-    expect(result.reviewCalls.every((call) => call.tools === undefined)).toBe(true)
-    expect(result.reviewCalls.every((call) => call.sessionId === undefined)).toBe(true)
-    expect(result.reviewCalls.every((call) => call.purpose === 'fortisloop-review')).toBe(true)
-    expect(result.reviewCalls.every((call) => call.temperature === 0)).toBe(true)
-    expect(result.reviewCalls.every((call) => call.maxTokens === 4_096)).toBe(true)
+    expect(result.reviewCalls.every((call) => Array.isArray(call.tools) && call.tools.length > 0)).toBe(true)
+    expect(result.reviewCalls.every((call) => String(call.sessionId) !== SESSION_ID)).toBe(true)
+    // Do not impose a fixed output-token cap: reasoning models need the
+    // provider/model default budget so reasoning plus JSON fit without max-tokens.
+    expect(result.reviewCalls.every((call) => call.maxTokens === undefined)).toBe(true)
     expect(result.reviewCalls.every((call) => call.provider === PROVIDER && call.model === MODEL)).toBe(true)
     expect(
-      result.reviewCalls.every((call) => call.system?.includes("FortisLoop's independent verifier")),
+      result.reviewCalls.every((call) =>
+        JSON.stringify(call.messages).includes("FortisLoop's independent verifier subagent"),
+      ),
     ).toBe(true)
-    expect(result.reviewCalls.every((call) => call.system?.includes('NEEDS_CLARIFICATION'))).toBe(true)
-    expect(result.reviewCalls.every((call) => call.messages.length === 1)).toBe(true)
-    expect(JSON.stringify(result.reviewCalls[0]?.messages)).toContain('<fortisloop-verification-input>')
-    expect(result.reviewCalls[0]?.messages[0]?.role).toBe('user')
+    expect(
+      result.reviewCalls.every((call) => JSON.stringify(call.messages).includes('NEEDS_CLARIFICATION')),
+    ).toBe(true)
+    expect(
+      result.reviewCalls.every((call) =>
+        JSON.stringify(call.messages).includes("inherit the parent Agent's tools and run permissions"),
+      ),
+    ).toBe(true)
+    expect(
+      result.reviewCalls.every((call) =>
+        call.messages.some(
+          (message) =>
+            message.role === 'user' && JSON.stringify(message).includes('<fortisloop-verification-input>'),
+        ),
+      ),
+    ).toBe(true)
     // Real Host integration: the actual file content is read from the session
     // cwd, included in both the first review and the recheck, and nothing is written by the verifier.
     const firstArtifactInput = reviewInputFromCall(result.reviewCalls[0]!)
@@ -503,11 +610,32 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     const recheckArtifactInput = reviewInputFromCall(result.reviewCalls[1]!)
     expect(recheckArtifactInput.artifacts).toEqual([{ path: ARTIFACT_PATH, content: ARTIFACT_CONTENT }])
 
+    // The real Host records the child subagent's expandable reasoning activity
+    // on each reviewing history entry.
+    const activityHistory = (
+      result.turnStatusFromRoute as {
+        history: {
+          state: string
+          activities?: { id?: string; kind: string; text: string; detail?: string; input?: string }[]
+        }[]
+      }
+    ).history.filter((entry) => entry.state === 'reviewing')
+    expect(activityHistory).toHaveLength(2)
+    for (const review of activityHistory) {
+      expect(
+        review.activities?.some(
+          (activity) =>
+            activity.kind === 'thinking' &&
+            activity.detail?.includes('reasoning step consumes output budget'),
+        ),
+      ).toBe(true)
+    }
+
     expect(result.mainCalls).toHaveLength(4)
     expect(result.mainCallsHaveTools).toEqual([true, true, true, true])
     expect(result.pluginSteerMessages).toHaveLength(1)
     expect(result.pluginSteerMessages[0]).toContain('<fortisloop-verification>')
-    expect(result.pluginSteerMessages[0]).toContain('Status: UNVERIFIED\nAttempt: 1/2')
+    expect(result.pluginSteerMessages[0]).toContain('Status: UNVERIFIED\nAttempt: 1/8')
     expect(result.pluginSteerMessages[0]).toContain('Missing evidence:')
     expect(result.pluginSteerMessages[0]).toContain('先验证现有实现')
     expect(result.pluginSteerMessages[0]).toContain('</fortisloop-verification>')
@@ -571,8 +699,8 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     })
     expect(result.mainCalls).toHaveLength(2)
     expect(result.reviewCalls).toHaveLength(1)
-    expect(result.reviewCalls[0]?.tools).toBeUndefined()
-    expect(result.reviewCalls[0]?.sessionId).toBeUndefined()
+    expect(Array.isArray(result.reviewCalls[0]?.tools)).toBe(true)
+    expect(String(result.reviewCalls[0]?.sessionId)).not.toBe(SESSION_ID)
     expect(result.pluginSteerMessages).toEqual([])
     expect(result.turnEndReasons).toEqual(['completed'])
     expect(result.statusLogLines).toEqual([
@@ -628,7 +756,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(result.mainCalls).toHaveLength(3)
     expect(result.reviewCalls).toHaveLength(2)
     expect(result.pluginSteerMessages).toHaveLength(1)
-    expect(result.pluginSteerMessages[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/2')
+    expect(result.pluginSteerMessages[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/8')
     expect(result.pluginSteerMessages[0]).toContain('Question: 请选择导出格式：CSV 还是 JSON？')
     expect(result.pluginSteerMessages[0]).toContain('Options:\n   - CSV\n   - JSON')
     expect(result.steerVisibleToNextMainCall).toBe(true)
@@ -745,5 +873,35 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(secondInput.priorClarifications).toBeUndefined()
     expect(secondInput.deliverable).toBe('春天来了，花开满枝。')
     expect(result.turnEndReasons).toEqual(['completed', 'completed'])
+  })
+
+  it('delegates verification to a real spawned subagent with inherited tools and run permissions', async () => {
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      childToolProbe: true,
+      withConnection: true,
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.mainCalls).toHaveLength(1)
+    expect(result.reviewCalls).toHaveLength(2)
+    expect(result.reviewCalls.every((call) => Array.isArray(call.tools) && call.tools.length > 0)).toBe(true)
+    expect(result.reviewCalls.every((call) => JSON.stringify(call.tools).includes('"pwsh"'))).toBe(true)
+    expect(result.pluginSteerMessages).toEqual([])
+    expect(result.turnEndReasons).toEqual(['completed'])
+    expect(result.statusLogLines).toEqual([
+      'FortisLoop turn=1 state=reviewing session=cart-session',
+      'FortisLoop turn=1 state=passed session=cart-session',
+    ])
+    const turn = result.turnStatusFromRoute as {
+      history: { state: string; activities?: { kind?: string; text?: string }[] }[]
+    }
+    const reviewing = turn.history.find((entry) => entry.state === 'reviewing')
+    expect(
+      reviewing?.activities?.some(
+        (activity) =>
+          activity.kind === 'commands' &&
+          activity.text?.includes('echo fortisloop-verification-tool-probe') === true,
+      ),
+    ).toBe(true)
   })
 })

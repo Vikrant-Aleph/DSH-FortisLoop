@@ -2,8 +2,8 @@
  * DSH-FortisLoop — the thin DeepSeek Harness Host adapter.
  *
  * All decisions live in `./core`. This module observes documented Host events,
- * runs the independent, tool-less verifier model request with its own fixed
- * system prompt, steers the same main Agent only with plugin-rendered feedback,
+ * runs the independent verifier as a fresh child Agent with inherited tools and
+ * run permissions, steers the same main Agent only with plugin-rendered feedback,
  * and exposes a small authenticated status route when the optional Web
  * Connection service is present.
  */
@@ -15,11 +15,12 @@ import Schema from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 
+import { createActivityCollector } from './core/activity.js'
 import { resolveConfig, type ResolvedConfig } from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
 import { isMainAgentHeader } from './core/evidence.js'
@@ -30,8 +31,8 @@ import {
   totalInputTokensOf,
   type UsageSummary,
 } from './core/metrics.js'
-import { VERIFIER_SYSTEM_PROMPT } from './core/prompt.js'
-import { runVerification } from './core/review.js'
+import { buildVerifierPrompt } from './core/prompt.js'
+import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
 import type {
   ActivityReporter,
   ArtifactReader,
@@ -44,23 +45,15 @@ import type {
   VerifyResult,
 } from './core/types.js'
 
-declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap {
-    'fortisloop-review': true
-  }
-}
-
 /** Loader row name and diagnostics label. */
 export const name = 'fortisloop'
-/** The shared streaming LLM runtime is required for the independent verifier request. */
-export const inject = ['llm']
+/** The verifier is resolved at verification time through the optional subagent and agent registries. */
+export const inject: string[] = []
 
 /** Source kind carried by each plugin feedback message. */
 const STEER_SOURCE_KIND = 'fortisloop-review'
 /** Exact authenticated Fetch route path used by the in-reply status row. */
 const STATUS_ROUTE_PATH = '/api/fortisloop.status'
-/** Fixed verifier output budget; the response is still bounded by the parser. */
-const REVIEW_MAX_OUTPUT_TOKENS = 4_096
 /** Never load an unbounded file into the plugin process; the artifact builder bounds it again. */
 const MAX_ARTIFACT_READ_BYTES = 131_072
 
@@ -353,12 +346,124 @@ function makeArtifactReader(agent: Agent): ArtifactReader | undefined {
   }
 }
 
+interface SubagentResultLike {
+  output?: unknown
+  structured?: unknown
+  stopReason?: { readonly kind?: string } | string
+  diagnostic?: string
+}
+
+interface SubagentActivationLike {
+  childId: string
+  result: Promise<SubagentResultLike>
+  dispose(): Promise<void>
+}
+
+interface SubagentServiceLike {
+  getProvider?: (name: string) => unknown
+  startActivation: (spec: unknown) => Promise<SubagentActivationLike>
+}
+
+interface AgentsServiceLike {
+  get?: (id: string) => Agent | undefined
+}
+
+/** Maximum graceful wait for a cancelled or disposed verifier subagent to clean up. */
+const SUBAGENT_DISPOSE_GRACE_MS = 1_000
+
+function subagentStopKind(result: SubagentResultLike): string | undefined {
+  if (typeof result.stopReason === 'string') return result.stopReason
+  return result.stopReason !== null && typeof result.stopReason === 'object'
+    ? result.stopReason.kind
+    : undefined
+}
+
+function subagentOutputText(result: SubagentResultLike): string {
+  if (Array.isArray(result.output)) {
+    const text = result.output
+      .filter(
+        (block): block is { type: 'text'; text: string } =>
+          block !== null &&
+          typeof block === 'object' &&
+          (block as { type?: unknown }).type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string',
+      )
+      .map((block) => block.text)
+      .join('')
+    if (text.trim().length > 0) return text
+  }
+  return result.structured === undefined ? '' : JSON.stringify(result.structured)
+}
+
+async function disposeSubagentQuietly(activation: SubagentActivationLike): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const disposal = Promise.resolve()
+      .then(() => activation.dispose())
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SUBAGENT_DISPOSE_GRACE_MS)
+    })
+    await Promise.race([disposal, grace])
+  } catch {
+    // Cleanup failures cannot replace a captured verification result.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+interface ChildUsageRecord {
+  inputTokens?: number | undefined
+  outputTokens?: number | undefined
+  cacheReadTokens?: number | undefined
+  cacheWriteTokens?: number | undefined
+}
+
+function summedUsage(usages: readonly ChildUsageRecord[], field: keyof ChildUsageRecord): number | undefined {
+  if (usages.length === 0) return undefined
+  let total = 0
+  for (const usage of usages) {
+    const value = numberField(usage[field])
+    if (value === undefined) return undefined
+    total += value
+  }
+  return total
+}
+
+function subagentReviewMetrics(
+  usages: readonly ChildUsageRecord[],
+  requestCount: number,
+  startedAt: number,
+  route: { provider: string; model: string } | undefined,
+  attempt: number,
+): ReviewMetrics {
+  const metrics: ReviewMetrics = {
+    requestCount,
+    latencyMs: Date.now() - startedAt,
+    attempt,
+  }
+  const cacheReadTokens = summedUsage(usages, 'cacheReadTokens')
+  const cacheWriteTokens = summedUsage(usages, 'cacheWriteTokens')
+  const uncachedInputTokens = summedUsage(usages, 'inputTokens')
+  const outputTokens = summedUsage(usages, 'outputTokens')
+  if (cacheReadTokens !== undefined) metrics.cacheReadTokens = cacheReadTokens
+  if (cacheWriteTokens !== undefined) metrics.cacheWriteTokens = cacheWriteTokens
+  if (uncachedInputTokens !== undefined) metrics.uncachedInputTokens = uncachedInputTokens
+  if (outputTokens !== undefined) metrics.outputTokens = outputTokens
+  if (route !== undefined) metrics.route = { ...route }
+  return metrics
+}
+
 /**
- * Run the independent verifier as one hand-built, tool-less LLM request:
- * fixed verifier system prompt, one user message made only from plugin-selected
- * material, no main-Agent session ID, tools, role, reasoning, history or
- * continuation state. There is no replay of main-Agent context and no fallback
- * to the main execution loop.
+ * Run verification as a fresh independent in-process subagent. The child has
+ * its own context, the parent's tools and run permissions, and the profile's
+ * model route. Its concrete activity is streamed into the reviewing status
+ * entry. Only `completed` child output is parsed against the five-verdict
+ * protocol. There is no replay of main-Agent conversation history and no
+ * fallback to the main execution loop.
  */
 async function verifyWithHost(
   ctx: Context,
@@ -366,39 +471,172 @@ async function verifyWithHost(
   snapshot: EvidenceSnapshot,
   signal: AbortSignal,
   attempt: number,
+  report: ActivityReporter,
   onMetrics: (metrics: ReviewMetrics) => void,
 ): Promise<VerifyResult> {
-  const route = currentRoute(agent)
-  if (route === undefined) {
+  if (signal.aborted) return { kind: 'cancelled' }
+  const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
+  if (
+    subagents === undefined ||
+    typeof subagents.startActivation !== 'function' ||
+    typeof subagents.getProvider !== 'function' ||
+    subagents.getProvider('spawn') === undefined
+  ) {
     return { kind: 'error', code: 'request-failed' }
   }
-  return runVerification({
-    snapshot,
-    signal,
-    route,
-    attempt,
-    stream: (streamSignal, prompt) => {
-      const options: GenerateOptions = {
-        provider: route.provider,
-        model: route.model,
-        system: VERIFIER_SYSTEM_PROMPT,
-        messages: [
-          {
-            role: 'user',
-            content: [{ type: 'text', text: prompt }],
-          },
-        ],
-        temperature: 0,
-        maxTokens: REVIEW_MAX_OUTPUT_TOKENS,
-        purpose: 'fortisloop-review',
-        signal: streamSignal,
-      }
-      return ctx.llm.stream(options)
-    },
-  }).then((result) => {
-    if (result.kind !== 'cancelled' && result.metrics !== undefined) onMetrics(result.metrics)
-    return result
+
+  const startedAt = Date.now()
+  const route = currentRoute(agent)
+  const usages: ChildUsageRecord[] = []
+  let requestCount = 0
+  const internal = new AbortController()
+  let resolveExternal: ((value: 'external') => void) | undefined
+  const externalPromise = new Promise<'external'>((resolve) => {
+    resolveExternal = resolve
   })
+  const onAbort = (): void => {
+    internal.abort(signal.reason)
+    resolveExternal?.('external')
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  if (signal.aborted) onAbort()
+
+  let activation: SubagentActivationLike | undefined
+  let detachChildEvents: (() => void) | undefined
+  const finish = (result: VerifyResult): VerifyResult => {
+    if (result.kind === 'cancelled') return result
+    const metrics = subagentReviewMetrics(usages, requestCount, startedAt, route, attempt)
+    onMetrics(metrics)
+    return { ...result, metrics }
+  }
+  try {
+    const startPromise: Promise<
+      { kind: 'activation'; value: SubagentActivationLike } | { kind: 'start-error'; error: unknown }
+    > = subagents
+      .startActivation({
+        provider: 'spawn',
+        label: 'FortisLoop independent verification',
+        parent: agent,
+        signal: internal.signal,
+        delivery: 'caller',
+        prompt: [{ type: 'text', text: buildVerifierPrompt(snapshot) }],
+      })
+      .then(
+        (value) => ({ kind: 'activation' as const, value }),
+        (error: unknown) => ({ kind: 'start-error' as const, error }),
+      )
+    const started = await Promise.race([
+      startPromise,
+      externalPromise.then((): { kind: 'external' } => ({ kind: 'external' })),
+    ])
+    if (started.kind === 'external') {
+      void startPromise.then(async (later) => {
+        if (later.kind === 'activation') await disposeSubagentQuietly(later.value)
+      })
+      return { kind: 'cancelled' }
+    }
+    if (started.kind === 'start-error') {
+      return signal.aborted ? { kind: 'cancelled' } : finish({ kind: 'error', code: 'request-failed' })
+    }
+    activation = started.value
+
+    let lastSeq = Number.NEGATIVE_INFINITY
+    const childEvents = createActivityCollector()
+    const ingest = (event: unknown): void => {
+      try {
+        const candidate = event as EventLike
+        if (!Number.isFinite(candidate.seq) || candidate.seq <= lastSeq) return
+        lastSeq = candidate.seq
+        for (const activity of childEvents.consume(candidate)) report(activity)
+        if (candidate.type === 'assistant/message' || candidate.type === 'assistant/attempt') {
+          requestCount += 1
+          const data = asRecord(candidate.data)
+          const usage = asRecord(data?.usage)
+          if (usage !== undefined) {
+            usages.push({
+              inputTokens: numberField(usage.inputTokens),
+              outputTokens: numberField(usage.outputTokens),
+              cacheReadTokens: numberField(usage.cacheReadTokens),
+              cacheWriteTokens: numberField(usage.cacheWriteTokens),
+            })
+          }
+        }
+      } catch {
+        // Activity rows and telemetry are display-only; they cannot invalidate a verdict.
+      }
+    }
+    const childId = String(activation.childId)
+    try {
+      const eventContext = ctx as unknown as {
+        on?: (name: string, listener: (session: unknown, event: unknown) => void) => unknown
+      }
+      if (typeof eventContext.on === 'function') {
+        const detach = eventContext.on('session/event', (session, event) => {
+          try {
+            if (
+              session !== null &&
+              typeof session === 'object' &&
+              String((session as { id?: unknown }).id) === childId
+            ) {
+              ingest(event)
+            }
+          } catch {
+            // Ignore malformed child activity; verification still proceeds.
+          }
+        })
+        if (typeof detach === 'function') detachChildEvents = detach as () => void
+      }
+    } catch {
+      // The snapshot read below still collects child events when available.
+    }
+    const agents = optionalService<AgentsServiceLike>(ctx, 'agents')
+    try {
+      const child = agents?.get?.(childId)
+      if (child !== undefined) {
+        for (const event of child.session.snapshotEvents() as unknown as readonly EventLike[]) {
+          ingest(event)
+        }
+      }
+    } catch {
+      // Activity rows and telemetry are display-only; verification still proceeds.
+    }
+    const resultPromise: Promise<
+      { kind: 'result'; value: SubagentResultLike } | { kind: 'result-error'; error: unknown }
+    > = activation.result.then(
+      (value) => ({ kind: 'result' as const, value }),
+      (error: unknown) => ({ kind: 'result-error' as const, error }),
+    )
+    const finished = await Promise.race([
+      resultPromise,
+      externalPromise.then((): { kind: 'external' } => ({ kind: 'external' })),
+    ])
+    if (finished.kind === 'external' || signal.aborted) return { kind: 'cancelled' }
+    if (finished.kind === 'result-error') return finish({ kind: 'error', code: 'request-failed' })
+    const stop = subagentStopKind(finished.value)
+    if (stop === 'max-tokens') return finish({ kind: 'error', code: 'truncated-output' })
+    if (stop === 'aborted') {
+      return signal.aborted ? { kind: 'cancelled' } : finish({ kind: 'error', code: 'request-failed' })
+    }
+    if (stop !== 'completed') return finish({ kind: 'error', code: 'request-failed' })
+    const parsed = parseVerificationResult(subagentOutputText(finished.value))
+    if (!parsed.ok) return finish({ kind: 'error', code: parsed.code })
+    return finish({
+      kind: 'verdict',
+      verdict: enforceTestGate(parsed.verdict, snapshot),
+    })
+  } catch {
+    return signal.aborted ? { kind: 'cancelled' } : finish({ kind: 'error', code: 'request-failed' })
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    if (detachChildEvents !== undefined) {
+      try {
+        detachChildEvents()
+      } catch {
+        // Cleanup failures are contained.
+      }
+    }
+    if (activation !== undefined) await disposeSubagentQuietly(activation)
+  }
 }
 
 function registerStatusRoute(ctx: Context, controller: FortisLoopController): void {
@@ -519,11 +757,10 @@ export function apply(ctx: Context, config?: Config): void {
             ...(outcomes === undefined ? {} : { outcomes }),
             ...(readArtifact === undefined ? {} : { readArtifact }),
             verify: (snapshot, signal, report: ActivityReporter) => {
-              void report
               const attemptKey = `${sessionId}:${payload.turn}`
               const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
               reviewAttempts.set(attemptKey, attempt)
-              return verifyWithHost(ctx, agent, snapshot, signal, attempt, (metrics) => {
+              return verifyWithHost(ctx, agent, snapshot, signal, attempt, report, (metrics) => {
                 try {
                   logger.info(formatReviewMetrics(payload.turn, metrics))
                   const key = `${sessionId}:${payload.turn}`
@@ -543,11 +780,21 @@ export function apply(ctx: Context, config?: Config): void {
             },
             isCurrent: () => {
               if (!accepting || lifecycle.signal.aborted) return false
-              // The verifier request never appends main-session events. Any
-              // advance past the stop boundary is new main-Agent activity (or
-              // a new user input, which aborts the signal and is handled
-              // before this check) and invalidates this result.
-              return Number(agent.session.seq) === boundarySeq
+              const currentSeq = Number(agent.session.seq)
+              if (currentSeq === boundarySeq) return true
+              // Starting the verifier subagent appends its catalog fact to the
+              // parent session. That is our own bookkeeping, not new main-Agent
+              // activity, so tolerate it without relaxing the boundary check
+              // for any other event.
+              if (currentSeq < boundarySeq) return false
+              try {
+                const added = (agent.session.snapshotEvents() as unknown as readonly EventLike[]).filter(
+                  (event) => event.seq >= boundarySeq,
+                )
+                return added.length > 0 && added.every((event) => event.type === 'subagent/catalog')
+              } catch {
+                return false
+              }
             },
           })
         } catch {

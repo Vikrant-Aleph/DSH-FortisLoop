@@ -115,9 +115,11 @@ describe('core decision flow with the five-verdict protocol', () => {
     expect(h.steers[0]).toContain('Status: INCOMPLETE')
     expect(h.steers[0]).toContain('Finding:')
     expect(h.steers[0]).not.toContain('Missing evidence:')
-    await h.stop(failed, () => PASS, { boundarySeq: 600 })
-    expect(h.snapshots).toHaveLength(2)
-    expect(h.steers).toHaveLength(1)
+    for (let attempt = 2; attempt <= 8; attempt += 1) {
+      await h.stop(failed, () => PASS, { boundarySeq: 500 + attempt * 100 })
+    }
+    expect(h.snapshots).toHaveLength(8)
+    expect(h.steers).toHaveLength(7)
     expect(h.status()?.state).toBe('incomplete')
     expect(h.status()?.detail).toContain('测试')
   })
@@ -131,7 +133,7 @@ describe('core decision flow with the five-verdict protocol', () => {
       .build()
     await h.stop(first, () => CLARIFY)
     expect(h.steers).toHaveLength(1)
-    expect(h.steers[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/2')
+    expect(h.steers[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/8')
     expect(h.steers[0]).toContain('Question: Which month should the report cover?')
     expect(h.status()?.state).toBe('needs-clarification')
     // A second stop without an answer yields: no recheck and no duplicate feedback.

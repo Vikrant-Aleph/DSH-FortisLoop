@@ -6,8 +6,15 @@
  */
 
 import { buildVerifierUserMessage } from './prompt.js'
-import type { EvidenceSnapshot, ReviewErrorCode, ReviewMetrics, VerifyResult } from './types.js'
-import { enforceTestGate, MAX_REVIEW_OUTPUT_CHARS, parseVerificationResult } from './verdict.js'
+import { reasoningActivity, verifierInputActivity } from './activity.js'
+import type {
+  ActivityReporter,
+  EvidenceSnapshot,
+  ReviewErrorCode,
+  ReviewMetrics,
+  VerifyResult,
+} from './types.js'
+import { enforceTestGate, parseVerificationResult } from './verdict.js'
 
 export type StreamReadResult =
   | { kind: 'text'; text: string; usage?: UsageSnapshot | undefined }
@@ -73,6 +80,7 @@ export function metricsFromUsage(
 export async function consumeReviewStream(
   stream: AsyncIterable<unknown>,
   signal: AbortSignal,
+  onReasoning?: (index: number, delta: string) => void,
 ): Promise<StreamReadResult> {
   let text = ''
   let finished = false
@@ -89,14 +97,18 @@ export async function consumeReviewStream(
         usage = readUsage(chunk['usage']) ?? usage
         continue
       }
+      if (chunk['type'] === 'reasoning-delta') {
+        if (typeof chunk['text'] === 'string') {
+          const index = typeof chunk['index'] === 'number' ? chunk['index'] : 0
+          onReasoning?.(index, chunk['text'])
+        }
+        continue
+      }
       if (chunk['type'] === 'text-delta') {
         if (typeof chunk['text'] !== 'string') {
           return { kind: 'failed', code: 'invalid-stream', usage }
         }
         text += chunk['text']
-        if (text.length > MAX_REVIEW_OUTPUT_CHARS) {
-          return { kind: 'failed', code: 'truncated-output', usage }
-        }
         continue
       }
       if (chunk['type'] !== 'finish') continue
@@ -130,6 +142,8 @@ export interface VerificationInput {
   /** Optional route and attempt labels for safe usage telemetry (never sent to the model). */
   route?: { provider: string; model: string }
   attempt?: number
+  /** Optional live activity reporter for reviewing status rows. */
+  report?: ActivityReporter
 }
 
 /**
@@ -140,8 +154,9 @@ export interface VerificationInput {
  * runtime errors.
  */
 export async function runVerification(input: VerificationInput): Promise<VerifyResult> {
-  const { snapshot, signal, stream, route, attempt } = input
+  const { snapshot, signal, stream, route, attempt, report } = input
   if (signal.aborted) return { kind: 'cancelled' }
+  if (report !== undefined) report(verifierInputActivity(snapshot))
 
   const startedAt = Date.now()
   let internal: AbortController
@@ -178,7 +193,33 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
         }
   }
 
-  const work = consumeReviewStream(iterable, internal.signal)
+  const reasoningByIndex = new Map<number, string>()
+  const reportedLengths = new Map<number, number>()
+  const reportReasoning = (index: number, delta: string): void => {
+    if (report === undefined) return
+    const text = `${reasoningByIndex.get(index) ?? ''}${delta}`
+    reasoningByIndex.set(index, text)
+    const previousLength = reportedLengths.get(index)
+    if (previousLength !== undefined && text.length - previousLength < 200) return
+    const activity = reasoningActivity(text, `thinking:${index}`)
+    if (activity === undefined) return
+    reportedLengths.set(index, text.length)
+    report(activity)
+  }
+  const flushReasoning = (): void => {
+    if (report === undefined) return
+    for (const [index, text] of reasoningByIndex) {
+      const activity = reasoningActivity(text, `thinking:${index}`)
+      if (activity !== undefined) report(activity)
+    }
+  }
+  const work = (async (): Promise<StreamReadResult> => {
+    try {
+      return await consumeReviewStream(iterable, internal.signal, reportReasoning)
+    } finally {
+      flushReasoning()
+    }
+  })()
   const safeWork = work.then(
     (result) => ({ kind: 'work' as const, result }),
     (): { kind: 'work'; result: StreamReadResult } => ({

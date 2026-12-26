@@ -6,7 +6,7 @@ English | [Chinese](README.md)
 
 Given the same conversation and tool records, would the old policy simulation and the current core accept the work, request evidence, or ask the user for a decision? All 11 tasks are synthetic. The evaluation needs no model provider or API key.
 
-In `missing-test-then-fixed`, both sides pass after two requests and one feedback message. In `persistent-test-failure`, neither passes, but the old policy uses all 8 requests while the current core stops after 2. Compare both **the final decision** and **the work needed to reach it**.
+In `missing-test-then-fixed`, both sides pass after two requests and one feedback message. In `persistent-test-failure`, the legacy policy uses all 8 requests and 7 feedback messages and ends `not-passed`; the current core also exhausts 8 reviews and 7 feedback messages and retains the more specific `incomplete` verdict. The runner drives the current core to its real terminal state; compare **the final decision**, **the evidence quality behind it**, and **the requests spent**. In this snapshot the current core totals 33 requests/23 feedback messages versus the legacy 26/15; it keeps gathering evidence and reduces false passes and rejects. This is not a live cost comparison.
 
 ## <a id="reproduce"></a>Run the evaluation or refresh the snapshot
 
@@ -37,9 +37,9 @@ This prints the case count and current totals without writing snapshots. Set `FO
 | --- | --- | --- |
 | Input | Requirements come only from current-turn `source=user` text. Tool records still use the current snapshot logic. | `buildEvidenceSnapshot` selects the task scope. `buildVerifierUserMessage` builds the model input. |
 | Decision | `legacyJudge` simulates `pass`, `revise`, and `blocked`. It has no clarification verdict or special handling for a user delegating a choice. | `newJudge` reads the serialized input and scripts a response. `runVerification` parses the five fields and applies the test evidence rules. |
-| Loop | The script allows 8 reviews and 7 feedback messages. | `FortisLoopController` handles the initial review, one automatic repair message, a recheck, and waiting for clarification. |
+| Loop | The script allows 8 reviews and 7 feedback messages. | `FortisLoopController` runs up to 8 reviews and 7 automatic remediation messages in one turn until a pass, another terminal state, or budget exhaustion; clarification waiting follows the controller rules. |
 
-This comparison does not run two released plugins. The decision policies differ, so a change cannot be attributed to a prompt alone. No real main Agent runs the example commands, and the script does not supply the host file reader. Use the [host tests](../../CONTRIBUTING.en.md#tests-and-checks) to exercise the packaged plugin with DSH.
+This comparison does not run two released plugins. The decision policies differ, so a change cannot be attributed to a prompt alone. The `after` side invokes the current core's `runVerification` direct-stream protocol path, not the Host's spawned-subagent path. No real main Agent runs the example commands, and the script does not supply the host file reader. Use the [host tests](../../CONTRIBUTING.en.md#tests-and-checks) to exercise the subagent tools/permissions, packaged entry, and DSH integration.
 
 ## Read the results
 

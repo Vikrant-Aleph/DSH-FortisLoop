@@ -1,6 +1,6 @@
 {
   "name": "dsh-fortisloop",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.3",
   "description": "DSH-FortisLoop：为 DeepSeek Harness 提供独立验收、缺口反馈与复验的更强健 Agent Loop。 | Independent completion checks for DeepSeek Harness with gap feedback and rechecks.",
   "type": "module",
   "license": "MIT",
@@ -54,6 +54,9 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-chat"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives/client"
       ]
     }
   },

@@ -16,6 +16,18 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    const {
+      IconAgentsOutlineRegular,
+      IconApiOutlineRegular,
+      IconBrowseOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconChevronUpOutlineRegular,
+      IconEditOutlineRegular,
+      IconGlobeOutlineRegular,
+      IconSearchOutlineRegular,
+      IconSparkleRegular,
+      IconThinkOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const NS = 'fortisloop'
     const NODE_KIND_PREFIX = 'fortisloop-status'
     const MAX_REVIEW_SLOTS = 8
@@ -37,6 +49,22 @@ window.__ModuleLoader__.load({
       'subagents',
       'tools',
     ])
+    /**
+     * Native DSH product icons, matching ChatGroupSeat's process-activity map.
+     * Keep every activity kind on the host primitive set; no local SVG artwork.
+     */
+    const ACTIVITY_ICONS = {
+      thinking: IconThinkOutlineRegular,
+      read: IconBrowseOutlineRegular,
+      search: IconSearchOutlineRegular,
+      edit: IconEditOutlineRegular,
+      write: IconEditOutlineRegular,
+      commands: IconApiOutlineRegular,
+      webSearch: IconGlobeOutlineRegular,
+      webFetch: IconBrowseOutlineRegular,
+      subagents: IconAgentsOutlineRegular,
+      tools: IconSparkleRegular,
+    }
 
     const DICTIONARIES = {
       en: {
@@ -161,8 +189,6 @@ window.__ModuleLoader__.load({
       .fl-act-chevron { opacity: 0; }
       button.fl-act-row:hover .fl-act-icon, .fl-act-row[aria-expanded="true"] .fl-act-icon { opacity: 0; }
       button.fl-act-row:hover .fl-act-chevron, .fl-act-row[aria-expanded="true"] .fl-act-chevron { opacity: 1; }
-      .fl-act-chevron svg { transition: transform 100ms ease; }
-      .fl-act-row[aria-expanded="true"] .fl-act-chevron svg { transform: rotate(180deg); }
       .fl-act-title { flex: none; font-size: inherit; font-weight: 400; line-height: inherit; color: inherit; }
       .fl-act-sep { flex: none; width: 2px; height: 2px; margin: 0 8px; border-radius: 1px; background: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))); }
       .fl-act-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: inherit; line-height: inherit; text-overflow: ellipsis; white-space: nowrap; }
@@ -175,77 +201,16 @@ window.__ModuleLoader__.load({
       .fl-io-label { position: sticky; top: 0; color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))); white-space: nowrap; }
       .fl-io-text { min-width: 0; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
       .fl-io-divider { flex: none; height: 0.5px; background: var(--dsw-alias-border-l2); }
-      @media (prefers-reduced-motion: reduce) { .fl-act-row, .fl-act-icon, .fl-act-chevron, .fl-act-chevron svg { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .fl-act-row, .fl-act-icon, .fl-act-chevron { transition: none; } }
     `
 
-    function glyphSvg(children) {
-      return h(
-        'svg',
-        {
-          viewBox: '0 0 16 16',
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.4,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-          focusable: 'false',
-        },
-        children,
-      )
+    function activityIcon(kind) {
+      const Icon = ACTIVITY_ICONS[kind] ?? IconSparkleRegular
+      return h(Icon, { size: 14 })
     }
 
-    function activityGlyph(kind) {
-      if (kind === 'thinking') {
-        return glyphSvg(h('path', { d: 'M8 2.2l1.3 4.5L14 8l-4.7 1.3L8 13.8 6.7 9.3 2 8l4.7-1.3z' }))
-      }
-      if (kind === 'commands') {
-        return glyphSvg([
-          h('path', { key: 'prompt', d: 'M3 4.5l4 3.5-4 3.5' }),
-          h('path', { key: 'line', d: 'M8.5 11.5h4.5' }),
-        ])
-      }
-      if (kind === 'read' || kind === 'write' || kind === 'edit') {
-        if (kind !== 'read') {
-          return glyphSvg([
-            h('path', { key: 'body', d: 'M3 13l1-3 6.5-6.5 2 2L6 12l-3 1z' }),
-            h('path', { key: 'tip', d: 'M9 4l2 2' }),
-          ])
-        }
-        return glyphSvg([
-          h('path', { key: 'page', d: 'M4 2.5h5l3 3V13.5H4z' }),
-          h('path', { key: 'line1', d: 'M6.5 8h4' }),
-          h('path', { key: 'line2', d: 'M6.5 10.5h4' }),
-        ])
-      }
-      if (kind === 'search') {
-        return glyphSvg([
-          h('circle', { key: 'ring', cx: 6.5, cy: 6.5, r: 3.6 }),
-          h('path', { key: 'handle', d: 'M9.2 9.2l4 4' }),
-        ])
-      }
-      if (kind === 'webSearch' || kind === 'webFetch') {
-        return glyphSvg([
-          h('circle', { key: 'globe', cx: 8, cy: 8, r: 5 }),
-          h('path', { key: 'equator', d: 'M3 8h10' }),
-          h('path', { key: 'meridian', d: 'M8 3c2.2 1.8 2.2 8.2 0 10M8 3c-2.2 1.8-2.2 8.2 0 10' }),
-        ])
-      }
-      if (kind === 'subagents') {
-        return glyphSvg([
-          h('circle', { key: 'a', cx: 4.5, cy: 5, r: 1.8 }),
-          h('circle', { key: 'b', cx: 11.5, cy: 11, r: 1.8 }),
-          h('path', { key: 'link', d: 'M6 6l3.8 4.1' }),
-        ])
-      }
-      return glyphSvg([
-        h('path', { key: 'hex', d: 'M8 2l4.5 2.6v6.8L8 14l-4.5-2.6V4.6z' }),
-        h('circle', { key: 'core', cx: 8, cy: 8, r: 1.6 }),
-      ])
-    }
-
-    function chevronGlyph() {
-      return glyphSvg(h('path', { d: 'M4 6l4 4 4-4' }))
+    function chevronIcon(open) {
+      return h(open ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 14 })
     }
 
     function ioSection(labelKey, value, t) {
@@ -270,9 +235,9 @@ window.__ModuleLoader__.load({
         !thinking && typeof activity.output === 'string' && activity.output.length > 0 ? activity.output : ''
       const expandable = thinking ? detail.length > 0 : input.length > 0 || output.length > 0
       const state = activity.state === 'error' ? 'error' : activity.state === 'ok' ? 'ok' : undefined
-      const leading = [h('span', { key: 'icon', className: 'fl-act-icon' }, activityGlyph(activity.kind))]
+      const leading = [h('span', { key: 'icon', className: 'fl-act-icon' }, activityIcon(activity.kind))]
       if (expandable) {
-        leading.push(h('span', { key: 'chevron', className: 'fl-act-chevron' }, chevronGlyph()))
+        leading.push(h('span', { key: 'chevron', className: 'fl-act-chevron' }, chevronIcon(detailOpen)))
       }
       const header = [
         h('span', { key: 'leading', className: 'fl-act-leading', 'aria-hidden': true }, ...leading),
@@ -751,30 +716,7 @@ window.__ModuleLoader__.load({
               style: HEADER_STYLE,
               onClick: () => setExpanded((previous) => !previous),
             },
-            h(
-              'span',
-              { key: 'chevron', 'aria-hidden': true, style: CHEVRON_BOX_STYLE },
-              h(
-                'svg',
-                {
-                  viewBox: '0 0 16 16',
-                  width: '14',
-                  height: '14',
-                  fill: 'none',
-                  stroke: 'currentColor',
-                  strokeWidth: 1.4,
-                  'aria-hidden': true,
-                  focusable: 'false',
-                  style: {
-                    display: 'block',
-                    width: 'calc(14px + var(--dsh-content-font-delta, 0px))',
-                    height: 'calc(14px + var(--dsh-content-font-delta, 0px))',
-                    transform: open ? 'rotate(180deg)' : undefined,
-                  },
-                },
-                h('path', { d: 'M4 6l4 4 4-4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-              ),
-            ),
+            h('span', { key: 'chevron', 'aria-hidden': true, style: CHEVRON_BOX_STYLE }, chevronIcon(open)),
             h('span', { key: 'label', style: LABEL_STYLE }, text),
           ),
           children,

@@ -2,7 +2,7 @@
 
 English | [Chinese](architecture.md)
 
-DSH-FortisLoop is a DeepSeek Harness Host plugin that runs when the main Agent is ready to end a turn normally. It selects evidence from session events and the workspace, then sends a separate request without tools to the current provider. The model judges the evidence. The plugin validates that judgment and decides whether to send feedback. The same main Agent still makes changes, runs tests, and asks the user questions.
+DSH-FortisLoop is a DeepSeek Harness Host plugin that runs when the main Agent is ready to end a turn normally. It selects evidence from session events and the workspace, then starts an independent verifier subagent through DSH's `subagents` service and its `spawn` provider. The subagent inherits the main Agent's tools and run permissions, does not replay the main Agent's history, and performs no task edits; it judges the evidence, the plugin validates that judgment and decides whether to send feedback, and the same main Agent still makes changes and asks the user questions.
 
 Consider the scripted cart scenario in `tests/host/fortisloop-host.test.ts`: the user asks for a shipping fix and a regression test. There is one `turn/start` and one `turn/end`:
 
@@ -13,11 +13,21 @@ Consider the scripted cart scenario in `tests/host/fortisloop-host.test.ts`: the
 
 The **next normal stop** triggers the recheck. Even if the first response had been `PASS`, the local [test gate](#test-gate) would have caught the missing evidence. A pass means the selected evidence supports the request. It does not prove correctness.
 
+### 30-second data flow
+
+1. **Stop entry**: `agent/turn-stopping` reaches the Host adapter; `FortisLoopController` checks the main-Agent identity, turn, real user input, budgets, and waiting state.
+2. **Evidence snapshot**: `src/core/evidence.ts` selects current-task requirements, tool records, and answer text and reads changed files on demand; `src/core/prompt.ts` serializes them in a fixed order without volatile session, turn, or attempt metadata.
+3. **Independent check**: `verifyWithHost` starts a fresh child through `subagents.startActivation` on `spawn`. It inherits the parent's tools, run permissions, preset, and model route, and receives one initial task message beginning with the fixed `VERIFIER_SYSTEM_PROMPT` followed by the `<fortisloop-verification-input>` material fence. The main-Agent history is not replayed.
+4. **Activity and verdict**: the child's real reasoning and tool actions enter `reviewing` activities through `session/event`. When it finishes, `src/core/verdict.ts` validates the five-field JSON and applies the test gate. The controller publishes status and, while budget remains, uses `agent.steer()` to have the same main Agent repair or obtain evidence; only the next normal stop triggers a recheck.
+5. **Presentation and telemetry**: `GET /api/fortisloop.status` supplies Web status rows with status and history; `FortisLoop review metrics` and `review cache summary` log only counters, durations, and cache metrics, never payload text.
+
+**Core invariants (confirm before changing code)**: each turn allows at most 8 reviews and 7 automatic remediation messages; business verdicts are only `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`; there is no plugin-imposed timeout or output-character cap; every review is a fresh child Agent; inherited tools/permissions and read-only checks are prompt-level constraints, not a plugin-enforced read-only sandbox; per-turn budgets are released with `(sessionId, turn)`, while clarification memory persists per session across turns.
+
 | Question | Code entry points | Related tests under `tests/unit/` |
 | --- | --- | --- |
 | [Why was a review skipped or discarded?](#stop-hook) | `src/index.ts`, `src/core/config.ts`, `FortisLoopController.handleTurnStopping` | `host-waiting.test.ts`, `controller-lifecycle.test.ts` |
 | [Which requirements and files reached the model?](#snapshot) | `src/core/evidence.ts`, `src/core/prompt.ts` | `evidence.test.ts`, `prompt.test.ts` |
-| [How does a verdict become a public status?](#protocol) | `src/core/review.ts`, `src/core/verdict.ts`, `src/core/types.ts` | `review.test.ts`, `verdict.test.ts` |
+| [How does a verdict become a public status?](#protocol) | `src/index.ts` (`verifyWithHost`), `src/core/prompt.ts`, `src/core/verdict.ts`, `src/core/types.ts`; `src/core/review.ts` is the legacy direct-stream path kept for offline/unit tests | `verdict.test.ts`, `review.test.ts` (legacy direct-stream parsing), `host/fortisloop-host.test.ts` |
 | [Why did repairs stop or another question appear?](#controller) | `src/core/controller.ts`, `src/core/feedback.ts` | `controller.test.ts`, `feedback.test.ts` |
 | [Where did the review fail?](#failures) [Which text leaves the workspace?](#data-boundaries) | `src/index.ts`, `src/core/redact.ts`, `src/core/text.ts` | `review.test.ts`, `text.test.ts` |
 | How do I check the [Web rows](#status-route) and [usage logs](#metrics)? | `client/client.js`, `src/core/metrics.ts` | `client.test.ts`, `metrics.test.ts` |
@@ -26,7 +36,7 @@ See the [README](../README.en.md) for installation, [Usage](usage.en.md) for day
 
 ## <a id="stop-hook"></a>Stop hook and result lifetime
 
-The Host adapter in `src/index.ts` registers Cordis listeners in `apply`. It passes events, a read-only file reader, `verify`, `steer`, and `isCurrent` to the DSH-independent controller. The required dependency is `inject = ['llm']`. The optional `connection` service supplies the Web route; optional `sessionProjections` supplies waiting and usage signals.
+The Host adapter in `src/index.ts` registers Cordis listeners in `apply`. It passes events, a read-only file reader, `verify`, `steer`, and `isCurrent` to the DSH-independent controller. The plugin declares no required dependency (`inject = []`); at verification time it looks up the optional `subagents` service and its `spawn` provider to start a child Agent, and the optional `agents` registry to read its activity and usage. The optional `connection` service supplies the Web route; optional `sessionProjections` supplies waiting and usage signals. When the subagent service or provider is missing, verification ends with a `request-failed` error and does not fall back to a shared request.
 
 `resolveConfig` recognizes one boolean key, `enabled`. Missing config, `null`, and `{}` enable the plugin by default. An invalid config type or a non-boolean `enabled` fails activation. With `enabled: false`, the controller returns before building the verification snapshot, making a request, publishing review status, or sending feedback. Host listeners remain mounted and can still observe events and cache tool outcome metadata.
 
@@ -46,7 +56,7 @@ The Host adapter in `src/index.ts` registers Cordis listeners in `apply`. It pas
 2. A non-empty question in `userQuestions.active` with `state: 'open'` (or no `state` in a legacy entry) means the main Agent is waiting for the user. A `continued` entry, missing projection, or failed lookup does not signal a wait. The plugin checks its own pending questions separately. A question mark in the reply does not start a wait.
 3. The snapshot needs a matching `turn/start` and real user input for this turn. Plugin feedback or an automatic continuation alone will not qualify. If snapshot construction throws or returns `null`, the controller skips the review. An existing task must also pass the [budget and duplicate-stop checks](#controller).
 
-The controller increments `reviewCount` and publishes `reviewing` before awaiting the request. New user input, a turn ending, a later turn starting, or disposal can abort it. The verification request itself appends no main-session events. On return, the controller checks task identity, cancellation signals, and `isCurrent()`. Even without an explicit abort, a change in the session sequence invalidates the result so an old judgment cannot steer new work.
+The controller increments `reviewCount` and publishes `reviewing` before awaiting the request. New user input, a turn ending, a later turn starting, or disposal can abort it. Starting the verifier appends `subagent/catalog` bookkeeping events to the parent session; `isCurrent()` tolerates only those additions, and any other change in the session sequence invalidates the result. On return, the controller also checks task identity, cancellation signals, and `isCurrent()`, so an old judgment cannot steer new work.
 
 ## <a id="snapshot"></a>From session events to model input
 
@@ -78,18 +88,20 @@ The internal evidence list also includes current-turn user and assistant excerpt
 
 `makeArtifactReader` uses the real path of the session `cwd` as its root and checks the resolved target. It rejects paths and symlinks that escape that root. It reads only the first 128 KiB of a regular file, decodes UTF-8, and skips files with NUL characters, unknown paths, or read errors. A NUL check does not detect every binary format. Rechecks read the files again. A truncated excerpt says nothing about the omitted content.
 
-## <a id="protocol"></a>Model request, protocol, and local checks
+## <a id="protocol"></a>Verifier subagent, protocol, and local checks
 
-`verifyWithHost` takes the provider and model from `agent.session.requestHeader()?.config`, or reads `agent.model.current()` when that config is absent. Each review uses that route for one `ctx.llm.stream` request. It does not switch providers, replay the main Agent's history, or create a subagent.
+`verifyWithHost` calls `subagents.startActivation` on the `spawn` provider to start a fresh subagent with the main Agent as `parent`, `delivery: 'caller'`, label `FortisLoop independent verification`, and the cancellation `signal`. The subagent has its own session and context and inherits the parent's model route, tools, and run permissions; its initial user message combines the fixed `VERIFIER_SYSTEM_PROMPT` with the `buildVerifierUserMessage` input fence. Startup or run failures map to plugin `ERROR` (`request-failed` or `truncated-output`) and never fall back to a shared request or the main loop.
 
 | Request field | Value |
 | --- | --- |
-| `system` | The fixed `VERIFIER_SYSTEM_PROMPT`. All requests share this prefix without interpolated session data. |
-| `messages` | One `role: 'user'` message. JSON inside the `<fortisloop-verification-input>` fence escapes `<`, `>`, U+2028, and U+2029. Files, tool output, and deliverables are data to inspect. |
-| `temperature`, `maxTokens`, `purpose` | `0`, `4096`, `fortisloop-review` respectively. |
-| `signal` | Combines stop and task cancellation. The plugin ignores legacy `timeoutMs` and imposes no verification timeout or deadline. If the provider never finishes and no cancellation arrives, the stop hook keeps waiting. |
+| Prompt | The Host passes **one initial task message** `buildVerifierPrompt(snapshot)` through `startActivation.prompt`: the fixed `VERIFIER_SYSTEM_PROMPT` first, then the `buildVerifierUserMessage` fenced material. DSH supplies the child system prompt, tool definitions, and run context separately. The prompt interpolates no session data and requires the verifier to judge only; inherited tools are for read/search inspection and non-mutating checks, never file/config edits, messages, or user questions. |
+| Input material | JSON inside the `<fortisloop-verification-input>` fence in one user-material message escapes `<`, `>`, U+2028, and U+2029. Files, tool output, and deliverables are data to inspect. |
+| Tools and run permissions | The `spawn` child inherits the main Agent's tools and run permissions (including test commands) and its model route. The prompt limits it to non-mutating inspection; the plugin grants no extra write access, approval bypass, or privilege escalation. |
+| Output budget, signal and timeout | The plugin passes no fixed `temperature`, `purpose`, `maxTokens`, or character truncation limit to the child; DSH/provider default output limits apply. The child activation is tied to external cancellation, so stopping or cancelling the task aborts it; cleanup waits at most 1 second. Legacy `timeoutMs` is ignored and the plugin sets no verification timeout or deadline. |
 
-`runVerification` races stream consumption against external cancellation. `consumeReviewStream` joins `text-delta` chunks, reads `usage` separately, and ignores reasoning and tool arguments. A successful stream ends with `finish` and `reason.kind = 'stop'`, with no further chunks. The 32,000-character output cap is separate from the request's token limit.
+Read-only inspection is a prompt-level constraint, **not a plugin-enforced sandbox or tool filter**: the parent's tools and run permissions determine what the child can actually do, and the plugin does not automatically drop privileges. The prompt forbids actively modifying task files or configuration or sending messages, but behavior should still be reviewed with this boundary in mind on hosts with write permissions.
+
+The Host reads the child session through `ctx.on('session/event')` and the `agents` registry, and `createActivityCollector` reports the child's real `thinking` and tool activities (for example `read`, `commands`) to the `reviewing` status row with bounded, redacted details; main-Agent repair steps and parent `subagent/catalog` records are not verifier activities. Only final subagent output with `stopReason = completed` is parsed as the five-field JSON verdict; `max-tokens` maps to `truncated-output`, other non-completed endings and startup/result failures map to `request-failed`, and external cancellation discards late results. Usage from the child's `assistant/message` and `assistant/attempt` events is aggregated into review metrics. `runVerification` in `src/core/review.ts` is the legacy direct-stream parser kept for unit tests and the offline protocol probe; it is not the Host runtime path, and `invalid-stream` belongs only to that legacy path.
 
 ### Five-field JSON and public statuses
 
@@ -139,13 +151,13 @@ The replacement result has all five fields, with empty `evidence` and `clarifica
 | `ClarificationState` | Per-session `pending`, `answered`, `awaitingUser`, `userResponded`, and `answerTurns` for the current task. Survives normal turn boundaries. |
 | `statuses`, `histories` | Latest status and published transitions by session and turn, independent of the budget. See the [status route](#status-route). |
 
-Each task state allows at most two reviews (`MAX_REVIEWS_PER_TASK = 2`) and one automatic remediation message (`MAX_STEERS_PER_TASK = 1`). The controller rejects concurrent or invalidated work, a non-increasing `boundarySeq`, stops still waiting for a reply, stops with no recheck due, and exhausted budgets. An attempt already started is not refunded on invalidation. A later boundary in the same state can use only the remaining budget.
+Each turn's task state allows up to 8 reviews (`MAX_REVIEWS_PER_TASK = 8`) and at most 7 automatic remediation messages (`MAX_STEERS_PER_TASK = 7`). The controller rejects concurrent or invalidated work, a non-increasing `boundarySeq`, stops still waiting for a reply, stops with no recheck due, and exhausted budgets. An attempt already started is not refunded on invalidation. A later boundary in the same state can use only the remaining budget.
 
-`INCOMPLETE` and `UNVERIFIED` send feedback only when `reviewCount < 2` and `steerCount < 1`. A successful send increments `steerCount` and sets `awaitingNextReview` before the outcome is published. Without budget, only the outcome is published. `PASS`, `BLOCKED`, and `error` never trigger automatic retries.
+`INCOMPLETE` and `UNVERIFIED` send feedback only when `reviewCount < 8` and `steerCount < 7`. A successful send increments `steerCount` and sets `awaitingNextReview` before the outcome is published. Without budget, only the outcome is published. `PASS`, `BLOCKED`, and `error` never trigger automatic retries.
 
 ### <a id="clarification"></a>How repeated questions are suppressed
 
-1. `handleClarificationResult` deduplicates by sanitized, lowercased question text, filters `answered`, then publishes `needs-clarification` before sending anything. It sends a request to ask only if questions remain and the Host has not reported a wait. Clarification counts as a review but does not increment `steerCount`, so it can still be requested on the second review. If nothing remains, the state stays visible without another question or an inferred pass.
+1. `handleClarificationResult` deduplicates by sanitized, lowercased question text, filters `answered`, then publishes `needs-clarification` before sending anything. It sends a request to ask only if questions remain and the Host has not reported a wait. Clarification counts as a review but does not increment `steerCount`, so it can still be requested through the eighth review. If nothing remains, the state stays visible without another question or an inferred pass.
 2. The controller skips review if the main Agent stops again while waiting. A real reply sets `userResponded`. The next eligible review includes `priorClarifications` and draws requirements and evidence from the turns containing answers. In the same turn it needs a remaining attempt; a new turn starts fresh. The reply itself does not issue a request.
 3. If the same set of questions comes back after a reply, the controller treats the whole set as answered. If a proper subset comes back, the omitted questions count as answered and the remaining ones stay pending. `INCOMPLETE` and `UNVERIFIED` clear the queue but retain answered keys. `PASS` and `BLOCKED` also clear those keys. `error` ends review for this turn without necessarily clearing the session's clarification record.
 4. When clarification state exists, `startsNewTask` separately checks whether `source=user` starts a standalone task. It considers request verbs, continuation markers, short option replies, and refinements. A recognized switch or an explicit non-`completed` reason at `turn/end` clears the old task and clarification state so neither pending questions nor old deduplication keys affect the next task.
@@ -157,7 +169,7 @@ Each task state allows at most two reviews (`MAX_REVIEWS_PER_TASK = 2`) and one 
 ```text
 <fortisloop-verification>
 Status: INCOMPLETE
-Attempt: 1/2
+Attempt: 1/8
 
 1. Requirement: charge no shipping for zero quantity
    Finding: the regression test expected 0 but got 5
@@ -170,7 +182,7 @@ Address only the unresolved requirements above, preserve work that is already co
 ```text
 <fortisloop-verification>
 Status: UNVERIFIED
-Attempt: 1/2
+Attempt: 1/8
 
 1. Requirement: run the regression test after the fix
    Missing evidence: no test record follows the latest change
@@ -183,7 +195,7 @@ Verify the existing implementation first. Modify code only if verification revea
 ```text
 <fortisloop-verification>
 Status: NEEDS_CLARIFICATION
-Attempt: 1/2
+Attempt: 1/8
 
 1. Question: Which format should the report use?
    Reason: the downstream importer accepts one format and the available materials do not specify it
@@ -204,9 +216,8 @@ Request, protocol, and feedback failures publish `error` with a fixed `detail`. 
 
 | `code` | Check |
 | --- | --- |
-| `request-failed` | Check the current route and shared `llm`. Causes include a missing route, a thrown request or stream error, or a finish reason of `aborted` or `error` without external cancellation. A missing required dependency can also prevent mounting. |
-| `truncated-output` | The verification stream ended with `max-tokens` or exceeded 32,000 characters. Truncation of the main turn instead skips review. |
-| `invalid-stream` | Malformed chunk, missing `finish`, unsupported finish reason, or data after the finish. |
+| `request-failed` | The verifier subagent could not start or finish: the `subagents` service or `spawn` provider is missing, activation or result waiting failed, it ended `aborted` without external cancellation, or it ended with `error`, `refusal`, or another non-`completed` reason. Missing optional services do not prevent mounting; this error appears when verification tries to use them. |
+| `truncated-output` | The verifier subagent ended with `max-tokens` (provider default output budget exhausted). The plugin sets no fixed `maxTokens` or character cap; other failed endings map to `request-failed`. Truncation of the main turn instead skips review. |
 | `invalid-json` | Empty, whitespace-only, or unparseable output. |
 | `invalid-verdict` | Valid JSON with a wrong field set, duplicate top-level key, invalid enum, field limit violation, or cross-field contradiction. |
 | `steer-failed` | Feedback formatting failed or `agent.steer()` threw. Since clarification status is published before delivery, history may show `needs-clarification` followed by `error`. |
@@ -217,7 +228,7 @@ Request, protocol, and feedback failures publish `error` with a fixed `detail`. 
 
 | Destination | What it receives | Limits |
 | --- | --- | --- |
-| Current provider and model | Fixed system prompt and [selected input](#snapshot), potentially including user text, prior questions, commands, tool output, file paths and content, and the final answer. Short text can be sent in full. | No main-Agent system prompt, reasoning, tool definitions, or full conversation replay. The plugin adds no session ID, turn, attempt, timestamp, or usage metadata to the input. Free text can itself contain identifiers. |
+| Verifier subagent's provider and model | The plugin's fixed instruction prefix and [selected input](#snapshot), potentially including user text, prior questions, commands, tool output, file paths and content, and the final answer; DSH also injects the inherited tool definitions and run context into the child. Short text can be sent in full. | No main-Agent full conversation, reasoning, or main system prompt replay, and no added session ID, turn, attempt, timestamp, or usage metadata in the input. Free text can itself contain identifiers; the child can use inherited tools for workspace inspection and non-mutating checks. |
 | Main Agent | Validated, templated feedback that can enter the main session's message history. | No raw model response and no changes to tool permissions, approvals, sandbox, model settings, or `/goal`. |
 | Web connection | Session status, history, and bounded `detail`, which may include model-generated requirements, findings, or questions. | Schema checks and single-line formatting do not detect secrets. The route does not expose the full input snapshot. |
 | Plugin logs | Status lines contain session ID, turn, state, and optional error code. Metrics contain counts, durations, rates, or `unknown`. | No `detail`, raw prompts, model text, tool output, file content, or clarification text. |
@@ -232,11 +243,11 @@ The optional `connection` service registers `GET /api/fortisloop.status?sessionI
 
 - `sessionId` must be 1 to 200 characters. If supplied, `turn` must be a non-negative safe integer in decimal digits. Invalid parameters or missing records return `{ status: null, history: [] }`. Without `turn`, status and history each use their own highest turn. These can differ after cancellation, so specify `turn` to inspect a particular turn.
 - `MAX_RETAINED_STATUSES_PER_SESSION = 32` limits the number of recorded turns per session, not the number of status entries. History follows publication order within each turn. The earliest inserted turn is evicted first.
-- `PublicStatus` requires `state` and `turn`. Optional `detail` is a single-line summary of at most 600 characters, with findings or questions as appropriate. `BLOCKED` includes the `suggestion` as an unblock condition; the end may be clipped. Only `error` has a `code`. `activities` is a compatibility field with a legacy controller capacity of `MAX_STATUS_ACTIVITIES = 64`. The current Host collects no verification activities.
+- `PublicStatus` requires `state` and `turn`. Optional `detail` is a single-line summary of at most 600 characters, with findings or questions as appropriate. `BLOCKED` includes the `suggestion` as an unblock condition; the end may be clipped. Only `error` has a `code`. `activities` are the verifier subagent's activities on `reviewing` history entries, with controller capacity `MAX_STATUS_ACTIVITIES = 64`; the Host reports the child's real reasoning (`thinking`) and tool activities (for example `read`, `commands`, with redacted input/output), which the client expands row by row like DSH inline activity summaries. Activity text is redacted and bounded by kind (240-character preview, 8,000-character reasoning detail, 4,000-character input/output detail), never logged; main-Agent repair steps remain in DSH's native process summary and are not verifier activities.
 
-`client/client.js` injects `['slots', 'locale', 'uiConversation']` at runtime. The manifest sets `dsh.client.inject` to `["@deepseek-ai/dsh-client-ui-chat"]`. Web rows combine FortisLoop, a status label, and optional `detail`, without a separate `code`. Process logs remain available without the Web connection.
+`client/client.js` injects `['slots', 'locale', 'uiConversation']` at runtime. The manifest sets `dsh.client.inject` to `["@deepseek-ai/dsh-client-ui-chat"]` and `dsh.client.external` to `["@deepseek-ai/dsh-client-ui-primitives/client"]` (loading native UI components through the DSH module table). Web rows combine FortisLoop, a status label, and optional `detail`, without a separate `code`; `activities` on `reviewing` history entries render as expandable Thinking/tool child rows (`aria-expanded`, each toggled independently), with details taken from redacted, bounded fields and never from logs. Activity child rows use DSH native icon components with the same mapping as the native process summary: `thinking`→`IconThinkOutlineRegular`, `read`/`webFetch`→`IconBrowseOutlineRegular`, `search`→`IconSearchOutlineRegular`, `edit`/`write`→`IconEditOutlineRegular`, `commands`→`IconApiOutlineRegular`, `webSearch`→`IconGlobeOutlineRegular`, subagents→`IconAgentsOutlineRegular`, `tools`→`IconSparkleRegular`; expansion uses `IconChevronDownOutlineRegular`/`IconChevronUpOutlineRegular`, with no custom inline SVG icons. Process logs remain available without the Web connection.
 
-1. The client registers `conversation.chat.node` renderers for `fortisloop-status-1` through `fortisloop-status-8`. `MAX_REVIEW_SLOTS = 8` is compatibility capacity, not the review budget. A normal task usually needs only the first two slots.
+1. The client registers `conversation.chat.node` renderers for `fortisloop-status-1` through `fortisloop-status-8`. `MAX_REVIEW_SLOTS = 8` matches the eight-review limit. A normal task uses at most the first 8 slots.
 2. A non-empty `assistant/message` without tool-call blocks is a stop candidate. The following `step/end` increments `boundaries`. When `boundaries === slot`, the node takes `anchorSeq = step/end.seq + 0.06`. With `groupTree: 'turn'`, rows are peers of the native process summary, leaving repair steps between attempts.
 3. The client polls every 800 ms while open and reads once on close. Slot N looks for the first terminal state between the Nth `reviewing` and the next `reviewing`. A failed clarification send can therefore leave a clarification row on screen. Check the route's latest status and logs for the error.
 4. On close the slot with `closed && boundaries === slot` gets `visibility: 'hidden'`; earlier results stay in place. `conversation.chat.turnTail` (id `fortisloop-status`, order 90) uses `tailView` to show only the last attempt's result, preserving native `lastContent`, fork, and reply-action anchors. A closed attempt with only `reviewing` is hidden. UI tests can inspect `data-fortisloop-status`, `data-fortisloop-row`, and `data-fortisloop-slot`.
@@ -260,8 +271,8 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ## <a id="compatibility"></a>Compatibility and verification scope
 
-`v0.1.0-beta.2` (2026-12-27) declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`, with a minimum of `0.3.0-alpha.1`. This excludes 0.2.x and other 0.4 alphas. The older `v0.1.0-beta.1` asset supports only exact `0.3.0-rc.5`. A local rebuild can also differ from a published asset; check the source, version, and actual artifact rather than inferring behavior from the package version alone. See the [environment matrix](usage.en.md#compatibility).
+`v0.1.0-beta.3` (2026-12-27) declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`, with a minimum of `0.3.0-alpha.1`. This excludes 0.2.x and other 0.4 alphas. The previous `v0.1.0-beta.2` used a shared-`llm` direct request and the older budget; the older `v0.1.0-beta.1` asset supports only exact `0.3.0-rc.5`. A local rebuild can also differ from a published asset; check the source, version, and actual artifact rather than inferring behavior from the package version alone. See the [environment matrix](usage.en.md#compatibility).
 
-The 7/7 result recorded in the [changelog](../CHANGELOG.en.md) applies to DSH `0.3.0-rc.5`, the pinned development version. `tests/host/fortisloop-host.test.ts` loads the packed entry in the real Agent Loop with a scripted model, fixture tools, and a test double for the connection route. Evidence for `0.3.0-alpha.1`, `0.3.0-rc.1`, and `0.4.0-alpha.1` comes from earlier installation and runtime checks, not a full run of the 7 tests on each version.
+The 8/8 result recorded in the [changelog](../CHANGELOG.en.md) applies to DSH `0.3.0-rc.5`, the pinned development version. `tests/host/fortisloop-host.test.ts` loads the packed entry in the real Agent Loop with a scripted model, fixture tools, and a test double for the connection route. Evidence for `0.3.0-alpha.1`, `0.3.0-rc.1`, and `0.4.0-alpha.1` comes from earlier installation and runtime checks, not a full run of the 8 tests on each version.
 
 See [Contributing](../CONTRIBUTING.en.md#tests-and-checks) for verification commands. The [offline evaluation](../eval/offline/README.en.md) reproduces protocol decisions and input-prefix comparisons on synthetic tasks. It cannot measure live model accuracy, provider cache hits, cost, or latency.

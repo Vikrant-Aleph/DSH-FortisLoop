@@ -59,11 +59,17 @@ class HooksHarness {
     type: unknown,
     props: Record<string, unknown> | null,
     ...children: unknown[]
-  ): TreeNode => ({
-    type: typeof type === 'string' ? type : String(type),
-    props: props ?? {},
-    children,
-  })
+  ): TreeNode => {
+    if (typeof type === 'function') {
+      const rendered = (type as (input: Record<string, unknown> | null) => TreeNode | null)(props)
+      if (rendered !== null && rendered !== undefined) return rendered
+    }
+    return {
+      type: typeof type === 'string' ? type : String(type),
+      props: props ?? {},
+      children,
+    }
+  }
 
   readonly useState = <T>(initial: T): readonly [T, (next: T | ((previous: T) => T)) => void] => {
     const slot = this.index++
@@ -185,8 +191,30 @@ function mountClient(
     useState: harness.useState,
     useEffect: harness.useEffect,
   }
+  const nativeIcons = Object.fromEntries(
+    [
+      'IconAgentsOutlineRegular',
+      'IconApiOutlineRegular',
+      'IconBrowseOutlineRegular',
+      'IconChevronDownOutlineRegular',
+      'IconChevronUpOutlineRegular',
+      'IconEditOutlineRegular',
+      'IconGlobeOutlineRegular',
+      'IconSearchOutlineRegular',
+      'IconSparkleRegular',
+      'IconThinkOutlineRegular',
+    ].map((name) => [
+      name,
+      (props: Record<string, unknown> | null): TreeNode => ({
+        type: 'svg',
+        props: { ...(props ?? {}), 'data-native-icon': name },
+        children: [],
+      }),
+    ]),
+  )
   const plugin = entry.factory((name) => {
     if (name === 'react') return react
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return nativeIcons
     throw new Error(`unexpected client require: ${name}`)
   })
   const locales: { namespace: string; dicts: Dicts }[] = []
@@ -384,9 +412,10 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     expect(mounted.nodeDefinitions).toHaveLength(8)
 
     const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
-      dsh: { client: { inject: string[] } }
+      dsh: { client: { inject: string[]; external: string[] } }
     }
     expect(packageJson.dsh.client.inject).toEqual(['@deepseek-ai/dsh-client-ui-chat'])
+    expect(packageJson.dsh.client.external).toEqual(['@deepseek-ai/dsh-client-ui-primitives/client'])
 
     const { namespace, dicts } = at(mounted.locales, 0)
     expect(namespace).toBe('fortisloop')
@@ -810,10 +839,18 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
       ;(button.props.onClick as () => void)()
       return button
     }
-    expandOuter(at(rows, 0))
+    const outerCollapsed = expandOuter(at(rows, 0))
+    expect(((outerCollapsed.children[0] as TreeNode).children[0] as TreeNode).props['data-native-icon']).toBe(
+      'IconChevronDownOutlineRegular',
+    )
     rows = rootRows(harness.render(component, props))
     let children = groupChildren(at(rows, 0)) ?? []
     expect(children).toHaveLength(3)
+    expect(
+      (((at(rows, 0).children[0] as TreeNode).children[0] as TreeNode).children[0] as TreeNode).props[
+        'data-native-icon'
+      ],
+    ).toBe('IconChevronUpOutlineRegular')
 
     // Thinking: native-style title/dot/summary header, icon idle -> chevron on
     // hover/open, expanded full reasoning in the indented think body.
@@ -830,14 +867,21 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     const chevron = thinkLeading.children[1] as TreeNode
     expect(icon.props.className).toBe('fl-act-icon')
     expect((icon.children[0] as TreeNode).type).toBe('svg')
+    expect((icon.children[0] as TreeNode).props['data-native-icon']).toBe('IconThinkOutlineRegular')
     expect(chevron.props.className).toBe('fl-act-chevron')
     expect((chevron.children[0] as TreeNode).type).toBe('svg')
+    expect((chevron.children[0] as TreeNode).props['data-native-icon']).toBe('IconChevronDownOutlineRegular')
     expect(think.children[1]).toBeNull()
     ;(thinkHeader.props.onClick as () => void)()
 
     rows = rootRows(harness.render(component, props))
     children = groupChildren(at(rows, 0)) ?? []
     expect((at(children, 0).children[0] as TreeNode).props['aria-expanded']).toBe(true)
+    const thinkChevron = ((at(children, 0).children[0] as TreeNode).children[0] as TreeNode)
+      .children[1] as TreeNode
+    expect((thinkChevron.children[0] as TreeNode).props['data-native-icon']).toBe(
+      'IconChevronUpOutlineRegular',
+    )
     const thinkBody = at(children, 0).children[1] as TreeNode
     expect(thinkBody.props.className).toContain('fl-act-body-think')
     const thinkText = thinkBody.children[0] as TreeNode
@@ -851,6 +895,11 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     expect(command.props['data-act-state']).toBe('ok')
     expect(commandHeader.type).toBe('button')
     expect(activityRowText(command)).toBe('运行命令 · pnpm test --run')
+    expect(
+      (((commandHeader.children[0] as TreeNode).children[0] as TreeNode).children[0] as TreeNode).props[
+        'data-native-icon'
+      ],
+    ).toBe('IconApiOutlineRegular')
     expect(command.children[1]).toBeNull()
     ;(commandHeader.props.onClick as () => void)()
 
@@ -879,6 +928,9 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     expect(read.props['data-fortisloop-activity']).toBe('read')
     expect(read.props['data-act-state']).toBe('error')
     expect(activityRowText(read)).toBe('读取 · src/cart.ts')
+    const readSvg = (((read.children[0] as TreeNode).children[0] as TreeNode).children[0] as TreeNode)
+      .children[0] as TreeNode
+    expect(readSvg.props['data-native-icon']).toBe('IconBrowseOutlineRegular')
     const readHeader = read.children[0] as TreeNode
     expect(readHeader.props['data-act-state']).toBe('error')
     ;(readHeader.props.onClick as () => void)()
@@ -899,6 +951,56 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     children = groupChildren(at(rows, 0)) ?? []
     expect(at(children, 0).children[1]).toBeNull()
     expect(at(children, 1).children[1]).not.toBeNull()
+    harness.unmount()
+  })
+
+  it('renders every activity kind with the matching DSH native icon component', async () => {
+    const expected: Record<string, string> = {
+      thinking: 'IconThinkOutlineRegular',
+      read: 'IconBrowseOutlineRegular',
+      search: 'IconSearchOutlineRegular',
+      edit: 'IconEditOutlineRegular',
+      write: 'IconEditOutlineRegular',
+      commands: 'IconApiOutlineRegular',
+      webSearch: 'IconGlobeOutlineRegular',
+      webFetch: 'IconBrowseOutlineRegular',
+      subagents: 'IconAgentsOutlineRegular',
+      tools: 'IconSparkleRegular',
+    }
+    const kinds = Object.keys(expected)
+    const harness = new HooksHarness()
+    const mounted = mountClient(
+      harness,
+      responseWith([
+        {
+          state: 'reviewing',
+          turn: 1,
+          activities: kinds.map((kind) => ({ kind, text: `${kind} activity` })),
+        },
+        { state: 'passed', turn: 1, tests: 'verified' },
+      ]),
+    )
+    const component = componentFor(mounted, 'turnTail')
+    const t = (key: string): string => mounted.locales[0]?.dicts.en[key] ?? key
+    const props = turnTailProps(1, t)
+    harness.render(component, props)
+    harness.runEffects()
+    await flush()
+    let rows = rootRows(harness.render(component, props))
+    const outerHeader = at(rows, 0).children[0] as TreeNode
+    ;(outerHeader.props.onClick as () => void)()
+    rows = rootRows(harness.render(component, props))
+    const children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(kinds.length)
+    kinds.forEach((kind, index) => {
+      const header = at(children, index).children[0] as TreeNode
+      const leading = header.children[0] as TreeNode
+      const icon = leading.children[0] as TreeNode
+      const svg = icon.children[0] as TreeNode
+      expect(svg.type).toBe('svg')
+      expect(svg.props['data-native-icon']).toBe(expected[kind])
+      expect(svg.props['size']).toBe(14)
+    })
     harness.unmount()
   })
 

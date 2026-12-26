@@ -2,47 +2,57 @@
 
 简体中文 | [English](usage.en.md)
 
-主 Agent 准备结束一轮普通对话时，FortisLoop 会另发一次模型请求，核对你的要求和执行证据。发现遗漏或缺少证据时，它可以请同一个主 Agent 继续处理，再验收一次。
+主 Agent 准备结束一轮普通对话时，FortisLoop 会启动独立验收子 Agent，核对你的要求和执行证据。只要当轮验收和反馈预算还有剩余，发现遗漏或缺少证据时可以请同一个主 Agent 继续处理并再次验收；每轮最多 8 次验收、7 条自动修复反馈，第八次验收后只保留结论。
 
 [选安装包](#compatibility) · [安装](#install) · [验证安装](#verify-installation) · [看验收结果](#status-and-logs) · [改配置](#configuration) · [排障](#troubleshooting) · [查日志](#logs-and-diagnostics) · [费用与隐私](#cost-and-privacy) · [验收限制](#limits) · [卸载](#uninstall)
 
-## <a id="compatibility"></a>选择安装包：beta.2 改变了验收机制
+## <a id="compatibility"></a>选择安装包与版本兼容性
 
-当前 GitHub 预发布版是 [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)，插件页显示 `DSH-FortisLoop 0.1.0-beta.2`。本仓库当前 `main` 的 `package.json` 版本也是 `0.1.0-beta.2`。更早的 `v0.1.0-beta.1` 行为不同，请按版本和来源选包。
+当前 GitHub 预发布版是 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)，插件页显示 `DSH-FortisLoop 0.1.0-beta.3`。本仓库当前 `main` 的 `package.json` 版本也是 `0.1.0-beta.3`。更早的预发布版机制不同，请按版本和来源选包。
 
-| 来源 | DSH 要求 | 如何辨认 |
+| 来源 | DSH 要求 | 验收机制与适用场景 |
 | --- | --- | --- |
-| [v0.1.0-beta.2 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27） | `engines.dsh` 为 `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 推荐安装。通过共享 `llm` 服务直接验收，有双语描述、图标和 `.en.md` 英文文档。 |
-| 由当前 `main` 在本地构建的 `v0.1.0-beta.2` 源码 | 同上 | 适合修改源码或验证本地改动。版本号与发布包相同，重新打包的校验值可能不同；不要用发布页校验值核对本地构建。 |
-| [v0.1.0-beta.1 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26） | 仅 `0.3.0-rc.5` | 较早的构建，使用旧验收流程、旧图标、`.zh-CN.md` 中文文档和英文描述。运行行为以随包文档为准。 |
+| [v0.1.0-beta.3 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27） | `engines.dsh` 为 `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 推荐安装。独立 `spawn` 子 Agent 验收，继承主 Agent 工具与运行权限，每轮 8 次验收、7 条反馈；含双语描述、图标与活动子行。 |
+| 由当前 `main` 在本地构建的 `v0.1.0-beta.3` 源码 | 同上 | 适合修改源码或验证本地改动。版本号与发布包相同，重新打包的校验值可能不同；不要用发布页校验值核对本地构建。 |
+| [v0.1.0-beta.2 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27） | 同上 | 上一版；共享 `llm` 的直接请求、旧预算，不含当前子 Agent 工具继承与活动子行。 |
+| [v0.1.0-beta.1 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26） | 仅 `0.3.0-rc.5` | 更早的构建，使用旧验收流程、旧图标和 `.zh-CN.md` 中文文档。 |
 
-插件未发布到 npm。克隆[仓库](https://github.com/Vikrant-Aleph/DSH-FortisLoop)取得远端已提交的源码；要使用本地未提交的改动，请在包含这些改动的工作区构建。检查源码时还可确认 `src/index.ts` 声明了 `inject = ['llm']`，仅凭版本号或兼容范围无法确认验收流程。
+插件未发布到 npm。克隆[仓库](https://github.com/Vikrant-Aleph/DSH-FortisLoop)取得远端已提交的源码；要使用本地未提交的改动，请在包含这些改动的工作区构建。检查源码时还可确认 `src/index.ts` 声明了 `inject = []`，并通过可选的 `subagents` 服务与 `spawn` provider 启动独立验收子 Agent；仅凭版本号或兼容范围无法确认验收流程。
 
 ### 核对运行环境和验证记录
 
-用 `dsh --version` 查看将要使用的 CLI 版本。`v0.1.0-beta.2` 声明支持 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`：最低为 `0.3.0-alpha.1`，覆盖从该版本起的 0.3 系列，0.4 系列只纳入 `0.4.0-alpha.1`。不支持 0.2.x。
+用 `dsh --version` 查看将要使用的 CLI 版本。`v0.1.0-beta.3` 声明支持 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`：最低为 `0.3.0-alpha.1`，覆盖从该版本起的 0.3 系列，0.4 系列只纳入 `0.4.0-alpha.1`。不支持 0.2.x。
 
 | DSH 版本 | 项目记录的验证范围 |
 | --- | --- |
-| `0.3.0-rc.5` | 当前宿主集成套件共 7 项，记录结果为 7/7 通过。测试使用脚本化模型响应，不代表真实提供方的通过率。 |
+| `0.3.0-rc.5` | 当前宿主集成套件共 8 项，当前记录为 8/8 通过。测试使用脚本化模型响应，不代表真实提供方的通过率。 |
 | `0.3.0-alpha.1`、`0.3.0-rc.1`、`0.4.0-alpha.1` | 有较早的安装和运行验证记录，未用当前整套测试逐版本复跑。 |
 | `0.2.x`、其他 0.4 版本 | 不在声明范围内；没有 0.2.x 运行验证。 |
 
-`v0.1.0-beta.2` 要求 Node.js `^24.22.3 || >=26.13.1`（不含 Node 25）。项目在 Windows 上使用 Node.js 24.22.3 和 pnpm 11.28.5 验证；运行时代码没有按操作系统分支，但这里不推断其他平台的结果。`packageManager` 固定的 pnpm 11.28.5 用于开发和安装，插件运行时不依赖 pnpm。
+`v0.1.0-beta.3` 要求 Node.js `^24.22.3 || >=26.13.1`（不含 Node 25）。项目在 Windows 上使用 Node.js 24.22.3 和 pnpm 11.28.5 验证；运行时代码没有按操作系统分支，但这里不推断其他平台的结果。`packageManager` 固定的 pnpm 11.28.5 用于开发和安装，插件运行时不依赖 pnpm。
+
+## 术语速查
+
+- **轮次（turn）**：一条真实用户输入驱动的主 Agent 执行区间；每轮的验收和自动反馈预算独立计算，轮次结束即释放任务计数。
+- **任务（task）**：当前仍然有效的需求与澄清上下文；澄清的已答/待答记录按会话跨轮保留，必要时从较早的需求轮次恢复原任务范围。
+- **Profile / `$DSH_HOME/profiles/<name>/cordis.patch.yml`**：DSH 的配置档案与插件配置入口；`desktop` 用于桌面应用，`web` 用于普通网页/命令行档案，两者独立。
+- **`subagents` / `spawn`**：DSH 的子 Agent 服务及进程内启动提供方。每次验收由它创建全新子 Agent，子 Agent 继承主 Agent 的预设、模型路由、工具与运行权限。
+- **`agent.steer()`**：插件向同一个主 Agent 追加源类型为 `fortisloop-review` 的消息；它不是新的用户授权，也不计入需求。
+- **Web Connection**：DSH 的网页连接服务，只有它存在时才注册状态路由；没有它仍可通过进程日志观察验收。
 
 ## <a id="install"></a>安装与加载
 
 安装会影响所选配置档案中的所有会话。只安装可信来源的插件：宿主插件在 DSH 进程中运行。启用后，验收可能向会话的模型提供方发送工具输出和文件内容，详见[费用与隐私](#cost-and-privacy)。
 
-`v0.1.0-beta.2` 需要 DSH 共享的 `llm` 服务和可用的会话模型路由。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
+`v0.1.0-beta.3` 需要可用的会话模型路由；每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
 
-### 安装 v0.1.0-beta.2 GitHub 预发布版
+### 安装 v0.1.0-beta.3 GitHub 预发布版
 
-从 [v0.1.0-beta.2 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) 下载 `dsh-fortisloop-0.1.0-beta.2.tgz` 和 `dsh-fortisloop-0.1.0-beta.2.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
+从 [v0.1.0-beta.3 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) 下载 `dsh-fortisloop-0.1.0-beta.3.tgz` 和 `dsh-fortisloop-0.1.0-beta.3.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.3.tgz.sha256
 ```
 
 将 `Hash` 与校验文件开头的 SHA-256 逐位比较（忽略大小写）。不一致就不要安装。匹配后，**桌面或网页界面**可打开 **插件 → 添加插件**，填入下载的 `.tgz` 的绝对路径，安装后点 **立即启用**；直接关闭对话框会让插件保持关闭。**命令行**按[安装压缩包](#cli-install)操作。按界面提示决定是否重启。
@@ -61,26 +71,20 @@ pnpm build
 
 桌面应用使用保留档案 `desktop`，与 `web` 相互独立。建议用桌面应用的插件页。npm 版 CLI 不能管理 `desktop`；若用桌面应用附带的命令管理该档案，须先启动应用完成初始化，再完全退出应用。
 
-### 安装更早的 v0.1.0-beta.1
+### 安装更早的预发布版
 
-仅在需要旧验收流程且 DSH 恰为 `0.3.0-rc.5` 时，从 [v0.1.0-beta.1 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) 下载 `.tgz` 和 `dsh-fortisloop-0.1.0-beta.1.tgz.sha256`。在下载目录运行：
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.1.tgz | Format-List Hash
-```
-
-用文本编辑器打开校验文件，逐位比较开头的 SHA-256 与命令输出（忽略大小写）。不一致就不要安装。匹配后可按下节安装，后续配置和验收说明请查阅旧包自带的文档。
+仅在需要复现旧行为时使用。`v0.1.0-beta.2`（共享 `llm` 的直接请求、旧预算）与 `v0.1.0-beta.1`（仅 DSH `0.3.0-rc.5`、旧验收流程与旧文档）可从各自[发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases)下载 `.tgz` 和对应的 `.tgz.sha256`，按同目录哈希方式核对后安装，并查阅随包文档。当前指南只描述 `v0.1.0-beta.3`。
 
 ### <a id="cli-install"></a>命令行安装压缩包
 
 在所选压缩包的目录中运行。下文用 `web` 举例，其他普通配置档案请把所有命令中的 `web` 换成同一个档案名。
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz
 dsh --profile web --dump-config
 ```
 
-POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.2.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
+POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.3.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
 
 安装成功后，启动或重启相应的 DSH 进程（例如 `dsh web`）。
 
@@ -100,19 +104,19 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.2.tgz`；从其他目录安装时�
 | --- | --- | --- |
 | `正在验收…` | `reviewing` | 正在尝试独立验收。等结果；不必重复发送任务。 |
 | `验收通过` | `passed` | 模型认为现有证据支持要求。重要改动仍需自行核对。 |
-| `仍有遗漏 · 需要修复` | `incomplete` | 有明确遗漏或错误。查看具体缺口，等主 Agent 处理；若复验后仍有遗漏，新开一轮指出剩余问题。 |
+| `仍有遗漏 · 需要修复` | `incomplete` | 有明确遗漏或错误。查看具体缺口，等主 Agent 处理；若第八次验收后仍有遗漏，再新开一轮指出剩余问题。 |
 | `未验证 · 证据不足` | `unverified` | 先核实已有实现。若缺少测试记录，请主 Agent 在最后一次修改之后运行相关测试。 |
 | `需要澄清 · 等待你的回答` | `needs-clarification` | 回答主 Agent 的问题。若它没有提问，可按状态行中的问题直接回复。 |
 | `受阻 · 需要你提供条件或权限` | `blocked` | 查看阻塞原因和解除条件。通过安全渠道配置所需权限或资源，再发起新一轮。不要在对话中粘贴密钥。 |
 | `独立验收未完成` | `error` | 原流程继续，不算通过，也不会自动重试。到日志中查[错误代码](#error-codes)。 |
 
-每个任务在同一轮内最多两次验收（首次加一次复验），最多一条自动修复反馈。只有 `incomplete` 和 `unverified` 会在两项预算都有剩余时触发修复反馈，由同一个主 Agent 处理，下一次符合条件的停止才复验。`passed` 和 `blocked` 不发反馈。
+每个任务在同一轮内最多 8 次验收（首次加入最多七次复验），最多 7 条自动修复反馈。只有 `incomplete` 和 `unverified` 会在两项预算都有剩余时触发修复反馈，由同一个主 Agent 处理，下一次符合条件的停止才复验；第八次验收后不再自动继续。`passed` 和 `blocked` 不发反馈。验收本身由独立子 Agent 执行，它继承主 Agent 的工具与运行权限，但提示词要求仅用于读取、检索和运行不会修改文件的检查。
 
 ### <a id="test-evidence"></a>为什么说“测试过了”还不够？
 
 例如，要求“修复购物车总价并运行回归测试”。主 Agent 先跑测试，随后又改了代码，先前的通过记录就过期了。请让它在最后一次修改后单独运行测试，并保留工具结果。
 
-插件识别到测试要求时，会额外检查最近一次已识别修改之后的最后一条测试记录。即使模型判定通过，测试失败也会改判为 `incomplete`，缺少可用通过记录则改判为 `unverified`。有通过记录也不保证其他要求已满足。验收本身不会运行测试。
+插件识别到测试要求时，会额外检查最近一次已识别修改之后的最后一条测试记录。即使模型判定通过，测试失败也会改判为 `incomplete`，缺少可用通过记录则改判为 `unverified`。有通过记录也不保证其他要求已满足。验收子 Agent 可以使用继承的工具运行只读检查或不会修改文件的测试；修复编辑由主 Agent 执行。只读是提示词约束，不是插件强制的沙箱。
 
 ### <a id="clarifications"></a>如何回答澄清问题或补充要求？
 
@@ -147,7 +151,7 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.2.tgz`；从其他目录安装时�
 | 有日志，网页没有状态行 | 确认网页连接服务和聊天界面可用。检查插件页的客户端同步提示，必要时重试同步或刷新页面。历史超出保留范围、会话已销毁或插件已重新加载时，旧行不能恢复。 |
 | 既无状态行也无日志 | 检查运行档案是否显示 `fortisloop` 的 `info` 日志，再用[验证示例](#verify-installation)排除[跳过条件](#limits)。 |
 | 状态一直是 `正在验收…` | 检查模型服务与网络。插件会等待提供方完成；改 `timeoutMs` 无效。若取消任务，先检查已有改动，再决定是否重做。 |
-| 状态行不能展开 | 正常。当前验收不调用工具，也不启动子 Agent。查看 DSH 原生过程摘要了解主 Agent 的修复步骤。 |
+| 状态行不能展开 | 有验收子 Agent 活动时，状态行下方应显示可展开的思考或工具子行；点击子行查看脱敏、限长的推理摘录或工具输入/输出摘要。没有活动时状态行是普通行；刷新页面或重启 Desktop 以加载新版本。主 Agent 修复步骤仍在 DSH 原生过程摘要中。 |
 | 保存补丁后没变化或出现 `dsh-fortisloop: config…` | 核对列表结构、编码和布尔值，不能写成字符串 `"false"`。检查更高优先级的主目录补丁或启动参数是否覆盖该项，再按[配置](#configuration)重载。 |
 | `pnpm docs:render` 或贡献者检查失败 | 这些不是运行时要求。检查 Chrome、Edge 或 `PUPPETEER_EXECUTABLE_PATH`，并核对文档和资源文件，见[贡献指南](../CONTRIBUTING.md#tests-and-checks)。 |
 
@@ -157,9 +161,8 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0-beta.2.tgz`；从其他目录安装时�
 
 | `code` | 含义和检查方向 |
 | --- | --- |
-| `request-failed` | 无法取得当前会话的模型路由，或请求失败。检查提供方配置、模型可用性和连接。 |
-| `invalid-stream` | 响应流格式异常或缺少正常结束信号。检查提供方或代理的流式响应。 |
-| `truncated-output` | 验收输出达到模型上限或超过插件的长度限制。与主 Agent 输出截断导致跳过验收不同。 |
+| `request-failed` | 验收子 Agent 无法启动或结束：缺少 `subagents` 服务或 `spawn` provider、启动/结果等待失败、未收到外部取消信号却以 `aborted` 结束，或以 `error`、`refusal` 等其他非 `completed` 原因结束。检查 DSH 子 Agent 服务、父级工具与运行权限，以及当前会话模型路由。 |
+| `truncated-output` | 验收子 Agent 以 `max-tokens` 结束（提供方默认输出预算耗尽）。插件不设置固定 `maxTokens` 或字符上限；其他失败结束归入 `request-failed`。主 Agent 输出截断则直接跳过验收。 |
 | `invalid-json` | 验收返回空文本或无法解析的 JSON。 |
 | `invalid-verdict` | JSON 不符合五字段协议，或结论与所列问题互相矛盾。协议见[架构](architecture.md)。 |
 | `steer-failed` | 无法生成反馈或送达主 Agent。检查对话是否仍有效，确认主 Agent 实际做了什么，再决定如何继续。 |
@@ -186,11 +189,11 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ## <a id="cost-and-privacy"></a>费用与隐私
 
-每次验收通过共享服务的 `ctx.llm.stream` 向当前会话配置的同一提供方和模型路由发起一次独立请求，使用固定系统提示和一条单独的用户消息。它会增加用量和等待时间；主 Agent 为补充证据或修复问题而调用模型和工具，还会另有开销。验收没有插件设置的超时或截止时间，旧配置键 `timeoutMs` 会被忽略。
+每次验收通过可选的 `subagents` 服务及其 `spawn` provider 启动一个全新的独立子 Agent，使用继承自当前会话的提供方和模型路由；它以主 Agent 为父级并拥有独立上下文，继承主 Agent 的工具与运行权限（用于读取、检索和运行不会修改文件的检查），不重放主 Agent 的对话历史。插件向子 Agent 传入一条初始任务消息：固定的验收指令在前，随后是序列化后的用户材料；DSH 自身的子 Agent 系统提示、工具定义与运行上下文另由宿主提供。它会增加用量和等待时间；主 Agent 为补充证据或修复问题而调用模型和工具，还会另有开销。验收没有插件设置的超时或截止时间，旧配置键 `timeoutMs` 会被忽略。
 
 ### 哪些内容会发送给模型？
 
-宿主从会话事件中选择材料，不把主 Agent 的整段历史、角色、系统提示、推理过程或工具权限交给验收模型。请求不会专门附上会话 ID、轮次、尝试次数、时间戳或用量统计。不同会话不共用验收材料。
+宿主从会话事件中选择材料，不重放主 Agent 的完整历史、推理过程或主系统提示；请求也不会专门附上会话 ID、轮次、尝试次数、时间戳或用量统计。验收子 Agent 继承主 Agent 的工具定义与运行权限，这是 DSH 子 Agent 上下文的一部分。不同会话不共用验收材料。
 
 | 材料 | 可能包含的内容 |
 | --- | --- |
@@ -204,7 +207,7 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ### 哪些内容会留下？
 
-状态包含 `state` 和 `turn`，可附 `detail`、`code` 和 `activities`。网页的 `detail` 最多 600 字符，可能包含摘要、缺口、问题或解除条件；当前宿主不采集验收活动。每个会话仅在内存中保留最近 32 个有状态的轮次；会话或 Agent 销毁、插件卸载或进程重启后会清除。
+状态包含 `state` 和 `turn`，可附 `detail`、`code` 和 `activities`。`reviewing` 历史条目携带验收子 Agent 的活动：`thinking` 显示其脱敏、限长的推理，工具活动（例如 `commands` 和 `read`）显示脱敏后的输入/输出摘要；网页状态行像 DSH 行内活动摘要一样支持逐行展开查看详情。验收子 Agent 继承主 Agent 的工具与运行权限，但只读检查是提示词约束，不是插件强制的沙箱；主 Agent 的修复步骤仍留在 DSH 原生过程摘要中。网页的 `detail` 最多 600 字符，可能包含摘要、缺口、问题或解除条件。每个会话仅在内存中保留最近 32 个有状态的轮次；会话或 Agent 销毁、插件卸载或进程重启后会清除。
 
 FortisLoop 状态日志包含轮次、状态、可选错误代码和会话 ID，不写 `detail`、提示词、工具输出、文件正文或澄清问题。分享诊断时请遮盖会话 ID，勿附完整对话、配置或敏感截图。DSH 自身的会话记录和提供方的数据保留规则另计。详见[架构中的数据边界](architecture.md#data-boundaries)。
 
@@ -214,7 +217,7 @@ FortisLoop 状态日志包含轮次、状态、可选错误代码和会话 ID，
 - 可选的 `sessionProjections` 服务通过 `userQuestions` 表明主 Agent 正在等回答时，插件跳过验收。`open` 表示正在等；`continued` 表示主 Agent 已继续，即使仍可稍后回答也不算等待。单凭问号不会跳过。
 - 选择需求时，插件先看当前轮的全部有效输入。只有它们都属于续写、修订、引用或澄清回答，才沿着这条链回溯到首个实质请求。主题相同不代表同一任务。写成独立新请求时，先前的约束和工具证据可能不会带入。可用“只”“再”“保留”“改回”等明确衔接，或重述重要条件。
 - 插件按措辞判断任务边界，不额外调用模型改写要求。“就按你说的”这类回答只有在能从紧邻的提问中识别出明确建议时，才会附上对应建议句。判断任务、修改和测试的规则都可能误判；模型也可能漏掉错误或提出不必要的要求。验收通过不能证明结果一定正确。
-- 不支持按会话开关、手动复验、自定义验收提示、替换验收模型或预设，也没有活动仪表盘、规划器或跨会话记忆。
+- 不支持按会话开关、手动复验、自定义验收提示、替换验收模型或预设，也没有独立的活动仪表盘、规划器或跨会话记忆；验收器活动以可展开子行内联在状态行中。
 
 ## <a id="uninstall"></a>卸载
 

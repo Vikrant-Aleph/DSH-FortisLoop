@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { createActivityCollector, extractActivities } from '../../src/core/activity.js'
+import {
+  createActivityCollector,
+  extractActivities,
+  reasoningActivity,
+  verifierInputActivity,
+} from '../../src/core/activity.js'
+import { buildEvidenceSnapshot } from '../../src/core/evidence.js'
+import { cartTurn } from '../helpers/fixtures.js'
 
 const event = (type: string, data: unknown, seq = 1): { type: string; seq: number; data: unknown } => ({
   type,
@@ -239,5 +246,81 @@ describe('activity extraction and collected details', () => {
     const [finished] = collector.consume(result('long', `passed\n${'o'.repeat(5_000)}`, false))
     expect(finished?.output?.length).toBeLessThanOrEqual(4_000)
     expect(finished?.output?.includes('chars omitted')).toBe(true)
+  })
+})
+
+describe('direct verifier stream activities', () => {
+  it('reports the bounded read activity describing the verifier input, including tool evidence and artifact paths', () => {
+    const snapshot = buildEvidenceSnapshot(cartTurn({ test: true }).build(), 1, undefined, {
+      readArtifact: () => ({ content: 'secret file body', truncated: true }),
+    })
+    expect(snapshot).not.toBeNull()
+    const activity = verifierInputActivity(snapshot!)
+    expect(activity).toMatchObject({ id: 'verifier:input', kind: 'read' })
+    expect(activity.text).toContain('需求')
+    expect(activity.text).toContain('文件')
+    expect(activity.input).toContain('需求：')
+    expect(activity.input).toContain('src/cart.ts')
+    expect(activity.input).toContain('(truncated)')
+    expect(activity.input).not.toContain('secret file body')
+    expect(activity.input?.length ?? 0).toBeLessThanOrEqual(4_000)
+  })
+
+  it('builds expandable thinking rows with a first-line preview and bounded redacted detail', () => {
+    const value = `First reasoning line\n${'x'.repeat(9_000)}`
+    const activity = reasoningActivity(value, 'thinking:0')
+    expect(activity).toMatchObject({
+      id: 'thinking:0',
+      kind: 'thinking',
+      text: 'First reasoning line',
+    })
+    expect(activity?.detail?.length ?? 0).toBeLessThanOrEqual(8_000)
+    expect(activity?.detail).toContain('chars omitted')
+    expect(reasoningActivity('   \n\t')).toBeUndefined()
+    expect(reasoningActivity('Single reasoning line')?.id).toBeUndefined()
+  })
+
+  it('localizes the verifier input row, includes clarifications and deliverable summary, and falls back when input is empty', () => {
+    const base = buildEvidenceSnapshot(cartTurn({ test: true }).build(), 1, undefined, {
+      readArtifact: () => ({ content: 'file text' }),
+    })
+    expect(base).not.toBeNull()
+    const clarification = { question: 'Which format?', reason: 'Changes output.', options: ['CSV', 'JSON'] }
+    const zh = verifierInputActivity({
+      ...base!,
+      priorClarifications: [clarification],
+      deliverable: '最终回答',
+      artifacts: [{ path: 'src/a.ts', content: 'file text' }],
+    })
+    expect(zh.text).toContain('条澄清')
+    expect(zh.text).toContain('交付文本')
+    expect(zh.input).toContain('先前澄清：')
+    expect(zh.input).toContain('Which format?')
+    expect(zh.input).toContain('交付文本：4 字符')
+    expect(zh.input).toContain('src/a.ts')
+    const en = verifierInputActivity({
+      ...base!,
+      language: 'en',
+      priorClarifications: [clarification],
+      deliverable: 'Final answer',
+      artifacts: [{ path: 'src/a.ts', content: 'file text', truncated: true }],
+    })
+    expect(en.text).toContain('clarification(s)')
+    expect(en.text).toContain('deliverable text')
+    expect(en.input).toContain('Prior clarifications:')
+    expect(en.input).toContain('Deliverable: 12 characters')
+    expect(en.input).toContain('(truncated)')
+    const { artifacts: _artifacts, deliverable: _deliverable, ...withoutOptional } = base!
+    for (const language of ['zh', 'en'] as const) {
+      const empty = verifierInputActivity({
+        ...withoutOptional,
+        language,
+        requirements: [],
+        evidence: [],
+        priorClarifications: [],
+      })
+      expect(empty.text).toBe(language === 'zh' ? '验收输入' : 'verification input')
+      expect(empty.input).toBeUndefined()
+    }
   })
 })

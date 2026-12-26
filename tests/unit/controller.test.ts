@@ -151,9 +151,9 @@ function nextTurnEvents(turn: number, text: string, start = 500): readonly Event
 }
 
 describe('FortisLoopController verification protocol', () => {
-  it('uses the required default budgets (2 reviews, 1 remediation feedback)', () => {
-    expect(MAX_REVIEWS_PER_TASK).toBe(2)
-    expect(MAX_STEERS_PER_TASK).toBe(1)
+  it('uses the required default budgets (8 reviews, 7 remediation feedbacks)', () => {
+    expect(MAX_REVIEWS_PER_TASK).toBe(8)
+    expect(MAX_STEERS_PER_TASK).toBe(7)
     expect(MAX_RETAINED_STATUSES_PER_SESSION).toBe(32)
   })
 
@@ -222,7 +222,7 @@ describe('FortisLoopController verification protocol', () => {
     await h.controller.handleTurnStopping(inputFor(h, events, INCOMPLETE))
     expect(h.verifyCalls).toHaveLength(1)
     expect(h.steers).toHaveLength(1)
-    expect(h.steers[0]).toContain('<fortisloop-verification>\nStatus: INCOMPLETE\nAttempt: 1/2')
+    expect(h.steers[0]).toContain('<fortisloop-verification>\nStatus: INCOMPLETE\nAttempt: 1/8')
     expect(h.steers[0]).toContain('Finding: The regression test still fails.')
     expect(h.steers[0]).toContain('</fortisloop-verification>')
     expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'incomplete', turn: 1 })
@@ -250,7 +250,7 @@ describe('FortisLoopController verification protocol', () => {
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
   })
 
-  it('two failed reviews never reset the budget or inject a second feedback', async () => {
+  it('eight failed reviews never reset the budget or inject a ninth verification', async () => {
     for (const [first, second, finalState] of [
       [INCOMPLETE, INCOMPLETE, 'incomplete'],
       [INCOMPLETE, UNVERIFIED, 'unverified'],
@@ -259,17 +259,22 @@ describe('FortisLoopController verification protocol', () => {
     ] as const) {
       const h = makeHarness()
       const events = noTestEvents()
-      await h.controller.handleTurnStopping(inputFor(h, events, first))
-      await h.controller.handleTurnStopping(inputFor(h, events, second, { boundarySeq: 600 }))
-      expect(h.verifyCalls).toHaveLength(2)
-      expect(h.steers).toHaveLength(1)
+      for (let attempt = 1; attempt <= 8; attempt += 1) {
+        await h.controller.handleTurnStopping(
+          inputFor(h, events, attempt % 2 === 1 ? first : second, { boundarySeq: 600 + attempt * 100 }),
+        )
+      }
+      expect(h.verifyCalls).toHaveLength(8)
+      expect(h.steers).toHaveLength(7)
+      expect(h.steers[0]).toContain('Attempt: 1/8')
+      expect(h.steers[6]).toContain('Attempt: 7/8')
       expect(h.controller.statusFor('session-1')).toMatchObject({ state: finalState, turn: 1 })
       expect(h.controller.statusFor('session-1')?.detail).toContain(second.issues[0]!.finding)
       // Duplicate stop at the same boundary and any later stop after the final result are no-ops.
-      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
-      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
-      expect(h.verifyCalls).toHaveLength(2)
-      expect(h.steers).toHaveLength(1)
+      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 1400 }))
+      await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 1500 }))
+      expect(h.verifyCalls).toHaveLength(8)
+      expect(h.steers).toHaveLength(7)
     }
   })
 
@@ -335,7 +340,7 @@ describe('FortisLoopController verification protocol', () => {
     await h.controller.handleTurnStopping(inputFor(h, events, CLARIFY_Q1))
     expect(h.verifyCalls).toHaveLength(1)
     expect(h.steers).toHaveLength(1)
-    expect(h.steers[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/2')
+    expect(h.steers[0]).toContain('Status: NEEDS_CLARIFICATION\nAttempt: 1/8')
     expect(h.steers[0]).toContain('Question: Which export format do you want?')
     expect(h.steers[0]).toContain('Options:\n   - CSV\n   - JSON')
     expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'needs-clarification' })
@@ -346,7 +351,7 @@ describe('FortisLoopController verification protocol', () => {
     expect(h.verifyCalls).toHaveLength(1)
     expect(h.steers).toHaveLength(1)
 
-    // A real user answer clears the wait; the same turn may use its one remaining review.
+    // A real user answer clears the wait; the same turn may use its remaining reviews.
     h.controller.handleUserInput('session-1')
     await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
     expect(h.verifyCalls).toHaveLength(2)
@@ -356,21 +361,24 @@ describe('FortisLoopController verification protocol', () => {
     expect(h.verifyCalls[1]?.snapshot.priorClarifications).toHaveLength(1)
   })
 
-  it('a clarification found at the final review still asks once, then does not run a third review in the same turn', async () => {
+  it('a clarification found at the final review still asks once, then does not run a ninth review in the same turn', async () => {
     const h = makeHarness()
     const events = noTestEvents()
-    await h.controller.handleTurnStopping(inputFor(h, events, INCOMPLETE))
-    expect(h.steers).toHaveLength(1)
-    await h.controller.handleTurnStopping(inputFor(h, events, CLARIFY_Q1, { boundarySeq: 600 }))
-    expect(h.verifyCalls).toHaveLength(2)
-    expect(h.steers).toHaveLength(2)
-    expect(h.steers[1]).toContain('Attempt: 2/2')
-    expect(h.steers[1]).toContain('Status: NEEDS_CLARIFICATION')
+    for (let attempt = 1; attempt <= 7; attempt += 1) {
+      await h.controller.handleTurnStopping(
+        inputFor(h, events, INCOMPLETE, { boundarySeq: 600 + attempt * 100 }),
+      )
+    }
+    await h.controller.handleTurnStopping(inputFor(h, events, CLARIFY_Q1, { boundarySeq: 1400 }))
+    expect(h.verifyCalls).toHaveLength(8)
+    expect(h.steers).toHaveLength(8)
+    expect(h.steers[7]).toContain('Attempt: 8/8')
+    expect(h.steers[7]).toContain('Status: NEEDS_CLARIFICATION')
     expect(h.controller.statusFor('session-1')?.state).toBe('needs-clarification')
     h.controller.handleUserInput('session-1')
-    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 700 }))
-    expect(h.verifyCalls).toHaveLength(2)
-    expect(h.steers).toHaveLength(2)
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 1500 }))
+    expect(h.verifyCalls).toHaveLength(8)
+    expect(h.steers).toHaveLength(8)
   })
 
   it('a host-confirmed active question at stop yields without review; no duplicate question is injected', async () => {
@@ -416,7 +424,7 @@ describe('FortisLoopController verification protocol', () => {
       'Which export format do you want?',
     ])
     expect(h.steers).toHaveLength(2)
-    expect(h.steers[1]).toContain('Attempt: 1/2')
+    expect(h.steers[1]).toContain('Attempt: 1/8')
     expect(h.steers[1]).toContain('Which month should be exported?')
     expect(h.steers[1]).not.toContain('Which export format do you want?')
     // A later result must not re-ask an answered question even if the model returns it again.
@@ -439,17 +447,20 @@ describe('FortisLoopController verification protocol', () => {
   it('a valid user answer in a new turn resets both budgets after a terminal incomplete task', async () => {
     const h = makeHarness()
     const first = noTestEvents()
-    await h.controller.handleTurnStopping(inputFor(h, first, INCOMPLETE))
-    await h.controller.handleTurnStopping(inputFor(h, first, INCOMPLETE, { boundarySeq: 600 }))
-    expect(h.verifyCalls).toHaveLength(2)
-    expect(h.steers).toHaveLength(1)
+    for (let attempt = 1; attempt <= 8; attempt += 1) {
+      await h.controller.handleTurnStopping(
+        inputFor(h, first, INCOMPLETE, { boundarySeq: 500 + attempt * 100 }),
+      )
+    }
+    expect(h.verifyCalls).toHaveLength(8)
+    expect(h.steers).toHaveLength(7)
     h.controller.handleTurnEnd('session-1', 1)
     h.controller.handleTurnStart('session-1', 2)
     const turn2 = nextTurnEvents(2, '再试一次。')
     await h.controller.handleTurnStopping(inputFor(h, turn2, INCOMPLETE, { turn: 2 }))
-    expect(h.verifyCalls).toHaveLength(3)
-    expect(h.steers).toHaveLength(2)
-    expect(h.steers[1]).toContain('Attempt: 1/2')
+    expect(h.verifyCalls).toHaveLength(9)
+    expect(h.steers).toHaveLength(8)
+    expect(h.steers[7]).toContain('Attempt: 1/8')
   })
 
   it('does not inject a feedback message when its delivery throws; it becomes plugin ERROR', async () => {

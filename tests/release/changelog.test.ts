@@ -456,122 +456,110 @@ describe('composeReleaseNotes', () => {
 })
 
 describe('checked-in release changelogs and release notes snapshot', () => {
-  it('uses identical machine-readable H2 headings with the real release date', async () => {
+  it('uses identical machine-readable H2 headings with the real release dates', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
     const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
-    expect(enEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION, PREVIOUS_VERSION])
-    expect(zhEntries.map((entry) => entry.label)).toEqual(['Unreleased', CURRENT_VERSION, PREVIOUS_VERSION])
+    expect(enEntries.map((entry) => entry.label)).toEqual([
+      'Unreleased',
+      CURRENT_VERSION,
+      PREVIOUS_VERSION,
+      '0.1.0-beta.1',
+    ])
+    expect(zhEntries.map((entry) => entry.label)).toEqual([
+      'Unreleased',
+      CURRENT_VERSION,
+      PREVIOUS_VERSION,
+      '0.1.0-beta.1',
+    ])
     expect(enEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
     expect(zhEntries[1]?.date).toBe(CURRENT_RELEASE_DATE)
     expect(enEntries[2]?.date).toBe(PREVIOUS_RELEASE_DATE)
     expect(zhEntries[2]?.date).toBe(PREVIOUS_RELEASE_DATE)
+    expect(enEntries[3]?.date).toBe('2026-12-26')
+    expect(zhEntries[3]?.date).toBe('2026-12-26')
     expect(en).toContain('## [Unreleased]\n')
     expect(en).toContain(`## [${CURRENT_VERSION}] - ${CURRENT_RELEASE_DATE}\n`)
     expect(zh).toContain('## [Unreleased]\n')
     expect(zh).toContain(`## [${CURRENT_VERSION}] - ${CURRENT_RELEASE_DATE}\n`)
     expect(en).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
     expect(zh).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
+    expect(enEntries[0]?.body).toContain('No unreleased changes')
+    expect(zhEntries[0]?.body).toContain('暂无未发布变更')
     expect(enEntries[1]?.version).toBe(CURRENT_VERSION)
     expect(zhEntries[1]?.version).toBe(CURRENT_VERSION)
     expect(enEntries[2]?.version).toBe(PREVIOUS_VERSION)
     expect(zhEntries[2]?.version).toBe(PREVIOUS_VERSION)
-    expect(enEntries[0]?.body).toBe('No unreleased changes.')
-    expect(zhEntries[0]?.body).toBe('暂无未发布变更。')
-    expect(enEntries[1]?.body).toContain('### Changed')
-    expect(zhEntries[1]?.body).toContain('### 变更')
-    expect(enEntries[2]?.body).toContain('### Added')
-    expect(zhEntries[2]?.body).toContain('### 新增')
     const bullets = (body: string | undefined) =>
       (body ?? '').split('\n').filter((line) => line.startsWith('- ')).length
     const subheadings = (body: string | undefined) =>
       (body ?? '').split('\n').filter((line) => line.startsWith('### ')).length
+    expect(enEntries[1]?.body).toContain('### Changed')
+    expect(zhEntries[1]?.body).toContain('### 变更')
+    expect(enEntries[1]?.body).toContain('### Fixed')
+    expect(zhEntries[1]?.body).toContain('### 修复')
+    expect(enEntries[2]?.body).toContain('### Changed')
+    expect(zhEntries[2]?.body).toContain('### 变更')
+    expect(enEntries[3]?.body).toContain('### Added')
+    expect(zhEntries[3]?.body).toContain('### 新增')
     expect(bullets(enEntries[0]?.body)).toBe(0)
     expect(bullets(zhEntries[0]?.body)).toBe(0)
-    expect(bullets(enEntries[1]?.body)).toBe(7)
-    expect(bullets(zhEntries[1]?.body)).toBe(7)
-    expect(subheadings(enEntries[1]?.body)).toBe(subheadings(zhEntries[1]?.body))
-    expect(bullets(enEntries[2]?.body)).toBe(13)
-    expect(bullets(zhEntries[2]?.body)).toBe(13)
+    expect(bullets(enEntries[1]?.body)).toBe(6)
+    expect(bullets(zhEntries[1]?.body)).toBe(6)
+    expect(bullets(enEntries[2]?.body)).toBe(7)
+    expect(bullets(zhEntries[2]?.body)).toBe(7)
+    expect(bullets(enEntries[3]?.body)).toBe(13)
+    expect(bullets(zhEntries[3]?.body)).toBe(13)
+    expect(subheadings(enEntries[1]?.body)).toBe(2)
+    expect(subheadings(zhEntries[1]?.body)).toBe(2)
+    expect(subheadings(enEntries[2]?.body)).toBe(subheadings(zhEntries[2]?.body))
     expect(en).not.toMatch(/[\u3400-\u9fff]/)
     expect(en).not.toContain('\r')
     expect(zh).not.toContain('\r')
   })
 
-  it('records the post-beta.1 changes as beta.2 in both languages without touching beta.1', async () => {
+  it('records the post-beta.2 changes as beta.3 while keeping beta.2 and beta.1 history', async () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const enEntries = parseChangelog(en, 'CHANGELOG.en.md')
     const zhEntries = parseChangelog(zh, 'CHANGELOG.md')
-    const enBeta2 = enEntries[1]
-    const zhBeta2 = zhEntries[1]
-    const enBeta1 = enEntries[2]
-    const zhBeta1 = zhEntries[2]
+    const enBeta3 = enEntries[1]
+    const zhBeta3 = zhEntries[1]
+    const enBeta2 = enEntries[2]
+    const zhBeta2 = zhEntries[2]
+    const enBeta1 = enEntries[3]
+    const zhBeta1 = zhEntries[3]
     for (const fact of [
-      '^0.3.0-alpha.1 || 0.4.0-alpha.1',
-      '0.3.0-alpha.1',
-      '0.3.0-rc.1',
-      '0.3.0-rc.5',
-      '0.4.0-alpha.1',
-      '7/7',
-      '^24.22.3 || >=26.13.1',
-      '560×560',
-      '.en.md',
+      'up to 8 reviews and 7 automatic remediation messages',
+      '`subagents` service',
+      'IconThinkOutlineRegular',
+      '30-second data flow',
+      'review.ts',
+      'truncated-output',
+      'request-failed',
     ]) {
-      expect(enBeta2?.body).toContain(fact)
-      expect(zhBeta2?.body).toContain(fact)
+      expect(enBeta3?.body).toContain(fact)
     }
-    expect(enBeta2?.body).toContain('bilingual')
-    expect(zhBeta2?.body).toContain('双语')
-    expect(enBeta2?.body).toContain('does not include this compatibility refresh')
-    expect(zhBeta2?.body).toContain('不包含此次兼容范围更新')
-    expect(enBeta1?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
-    expect(zhBeta1?.body).not.toContain('^0.3.0-alpha.1 || 0.4.0-alpha.1')
-    expect(enBeta2?.body).toContain('fixed system prompt')
+    for (const fact of [
+      '每轮最多 8 次验收',
+      '`subagents` 服务',
+      'IconThinkOutlineRegular',
+      '30 秒数据流',
+      'review.ts',
+      'truncated-output',
+      'request-failed',
+    ]) {
+      expect(zhBeta3?.body).toContain(fact)
+    }
     expect(enBeta2?.body).toContain('single tool-less direct model request')
-    expect(enBeta2?.body).toContain("DSH's shared LLM service")
-    expect(zhBeta2?.body).toContain('固定系统提示词')
-    expect(zhBeta2?.body).toContain('一次无工具的直接模型请求')
-    expect(zhBeta2?.body).toContain('共享 LLM 服务')
-    for (const term of [
-      'PASS',
-      'INCOMPLETE',
-      'UNVERIFIED',
-      'NEEDS_CLARIFICATION',
-      'BLOCKED',
-      'summary',
-      'evidence',
-      'issues',
-      'clarifications',
-    ]) {
-      expect(enBeta2?.body).toContain(term)
-      expect(zhBeta2?.body).toContain(term)
-    }
-    expect(enBeta2?.body).toContain('Plugin-side `ERROR`')
-    expect(zhBeta2?.body).toContain('插件侧的 `ERROR`')
-    expect(enBeta2?.body).toContain('turns `PASS` into `UNVERIFIED`')
-    expect(enBeta2?.body).toContain('into `INCOMPLETE`')
-    expect(zhBeta2?.body).toContain('把 `PASS` 转为 `UNVERIFIED`')
-    expect(zhBeta2?.body).toContain('把 `PASS` 转为 `INCOMPLETE`')
-    expect(enBeta2?.body).toContain('<fortisloop-verification>')
-    expect(zhBeta2?.body).toContain('<fortisloop-verification>')
-    expect(enBeta2?.body).toContain('`Status` and `Attempt`')
-    expect(zhBeta2?.body).toContain('`Status` 与 `Attempt`')
-    expect(enBeta2?.body).toContain('Clarification asks once and waits for the user')
-    expect(zhBeta2?.body).toContain('澄清只询问一次并等待用户')
-    expect(enBeta2?.body).toContain('deduplication')
-    expect(zhBeta2?.body).toContain('去重')
-    expect(enBeta2?.body).toContain('host pending-question signal is respected')
-    expect(zhBeta2?.body).toContain('Host 的待处理问题信号会被尊重')
     expect(enBeta2?.body).toContain('two reviews per task')
-    expect(zhBeta2?.body).toContain('每个任务两次验收')
     expect(enBeta2?.body).toContain('one automatic remediation feedback')
+    expect(zhBeta2?.body).toContain('一次无工具的直接模型请求')
+    expect(zhBeta2?.body).toContain('每个任务两次验收')
     expect(zhBeta2?.body).toContain('一次自动修复反馈')
-    expect(enBeta2?.body).toContain('`enabled: true`')
-    expect(zhBeta2?.body).toContain('`enabled: true`')
-    expect(enBeta2?.body).toContain('no plugin-imposed timeout or deadline')
-    expect(zhBeta2?.body).toContain('没有插件设置的超时或截止时间')
+    expect(enBeta1?.body).toContain('Repeated remediation while the verdict is `revise`')
+    expect(zhBeta1?.body).toContain('第八次验收仍为 `revise`')
     expect(enBeta1?.body).not.toContain('NEEDS_CLARIFICATION')
     expect(zhBeta1?.body).not.toContain('NEEDS_CLARIFICATION')
     expect(enBeta1?.body).not.toContain('fortisloop-verification')
@@ -585,22 +573,23 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('[Unreleased]')
     expect(result.notes).not.toContain('No unreleased changes')
     expect(result.notes).not.toContain('暂无未发布变更')
-    expect(result.notes).toContain('DSH compatibility range widened')
-    expect(result.notes).toContain('DSH 兼容范围')
-    expect(result.notes).toContain('fixed system prompt')
-    expect(result.notes).toContain('固定系统提示词')
-    expect(result.notes).toContain('fortisloop-verification')
+    expect(result.notes).toContain('Independent verification returns to a fresh')
+    expect(result.notes).toContain('独立验收恢复为全新的独立进程内子 Agent')
     expect(result.notes).toContain('### Changed')
     expect(result.notes).toContain('### 变更')
-    expect(result.notes).not.toContain('Repeated remediation while the verdict is `revise`')
-    expect(result.notes).not.toContain('第八次验收仍为 `revise`')
+    expect(result.notes).not.toContain('single tool-less direct model request')
+    expect(result.notes).not.toContain('一次无工具的直接模型请求')
     expect(result.notes).not.toContain('# Changelog')
     expect(result.notes).not.toContain('# 更新日志')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
-    expect(previous.notes).toContain('Repeated remediation while the verdict is `revise`')
-    expect(previous.notes).toContain('第八次验收仍为 `revise`')
-    expect(previous.notes).not.toContain('NEEDS_CLARIFICATION')
+    expect(previous.notes).toContain('single tool-less direct model request')
+    expect(previous.notes).toContain('一次无工具的直接模型请求')
+    expect(previous.notes).toContain('NEEDS_CLARIFICATION')
+    const older = extractReleaseNotes({ version: '0.1.0-beta.1', english: en, chinese: zh })
+    expect(older.notes).toContain('Repeated remediation while the verdict is `revise`')
+    expect(older.notes).toContain('第八次验收仍为 `revise`')
+    expect(older.notes).not.toContain('NEEDS_CLARIFICATION')
   })
 
   it('matches the checked-in final release body byte-for-byte', async () => {
@@ -630,13 +619,13 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     const bullets = (body: string) => body.split('\n').filter((line) => line.startsWith('- ')).length
     const subheadings = (body: string) => body.split('\n').filter((line) => line.startsWith('### ')).length
-    expect(bullets(result.english)).toBe(7)
+    expect(bullets(result.english)).toBe(6)
     expect(bullets(result.chinese)).toBe(bullets(result.english))
     expect(subheadings(result.chinese)).toBe(subheadings(result.english))
-    expect(subheadings(result.english)).toBe(3)
+    expect(subheadings(result.english)).toBe(2)
     expect(result.english).toContain('### Changed')
     expect(result.chinese).toContain('### 变更')
-    expect(result.english).toContain('### Review and feedback')
-    expect(result.chinese).toContain('### 验收与反馈')
+    expect(result.english).toContain('### Fixed')
+    expect(result.chinese).toContain('### 修复')
   })
 })

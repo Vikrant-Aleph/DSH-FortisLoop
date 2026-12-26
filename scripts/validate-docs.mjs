@@ -35,19 +35,27 @@ const ALL_DOC_FILES = BILINGUAL_PAIRS.flat()
 export const ENGLISH_DOC_FILES = BILINGUAL_PAIRS.map(([english]) => english)
 
 /**
- * Reject retired budgets in current user guides. Historical release notes and
- * the offline comparison must still be able to describe the old limits.
+ * Reject retired two-review/one-feedback budgets in current user guides.
+ * Historical release notes and the offline comparison must still be able to
+ * describe the old limits.
  */
 export const STALE_BUDGET_PATTERNS = [
-  /up to eight\b/i,
-  /eight (?:verifier |verification )?(?:runs?|reviews?|rounds?|attempts?|checks?)/i,
-  /eighth? (?:verifier |verification )?(?:run|review|round|attempt|check)/i,
-  /最多\s*(?:八|8)\s*次(?:验收|核对)?/,
-  /(?:八|8)\s*次(?:验收|核对)/,
-  /第\s*(?:八|8)\s*(?:轮|次)/,
-  /seven (?:steers|steering messages|feedback messages)/i,
-  /7\s*(?:steers|steering messages|feedback messages)/i,
-  /(?:七|7)\s*条(?:引导|反馈)/,
+  /up to two\b/i,
+  /two (?:verifier |verification )?(?:runs?|reviews?|rounds?|attempts?|checks?)/i,
+  /最多\s*(?:两|2)\s*次(?:验收|核对)?/,
+  /(?:两|2)\s*次(?:验收|核对)/,
+  /(?:only|at most) one (?:automatic )?(?:remediation|feedback) (?:message|feedback)/i,
+  /one automatic remediation message/i,
+  /最多一条自动修复反馈|一条自动修复反馈/,
+  /MAX_REVIEWS_PER_TASK = 2/,
+  /MAX_STEERS_PER_TASK = 1/,
+  /reviewCount < 2\b/,
+  /steerCount < 1\b/,
+  /(?:on|after|for) the first review/i,
+  /首次验收(?:会|才|只|反馈|要求)/,
+  /复验后(?:即使|仍|还)/,
+  /after the recheck/i,
+  /initial (?:review|check) plus one recheck/i,
   /(?:only|at most) one (?:review|verification)|仅一次验收|最多一次验收/i,
 ]
 
@@ -102,21 +110,20 @@ export const STALE_STATUS_PATTERNS = [
 const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /**
- * Retired subagent wiring and timeouts. The Host now uses a separate,
- * tool-less request through the shared LLM service.
+ * Retired direct, tool-less request wiring and old timeout claims. The Host
+ * now starts an independent verifier subagent with inherited tools.
  */
 export const STALE_VERIFIER_PATTERNS = [
-  /verifier subagent/i,
-  /verification subagent/i,
-  /验收子 ?Agent/,
-  /FortisLoop independent verification/,
-  /startActivation/,
-  /getProvider\(['"]spawn['"]\)/,
-  /\`subagents\`/,
-  /\`spawn\` (?:provider|提供方)/i,
-  /(?:subagents|spawn) (?:service|provider)/i,
-  /read-only (?:inspection|verifier|subagent)/i,
-  /只读(?:查看|验收|子 ?Agent)/,
+  /ctx\.llm\.stream/i,
+  /inject = \['llm'\]/,
+  /without tools|tool[- ]less/i,
+  /不调用工具|无工具(?:的)?(?:直接)?(?:模型)?请求|直接模型请求/,
+  /不启动子 ?Agent|不创建子 ?Agent|Start no subagent/,
+  /(?:the )?(?:reviewer|verifier) has no tools/i,
+  /验收器(?:保持)?只读、?不调用工具|验收器不调用工具/,
+  /(?:the )?(?:reviewer|verifier) never runs tests? itself/i,
+  /验收本身不会运行测试|验收器不会运行测试/,
+  /no tool access|工具权限交给验收模型/,
   /timeoutMs[^\n]{0,20}15000|15000[^\n]{0,20}timeoutMs/i,
   /(?:默认|default)[^\n]{0,40}(?:超时|timeout)[^\n]{0,30}(?:15\s*秒|15 seconds|15,?000|15000)/i,
   /验收运行到完成或失败.*(?:或被取消|不被取消)/,
@@ -126,20 +133,17 @@ export const STALE_VERIFIER_PATTERNS = [
 ]
 
 /**
- * Retired verifier-child activity claims. The current Host sends a tool-less
- * request and collects no verifier activities; the legacy client renderer is
- * retained only for old data and must not be advertised.
+ * Retired "no verifier activity" and synthetic input-read claims. The current
+ * subagent verifier reports its real thinking and tool activities.
  */
 export const STALE_ACTIVITY_PATTERNS = [
-  /verifier[- ]child activities?/i,
-  /captures? (?:the )?verifier-child activities/i,
-  /验收子 Agent 的?活动/,
-  /验收子 Agent.*活动行/,
-  /可展开的?验收子 Agent 活动/,
   /活动提取|activity extraction/,
   /fl-act-\*/,
-  /240\s*字符|at most 240 characters/i,
-  /可展开的活动子行|expandable activity rows/i,
+  /当前 Host 不采集验收活动|当前宿主不采集验收活动/,
+  /collects no verification activities/i,
+  /verification-input summary/i,
+  /streamed reasoning excerpts?/i,
+  /验收器读取的验收输入摘要|验收器实际读取的验收输入摘要|验收输入摘要/,
 ]
 
 /**
@@ -590,11 +594,11 @@ export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
 }
 
 const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const CURRENT_VERSION = '0.1.0-beta.2'
+const CURRENT_VERSION = '0.1.0-beta.3'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.1`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.2`
 const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
 
 /** Structural and content checks for one README (language-dependent). */
@@ -762,7 +766,7 @@ export function validateReadme(root, file) {
     '^24.22.3 || >=26.13.1',
     '0.1.0-beta.1',
     'v0.1.0-beta.1',
-    '0.1.0-beta.2',
+    'v0.1.0-beta.2',
     CURRENT_TAG,
     CURRENT_TARBALL,
     OFFICIAL_REPOSITORY_URL,
@@ -877,7 +881,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     `${CURRENT_TARBALL}.sha256`,
     '2026-12-27',
     'v0.1.0-beta.1',
-    'dsh-fortisloop-0.1.0-beta.1.tgz',
     '2026-12-26',
     PREVIOUS_RELEASE_URL,
     OFFICIAL_RELEASE_URL,
@@ -902,14 +905,16 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     "groupTree: 'turn'",
     'data-fortisloop-slot',
     'tailView',
-    'ctx.llm.stream',
+    'startActivation',
     'timeoutMs',
     'PASS',
     'INCOMPLETE',
     'UNVERIFIED',
     'NEEDS_CLARIFICATION',
     'BLOCKED',
-    "inject = ['llm']",
+    'inject = []',
+    'subagents',
+    'spawn',
     'invalid-json',
     'steer-failed',
     'FortisLoop review metrics',
@@ -944,7 +949,6 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'v0.1.0-beta.1',
     PREVIOUS_RELEASE_URL,
     '2026-12-26',
-    'dsh-fortisloop-0.1.0-beta.1.tgz',
     OFFICIAL_REPOSITORY_URL,
     OFFICIAL_RELEASE_URL,
     '^0.3.0-alpha.1 || 0.4.0-alpha.1',
@@ -962,8 +966,9 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'detail',
     'code',
     'activities',
-    "inject = ['llm']",
-    'ctx.llm.stream',
+    'inject = []',
+    'subagents',
+    'spawn',
     'FortisLoop review metrics',
     'FortisLoop main flow usage',
     'invalid-json',
@@ -981,13 +986,13 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   const enArchitecture = readText(root, 'docs/architecture.en.md')
   const zhArchitecture = readText(root, 'docs/architecture.md')
   for (const token of [
-    'MAX_REVIEWS_PER_TASK = 2',
-    'MAX_STEERS_PER_TASK = 1',
+    'MAX_REVIEWS_PER_TASK = 8',
+    'MAX_STEERS_PER_TASK = 7',
     'VERIFIER_SYSTEM_PROMPT',
     'buildVerifierUserMessage',
-    'ctx.llm.stream',
+    'startActivation',
+    'subagent/catalog',
     'temperature',
-    '4096',
     'fortisloop-review',
     'timeoutMs',
     'PASS',
@@ -1025,7 +1030,9 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'user-question-reply',
     'sessionProjections',
     'userQuestions',
-    "inject = ['llm']",
+    'inject = []',
+    'subagents',
+    'spawn',
     'FortisLoop review metrics',
     'FortisLoop main flow usage',
     'requests=unknown',
@@ -1044,6 +1051,10 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'api/fortisloop.status?sessionId=<id>&turn=<n>',
     '@deepseek-ai/dsh-client-ui-chat',
     'dsh.client.inject',
+    'dsh.client.external',
+    '@deepseek-ai/dsh-client-ui-primitives/client',
+    'IconThinkOutlineRegular',
+    'IconApiOutlineRegular',
     '800 ms',
     'hidden',
     'visibility',
@@ -1192,6 +1203,15 @@ export function validateMetadataAndAssets(root) {
       issue(issues, 'package.json dsh.bundle.patch must be ./cordis.patch.yml')
     if (JSON.stringify(pkg.dsh?.client?.inject) !== JSON.stringify(['@deepseek-ai/dsh-client-ui-chat'])) {
       issue(issues, 'package.json dsh.client.inject must be ["@deepseek-ai/dsh-client-ui-chat"]')
+    }
+    if (
+      JSON.stringify(pkg.dsh?.client?.external) !==
+      JSON.stringify(['@deepseek-ai/dsh-client-ui-primitives/client'])
+    ) {
+      issue(
+        issues,
+        'package.json dsh.client.external must be ["@deepseek-ai/dsh-client-ui-primitives/client"]',
+      )
     }
     for (const required of [
       'dist/index.js',

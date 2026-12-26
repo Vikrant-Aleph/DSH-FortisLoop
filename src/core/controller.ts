@@ -35,10 +35,10 @@ import type {
 } from './types.js'
 import type { ResolvedConfig } from './config.js'
 
-/** Default independent verification attempts per task: one initial check plus one recheck. */
-export const MAX_REVIEWS_PER_TASK = 2
-/** Default automatic remediation feedback messages per task. */
-export const MAX_STEERS_PER_TASK = MAX_REVIEWS_PER_TASK - 1 // 1
+/** Default independent verification attempts per task: up to eight checks. */
+export const MAX_REVIEWS_PER_TASK = 8
+/** Every failed review except the last of the eight rounds can send one remediation steer. */
+export const MAX_STEERS_PER_TASK = MAX_REVIEWS_PER_TASK - 1 // 7
 /** In-memory history bound for per-turn reply rows in one session. */
 export const MAX_RETAINED_STATUSES_PER_SESSION = 32
 /** Most concrete activity rows shown under one verification group. */

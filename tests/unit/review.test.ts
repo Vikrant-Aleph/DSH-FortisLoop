@@ -7,7 +7,7 @@ import {
   runVerification,
   type StreamReadResult,
 } from '../../src/core/review.js'
-import type { EvidenceSnapshot, ReviewMetrics } from '../../src/core/types.js'
+import type { EvidenceSnapshot, ReviewMetrics, StatusActivity } from '../../src/core/types.js'
 import { cartTurn, validVerdictJson } from '../helpers/fixtures.js'
 
 async function* from(items: readonly unknown[]): AsyncGenerator<unknown> {
@@ -48,6 +48,7 @@ function snapshot(refresh = false): EvidenceSnapshot {
 
 describe('consumeReviewStream', () => {
   it('joins text deltas, ignores reasoning and usage chunks, and captures provider usage', async () => {
+    const reasoning: [number, string][] = []
     const result = await consumeReviewStream(
       from([
         { type: 'block-start', index: 0, blockType: 'reasoning' },
@@ -58,12 +59,14 @@ describe('consumeReviewStream', () => {
         finish('stop'),
       ]),
       new AbortController().signal,
+      (index, delta) => reasoning.push([index, delta]),
     )
     expect(result).toEqual({
       kind: 'text',
       text: '{"verdict":"PASS"}',
       usage: { uncachedInputTokens: 40, cacheReadTokens: 120, cacheWriteTokens: 5, outputTokens: 20 },
     })
+    expect(reasoning).toEqual([[0, 'hidden reasoning']])
   })
 
   it('ignores malformed usage values and keeps the last valid counters', async () => {
@@ -110,7 +113,7 @@ describe('consumeReviewStream', () => {
     },
   )
 
-  it('rejects malformed chunks, trailing data, missing finish, empty text, and oversized output', async () => {
+  it('rejects malformed chunks, trailing data, missing finish, and empty text without imposing a character cap', async () => {
     const signal = new AbortController().signal
     for (const chunks of [
       [null],
@@ -122,9 +125,10 @@ describe('consumeReviewStream', () => {
     ]) {
       expect((await consumeReviewStream(from(chunks), signal)).kind).toBe('failed')
     }
-    expect(await consumeReviewStream(from([text('x'.repeat(40_000)), finish('stop')]), signal)).toEqual({
-      kind: 'failed',
-      code: 'truncated-output',
+    const huge = 'x'.repeat(40_000)
+    expect(await consumeReviewStream(from([text(huge), finish('stop')]), signal)).toEqual({
+      kind: 'text',
+      text: huge,
     })
     const failed = (async function* () {
       yield text('x')
@@ -164,6 +168,7 @@ describe('runVerification', () => {
       signal?: AbortSignal
       attempt?: number
       route?: { provider: string; model: string }
+      report?: (activity: StatusActivity) => void
     } = {},
   ) {
     return runVerification({
@@ -172,8 +177,43 @@ describe('runVerification', () => {
       stream,
       ...(extras.attempt === undefined ? {} : { attempt: extras.attempt }),
       ...(extras.route === undefined ? {} : { route: extras.route }),
+      ...(extras.report === undefined ? {} : { report: extras.report }),
     })
   }
+
+  it('reports expandable read/thinking activities from the verifier input and reasoning stream, without a character cap', async () => {
+    const evidence = snapshot()
+    const activities: StatusActivity[] = []
+    const reasoning = `First line of verifier reasoning\n${'x'.repeat(9_000)}`
+    const result = await run(
+      evidence,
+      () =>
+        from([
+          { type: 'reasoning-delta', index: 0, text: reasoning.slice(0, 5_000) },
+          { type: 'reasoning-delta', index: 0, text: reasoning.slice(5_000) },
+          text(validVerdictJson()),
+          finish('stop'),
+        ]),
+      { report: (activity) => activities.push(activity) },
+    )
+    expect(result.kind).toBe('verdict')
+    expect(activities[0]).toMatchObject({ id: 'verifier:input', kind: 'read' })
+    expect(activities[0]?.text).toContain('需求')
+    expect(activities[0]?.input).toContain('src/cart.ts')
+    const thinking = activities.filter((activity) => activity.id === 'thinking:0').at(-1)
+    expect(thinking).toMatchObject({
+      kind: 'thinking',
+      text: 'First line of verifier reasoning',
+    })
+    expect(thinking?.detail?.length).toBeLessThanOrEqual(8_000)
+    expect(thinking?.detail).toContain('chars omitted')
+  })
+
+  it('accepts a valid verdict JSON object with more than 32,000 characters of whitespace', async () => {
+    const padded = validVerdictJson().replace('{', `{${' '.repeat(32_001)}`)
+    const result = await run(snapshot(), () => from([text(padded), finish('stop')]))
+    expect(result.kind).toBe('verdict')
+  })
 
   it('returns a verdict on valid output and records safe usage metrics + actual prompt', async () => {
     const evidence = snapshot()

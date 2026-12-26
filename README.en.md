@@ -12,32 +12,32 @@ English | [Chinese](README.md)
 [![DSH ^0.3.0-alpha.1 || 0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782)](docs/usage.en.md#compatibility)
 [![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.en.md#compatibility)
 
-[Install](#installation) · [Example](#what-the-check-looks-like) · [Troubleshoot](docs/usage.en.md#troubleshooting) · [Disable](#disable) · [Contribute](CONTRIBUTING.en.md)
+[Install](#installation) · [Example](#what-the-check-looks-like) · [Troubleshoot](docs/usage.en.md#troubleshooting) · [Cost and caching](#cost-and-privacy) · [Disable](#disable) · [Contribute](CONTRIBUTING.en.md)
 
 ## Overview
 
 Before the main Agent finishes a turn, FortisLoop independently checks your request against the available evidence. If you asked for regression tests and the Agent changed code after running them, the earlier results no longer count.
 
-FortisLoop can ask **the same Agent** to run the tests again and review the new results. Each turn allows at most two reviews and one automatic remediation message. The reviewer has no tools and cannot replace CI or human review.
+FortisLoop can ask **the same Agent** to run the tests again and review the new results. Each turn allows up to 8 reviews and 7 automatic remediation messages. Verification runs in an independent subagent that inherits the main Agent's tools and run permissions; its prompt asks for read-only inspection and non-mutating checks (not a plugin-enforced read-only sandbox). It cannot replace CI or human review.
 
 > Enabling the plugin adds model requests that may include tool output and file contents. Read [Cost and privacy](#cost-and-privacy) before using it on sensitive projects.
 
 ## Installation
 
-The current GitHub prerelease is [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. The target profile needs the shared `llm` service; Web status rows also require the Web Connection service. DSH 0.2.x is unsupported, and the package for npm is not published. The earlier `v0.1.0-beta.1` (2026-12-26) is an earlier build that requires exactly DSH `0.3.0-rc.5` and uses a different review mechanism. See [compatibility and test coverage](docs/usage.en.md#compatibility).
+The current GitHub prerelease is [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. Verification starts an independent subagent through DSH's `subagents` service and its `spawn` provider; the target profile needs a working session model route, and Web status rows also require the Web Connection service. DSH 0.2.x is unsupported, and the package for npm is not published. The previous `v0.1.0-beta.2` used a shared `llm` direct request and a different review/feedback budget; the older `v0.1.0-beta.1` (2026-12-26) is an earlier build that supports only exact DSH `0.3.0-rc.5`. See [compatibility and test coverage](docs/usage.en.md#compatibility).
 
 ### Install the GitHub prerelease
 
-Download both files from the [v0.1.0-beta.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) into the same directory:
+Download both files from the [v0.1.0-beta.3 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) into the same directory:
 
-- `dsh-fortisloop-0.1.0-beta.2.tgz`
-- `dsh-fortisloop-0.1.0-beta.2.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.3.tgz`
+- `dsh-fortisloop-0.1.0-beta.3.tgz.sha256`
 
 In PowerShell, compute the downloaded package's SHA-256 and display the published checksum:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.3.tgz.sha256
 ```
 
 Compare `Hash` with the 64-character value before the filename in the checksum file, ignoring case. Do not install if they differ. Published checksums cover assets downloaded from that page, not files you repack locally.
@@ -46,14 +46,14 @@ Compare `Hash` with the 64-character value before the filename in the checksum f
 - **CLI:** Run the following in the directory containing the tarball. Replace `web` with the non-Desktop profile you use.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz
 ```
 
-If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.2.tgz` instead.
+If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz` instead.
 
 ### Build from source
 
-To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.2` and build it in PowerShell:
+To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.3` and build it in PowerShell:
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
@@ -71,7 +71,7 @@ Start or restart the target profile after a CLI install. For a UI install, follo
 
 ## How the loop changes
 
-The main Agent still does the work. When it tries to stop, FortisLoop checks the evidence in a separate model request. Only a specific gap or insufficient evidence prompts automatic repair or verification. A gap that persists after the recheck does not trigger another repair message.
+The main Agent still does the work. When it tries to stop, FortisLoop starts an independent verifier subagent with its own context to check the evidence. While review and feedback budgets remain, a specific gap or insufficient evidence triggers automatic repair feedback; each turn allows up to 8 reviews and 7 feedback messages, and after the eighth review a remaining gap is reported without another automatic continuation.
 
 <details>
 <summary>Compare the ordinary turn with the review and feedback branches</summary>
@@ -128,7 +128,7 @@ flowchart TD
     class I,U,K,L,X,Z endNode
 ```
 
-The diagrams omit other plugins and new input during the turn. FortisLoop skips subagents, side chats, automatic continuations without real user input, cancelled or truncated turns, and turns where DSH confirms the Agent is waiting for an answer.
+The diagrams omit other plugins and new input during the turn. FortisLoop skips other subagent sessions, side chats, automatic continuations without real user input, cancelled or truncated turns, and turns where DSH confirms the Agent is waiting for an answer. A “Meets requirements” edge also needs the local test-evidence gate.
 
 </details>
 
@@ -142,11 +142,13 @@ Suppose the main Agent edits the code and replies “Fixed.” The first check m
 | --- | --- |
 | Reviewing evidence… | Wait for the model to respond. |
 | Check passed | The available evidence supports completion. Follow your project's usual review process. |
-| Incomplete · gaps remain | A requirement is missing or incorrect. On the first review, the Agent gets the specific gaps. |
-| Unverified · evidence is insufficient | The result is uncertain. On the first review, the Agent is asked to verify the existing work first. |
+| Incomplete · gaps remain | A requirement is missing or incorrect. While both review and feedback budgets remain, the Agent gets the specific gaps. |
+| Unverified · evidence is insufficient | The result is uncertain. While both review and feedback budgets remain, the Agent is asked to verify the existing work first. |
 | Needs clarification · waiting for your answer | FortisLoop asks the Agent to put the question to you. A new turn after your answer gets a fresh budget. |
 | Blocked · needs your input or permission | Check the missing prerequisite and decide whether to proceed. No automatic repair follows. |
 | Independent verification did not complete | A request, response check, or feedback delivery failed. The original flow continues, but **this is not a pass**. See [error codes](docs/usage.en.md#error-codes). |
+
+FortisLoop status rows also expand like DSH's inline activity summaries: during and after verification, click the verifier subagent's Thinking, command, or Read child rows beneath a status row to inspect bounded, redacted reasoning excerpts or tool input/output summaries. The main Agent's repair steps remain in DSH's native process summary.
 
 ## Configuration
 
@@ -168,9 +170,11 @@ After a reload or profile restart, FortisLoop skips evidence assembly, review re
 
 ## Cost and privacy
 
-Each review uses the current session's provider and model with a separate fixed system prompt and selected evidence. Tests and repairs can add main-Agent model and tool costs. Clarification uses a review attempt but does not consume the repair allowance.
+Each review uses the current session's provider and model and starts an independent verifier subagent with fixed instructions and selected evidence. The child inherits the main Agent's tools and run permissions; read-only inspection is a prompt-level constraint, **not a plugin-enforced read-only sandbox**. Tests and repairs can add main-Agent model and tool costs. Clarification uses a review attempt but does not consume the repair allowance.
 
 A request can include requirements from earlier turns, clarification questions, tool arguments and output, workspace file contents, and answers to tasks such as translation. FortisLoop excludes the main Agent's reasoning trace. **Short inputs may be sent in full, and redaction can miss secrets.** Disable the plugin before working on projects that prohibit sending this material. See [data boundaries](docs/architecture.en.md#data-boundaries).
+
+Verifier prompts are also arranged to be prompt-cache-friendly: in the initial task message the plugin passes to the child, the fixed verifier instructions come first and material is serialized in a deterministic field order, with stable requirements before potentially changing tool evidence, file artifacts, and the deliverable; optional sections are omitted when empty, and volatile metadata such as turn, attempt, session ID, timestamps, and budgets is not inserted. FortisLoop logs report cache-read/write tokens and the aggregate cache hit rate. Actual cache hits depend on the current model provider; DSH supplies the child's own system prompt and tool context separately. Every review still uses a fresh independent subagent, and caching is **not guaranteed** or relied on for verdict correctness.
 
 ## FAQ
 

@@ -181,7 +181,8 @@ const ERROR_DETAILS: Record<Language, Record<ReviewErrorCode, string>> = {
   en: {
     'request-failed':
       'Independent verification did not complete: request failed; the original turn continued.',
-    'truncated-output': 'Independent verification did not complete: the response was incomplete or too long.',
+    'truncated-output':
+      'Independent verification did not complete: the verifier subagent ended with max-tokens (output budget exhausted).',
     'invalid-json': 'Independent verification did not complete: the response was not valid JSON.',
     'invalid-verdict':
       'Independent verification did not complete: the response did not match the required schema.',
@@ -190,7 +191,7 @@ const ERROR_DETAILS: Record<Language, Record<ReviewErrorCode, string>> = {
   },
   zh: {
     'request-failed': '独立验收未完成：请求失败，原流程继续。',
-    'truncated-output': '独立验收未完成：响应不完整或超出长度限制。',
+    'truncated-output': '独立验收未完成：验收子 Agent 以 max-tokens 结束（输出预算耗尽）。',
     'invalid-json': '独立验收未完成：响应不是有效 JSON。',
     'invalid-verdict': '独立验收未完成：响应不符合规定的结构。',
     'invalid-stream': '独立验收未完成：响应流中断。',

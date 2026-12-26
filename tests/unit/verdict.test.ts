@@ -8,7 +8,6 @@ import {
   MAX_EVIDENCE_ITEM_CHARS,
   MAX_ISSUES,
   MAX_ISSUE_TEXT_CHARS,
-  MAX_REVIEW_OUTPUT_CHARS,
   MAX_SUMMARY_CHARS,
   countTopLevelMembers,
   enforceTestGate,
@@ -223,10 +222,8 @@ describe('verification result protocol', () => {
         ],
       }).ok,
     ).toBe(false)
-    expect(parseVerificationResult('x'.repeat(MAX_REVIEW_OUTPUT_CHARS + 1))).toEqual({
-      ok: false,
-      code: 'invalid-json',
-    })
+    const padded = `${'{'}${' '.repeat(32_001)}"verdict":"PASS","summary":"ok","evidence":["ok"],"issues":[],"clarifications":[]}`
+    expect(parseVerificationResult(padded).ok).toBe(true)
   })
 
   it('rejects every cross-field contradiction in the verdict table', () => {

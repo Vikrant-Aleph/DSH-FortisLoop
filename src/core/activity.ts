@@ -7,7 +7,7 @@
 
 import { redactSecrets } from './redact.js'
 import { cleanText, oneLine, safeExcerpt } from './text.js'
-import type { EventLike, StatusActivity, StatusActivityKind } from './types.js'
+import type { EventLike, EvidenceSnapshot, StatusActivity, StatusActivityKind } from './types.js'
 
 export const MAX_ACTIVITY_TEXT_CHARS = 240
 export const MAX_ACTIVITY_REASONING_CHARS = 8_000
@@ -265,4 +265,85 @@ export function createActivityCollector(): ActivityCollector {
 /** Single-event convenience wrapper for reasoning and tool-call extraction. */
 export function extractActivities(event: EventLike): StatusActivity[] {
   return createActivityCollector().consume(event)
+}
+
+/**
+ * One expandable `read` row describing the verification input the direct
+ * verifier actually received. The detail is bounded/redacted like every
+ * activity body; it does not include file contents or raw tool output.
+ */
+export function verifierInputActivity(snapshot: EvidenceSnapshot): StatusActivity {
+  const zh = snapshot.language === 'zh'
+  const requirements = snapshot.requirements ?? []
+  const priorClarifications = snapshot.priorClarifications ?? []
+  const toolEvidence = snapshot.evidence.filter(
+    (record): record is Extract<typeof record, { kind: 'tool' }> => record.kind === 'tool',
+  )
+  const artifacts = snapshot.artifacts ?? []
+  const counts: string[] = []
+  if (requirements.length > 0)
+    counts.push(zh ? `${requirements.length} 条需求` : `${requirements.length} requirement(s)`)
+  if (priorClarifications.length > 0) {
+    counts.push(
+      zh ? `${priorClarifications.length} 条澄清` : `${priorClarifications.length} clarification(s)`,
+    )
+  }
+  if (toolEvidence.length > 0) {
+    counts.push(zh ? `${toolEvidence.length} 条工具证据` : `${toolEvidence.length} tool evidence record(s)`)
+  }
+  if (artifacts.length > 0) counts.push(zh ? `${artifacts.length} 个文件` : `${artifacts.length} file(s)`)
+  if (snapshot.deliverable !== undefined) counts.push(zh ? '交付文本' : 'deliverable text')
+  const text = preview(
+    counts.length > 0 ? counts.join(zh ? '，' : ', ') : zh ? '验收输入' : 'verification input',
+  )
+
+  const lines: string[] = []
+  if (requirements.length > 0) {
+    lines.push(zh ? '需求：' : 'Requirements:')
+    requirements.forEach((record, index) => {
+      lines.push(`${index + 1}. ${record.text}${record.context === undefined ? '' : ` [${record.context}]`}`)
+    })
+  }
+  if (priorClarifications.length > 0) {
+    lines.push(zh ? '先前澄清：' : 'Prior clarifications:')
+    priorClarifications.forEach((item, index) => {
+      lines.push(`${index + 1}. ${item.question}`)
+    })
+  }
+  if (toolEvidence.length > 0) {
+    lines.push(zh ? '工具证据：' : 'Tool evidence:')
+    for (const record of toolEvidence) {
+      lines.push(
+        `${record.id} ${record.tool} ${record.call}${record.testOutcome === null ? '' : ` test=${record.testOutcome}`}`,
+      )
+    }
+  }
+  if (artifacts.length > 0) {
+    lines.push(zh ? '文件：' : 'Files:')
+    for (const artifact of artifacts) {
+      lines.push(`${artifact.path}${artifact.truncated === true ? ' (truncated)' : ''}`)
+    }
+  }
+  if (snapshot.deliverable !== undefined) {
+    lines.push(
+      zh
+        ? `交付文本：${snapshot.deliverable.length} 字符`
+        : `Deliverable: ${snapshot.deliverable.length} characters`,
+    )
+  }
+  const input = body(lines.join('\n'), MAX_ACTIVITY_INPUT_CHARS)
+  return { id: 'verifier:input', kind: 'read', text, ...(input.length > 0 ? { input } : {}) }
+}
+
+/**
+ * One expandable `thinking` row built from streamed verifier reasoning. The
+ * collapsed text is its first non-empty line; expanding shows the bounded,
+ * redacted reasoning excerpt. Empty reasoning produces no row.
+ */
+export function reasoningActivity(text: string, id?: string): StatusActivity | undefined {
+  const summary = firstLinePreview(text)
+  if (summary.length === 0) return undefined
+  const detail = body(text, MAX_ACTIVITY_REASONING_CHARS)
+  if (detail.length === 0) return undefined
+  return { ...(id === undefined ? {} : { id }), kind: 'thinking', text: summary, detail }
 }

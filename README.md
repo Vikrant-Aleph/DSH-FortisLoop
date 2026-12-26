@@ -12,32 +12,32 @@
 [![DSH ^0.3.0-alpha.1 || 0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782)](docs/usage.md#compatibility)
 [![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.md#compatibility)
 
-[安装](#安装方式) · [查看示例](#一次验收的样子) · [排障](docs/usage.md#troubleshooting) · [关闭验收](#disable) · [参与开发](CONTRIBUTING.md)
+[安装](#安装方式) · [查看示例](#一次验收的样子) · [排障](docs/usage.md#troubleshooting) · [费用与缓存](#费用与隐私) · [关闭验收](#disable) · [参与开发](CONTRIBUTING.md)
 
 ## 简介
 
 主 Agent 准备结束一轮任务时，FortisLoop 会独立核对你的要求和执行记录。比如，你要求运行回归测试，Agent 跑完测试后又改了代码。此时，之前的通过记录不能证明最后一次修改也通过了测试。
 
-FortisLoop 可以把缺少的证据反馈给**同一个主 Agent**，让它先补测，再检查结果。每轮最多两次验收和一条自动修复反馈。验收本身不调用工具，也不能替代 CI 或人工审查。
+FortisLoop 可以把缺少的证据反馈给**同一个主 Agent**，让它先补测，再检查结果。每轮最多 8 次验收和 7 条自动修复反馈。验收由独立子 Agent 执行，它继承主 Agent 的工具与运行权限；提示词要求其只读取和运行不会修改文件的检查（不是插件强制的只读沙箱），但不能替代 CI 或人工审查。
 
 > 启用后会额外调用当前会话的模型，可能发送工具输出和文件内容。处理敏感项目之前，请先了解[费用与隐私](#费用与隐私)。
 
 ## 安装方式
 
-当前 GitHub 预发布版是 [v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。目标配置档案（profile）需要共享 `llm` 服务，网页状态行还需要网页连接服务。不支持 DSH 0.2.x，npm 尚未发布。更早的 `v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`，验收机制也不同。见[兼容性与验证范围](docs/usage.md#compatibility)。
+当前 GitHub 预发布版是 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.2` 使用共享 `llm` 的直接请求和不同的验收/反馈预算；更早的 `v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
 
 ### 安装 GitHub 预发布版
 
-从 [v0.1.0-beta.2 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) 将以下两个文件下载到同一目录：
+从 [v0.1.0-beta.3 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) 将以下两个文件下载到同一目录：
 
-- `dsh-fortisloop-0.1.0-beta.2.tgz`
-- `dsh-fortisloop-0.1.0-beta.2.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.3.tgz`
+- `dsh-fortisloop-0.1.0-beta.3.tgz.sha256`
 
 在 PowerShell 中计算下载包的 SHA-256 并查看随附校验值：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.3.tgz.sha256
 ```
 
 将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。发布页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
@@ -46,14 +46,14 @@ Get-Content .\dsh-fortisloop-0.1.0-beta.2.tgz.sha256
 - **命令行**：在压缩包所在目录运行以下命令。把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.2.tgz`，先确认所用 CLI 版本兼容。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.3.tgz`，先确认所用 CLI 版本兼容。
 
 ### 从源码构建
 
-需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.2` 的源码并构建：
+需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.3` 的源码并构建：
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
@@ -71,7 +71,7 @@ pnpm pack
 
 ## 安装前后发生了什么
 
-主 Agent 仍负责执行任务。它准备停止时，FortisLoop 用单独的模型请求核对证据。只有发现具体遗漏或证据不足时，插件才会要求它继续修复或验证。复验后即使仍有缺口，也不会再发自动修复反馈。
+主 Agent 仍负责执行任务。它准备停止时，FortisLoop 启动独立验收子 Agent，以独立上下文核对证据。只要验收次数和反馈预算还有剩余，具体遗漏或证据不足就会触发自动修复反馈；每轮最多 8 次验收、7 条反馈，第八次验收后仍有缺口时只保留结论。
 
 <details>
 <summary>对照流程图：普通轮次与开启验收后的分支</summary>
@@ -128,7 +128,7 @@ flowchart TD
     class I,U,K,L,X,Z endNode
 ```
 
-图中省略了其他插件和中途到达的新输入。子 Agent、侧聊、没有真实用户输入的自动续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次都会跳过验收。
+图中省略了其他插件和中途到达的新输入。验收流程会跳过其他子 Agent 的会话、侧聊、没有真实用户输入的自动续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次。“符合要求”还须通过本地测试证据门槛。
 
 </details>
 
@@ -142,11 +142,13 @@ flowchart TD
 | --- | --- |
 | 正在验收… | 等待模型返回结果。 |
 | 验收通过 | 可见证据支持完成。仍应按项目要求审查变更。 |
-| 仍有遗漏 · 需要修复 | 发现具体错误或遗漏。首次验收会反馈给主 Agent。 |
-| 未验证 · 证据不足 | 还不能确认结果。首次验收会要求主 Agent 先验证现有实现。 |
+| 仍有遗漏 · 需要修复 | 发现具体错误或遗漏。只要验收和反馈预算都还有剩余，就会反馈给主 Agent。 |
+| 未验证 · 证据不足 | 还不能确认结果。只要验收和反馈预算都还有剩余，就会要求主 Agent 先验证现有实现。 |
 | 需要澄清 · 等待你的回答 | 主 Agent 会收到提问请求。回答后若进入新轮次，验收次数重新计算。 |
 | 受阻 · 需要你提供条件或权限 | 查看缺少的条件，决定是否继续。插件不再自动修复。 |
 | 独立验收未完成 | 请求、响应解析或反馈投递出错。原流程继续，**不算通过**。查看[错误代码](docs/usage.md#error-codes)。 |
+
+状态行还可像 DSH 的行内活动摘要一样展开：验收期间和完成后，点击状态行下方的验收子 Agent 活动子行（例如“思考”“运行命令”或“读取”），可查看脱敏、限长的推理摘录或工具输入与输出摘要。主 Agent 的修复步骤仍显示在 DSH 原生过程摘要中。
 
 ## 配置
 
@@ -168,9 +170,11 @@ flowchart TD
 
 ## 费用与隐私
 
-每次验收都使用当前会话的提供方和模型，单独发送固定系统提示和筛选后的证据。主 Agent 补测或修复时还会产生自己的模型和工具开销。澄清占一次验收，不占自动修复次数。
+每次验收都使用当前会话的提供方和模型，启动一个独立验收子 Agent，以固定验收指令和筛选后的证据进行核对。子 Agent 继承主 Agent 的工具与运行权限；只读检查是提示词约束，**不是插件强制的只读沙箱**。主 Agent 补测或修复时还会产生自己的模型和工具开销。澄清占一次验收，不占自动修复次数。
 
 请求可能包括跨轮需求、澄清问题、工具参数与输出、工作区文件内容，以及翻译等任务的答案正文。插件不转发主 Agent 的推理过程。**短内容可能完整发送，脱敏不能保证移除所有秘密。** 如果项目不允许发送这些材料，请在处理前停用插件。详见[数据边界](docs/architecture.md#data-boundaries)。
+
+验收提示词也采用缓存友好的组织方式：插件提交给子 Agent 的首条任务消息中，固定验收说明在前，材料按确定性的字段顺序序列化，稳定的需求在前，可能变化的工具证据、文件产物和交付文本依次靠后，可选部分按需省略；轮次、尝试次数、会话 ID、时间戳和预算等易变元数据不进入提示。FortisLoop 日志会报告验收的缓存读取/写入 token 与汇总命中率。实际缓存是否命中由当前模型提供方决定；DSH 子 Agent 自身的系统提示与工具上下文另由宿主决定，每次验收仍是新的独立子 Agent，**不保证命中**，也不依赖缓存来判断结果。
 
 ## 常见问题
 

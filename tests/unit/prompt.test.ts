@@ -23,7 +23,7 @@ function payload(message: string): Record<string, unknown> {
 }
 
 describe('verifier system prompt', () => {
-  it('is a stable fixed template with all five verdicts, schema limits, no tools and user-language rules', () => {
+  it('is a stable fixed template with all five verdicts, schema limits, subagent tools and user-language rules', () => {
     expect(verifierSystemPrompt()).toBe(VERIFIER_SYSTEM_PROMPT)
     for (const token of [
       'PASS',
@@ -31,7 +31,7 @@ describe('verifier system prompt', () => {
       'UNVERIFIED',
       'NEEDS_CLARIFICATION',
       'BLOCKED',
-      'no tools',
+      "inherit the parent Agent's tools and run permissions",
       'summary',
       'evidence',
       'issues',
@@ -48,6 +48,7 @@ describe('verifier system prompt', () => {
     }
     expect(VERIFIER_SYSTEM_PROMPT).not.toMatch(/\b\d{4}-\d{2}-\d{2}T/)
     expect(VERIFIER_SYSTEM_PROMPT).not.toMatch(/turn=|session=/)
+    expect(VERIFIER_SYSTEM_PROMPT).not.toMatch(/32000|32,000/)
   })
 
   it('builds a separate system prompt plus one bounded user data message', () => {
@@ -712,6 +713,21 @@ describe('verifier input serializer and requirement extraction', () => {
     expect(isAnswerTask(['请解释如何修复这个登录超时问题，然后修复并运行测试。'])).toBe(false)
     expect(isAnswerTask(['Fix this bug and explain the fix.'])).toBe(false)
     expect(isAnswerTask(['请修复这个 bug 并补回归测试。'])).toBe(false)
+  })
+
+  it('includes the final answer for why/where question-style answer tasks without classifying execution requests as answers', () => {
+    const question = '为什么验收agent的思考图标和主agent的不一样？另外，这个项目的整体技术文档在哪里？'
+    const answer = '两者使用不同的图标资源，整体技术文档见 docs/architecture.md。'
+    expect(isAnswerTask([question])).toBe(true)
+    expect(isAnswerTask(['Where is the project architecture documentation?'])).toBe(true)
+    const snapshot = buildEvidenceSnapshot(
+      new Events(1).turnStart(1).user(question).assistant(1, 1, answer).build(),
+      1,
+    )
+    expect(snapshot?.deliverable).toBe(answer)
+    expect(payload(buildVerifierUserMessage(snapshot!))['deliverable']).toBe(answer)
+    expect(isAnswerTask(['请修复这个问题，并解释为什么测试失败。'])).toBe(false)
+    expect(isAnswerTask(['Fix this bug and explain why the test fails.'])).toBe(false)
   })
 
   it('preserves a long answer deliverable up to 12,000 characters rather than the 2,000-character evidence excerpt', () => {

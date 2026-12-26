@@ -488,7 +488,7 @@ function normalizeNewState(state) {
 }
 
 async function runNew(caseDef) {
-  const controller = new FortisLoopController({ config: { enabled: true, timeoutMs: 15_000 } })
+  const controller = new FortisLoopController({ config: { enabled: true } })
   const prompts = []
   const steers = []
   const sessionId = `new:${caseDef.id}`
@@ -503,10 +503,9 @@ async function runNew(caseDef) {
       events,
       signal: new AbortController().signal,
       eligible: true,
-      verify: (snapshot, signal, timeoutMs) =>
+      verify: (snapshot, signal) =>
         runVerification({
           snapshot,
-          timeoutMs,
           signal,
           stream: async function* (streamSignal, prompt) {
             await sleep(FIXTURE_LATENCY_MS)
@@ -524,10 +523,21 @@ async function runNew(caseDef) {
     })
   }
   await stop(1000)
-  const actionFeedback = steers.some((text) => /Status:\s+(INCOMPLETE|UNVERIFIED)/.test(text))
-  if (actionFeedback && steers.length > 0) {
+  let nextBoundary = 2000
+  for (;;) {
+    const before = steers.length
+    const latestFeedback = steers.at(-1)
+    if (
+      before === 0 ||
+      latestFeedback === undefined ||
+      !/Status:\s+(INCOMPLETE|UNVERIFIED)/.test(latestFeedback)
+    ) {
+      break
+    }
     if (caseDef.followUpEvents !== undefined) events = caseDef.followUpEvents
-    await stop(2000)
+    await stop(nextBoundary)
+    nextBoundary += 1000
+    if (steers.length === before) break
   }
   const elapsedMs = performance.now() - start
   const fullRequests = prompts.map((prompt) => `${VERIFIER_SYSTEM_PROMPT}\n\n${prompt}`)
@@ -748,7 +758,7 @@ export async function runOfflineEvaluation() {
       before:
         'frozen legacy policy fixture: current-turn source-user text only; pass/revise/blocked; 8 reviews / 7 steers; no authorization exception or clarification verdict',
       after:
-        'current actual core: scoped requirements, new prompt/parser/gate/controller; 2 reviews / 1 remediation message; one clarification message per clarification verdict',
+        'current actual core: scoped requirements, new prompt/parser/gate/controller; up to 8 reviews / 7 remediation messages, driven to a terminal decision or an exhausted budget; one clarification message per clarification verdict',
       metrics:
         'falsePass: final non-pass truth reported as accepted; falseReject: groundTruth=pass but not accepted; extraClarification: user hand-back/question when truth is not clarify (legacy blocked hand-back included); missingClarification: truth=clarify but no clarification state',
     },
@@ -798,8 +808,8 @@ export function assertOfflineEvaluation(result) {
   ) {
     throw new Error('offline evaluation: baseline fixture no longer exercises all probe categories')
   }
-  if (result.after.requests >= result.before.requests || result.after.steers >= result.before.steers) {
-    throw new Error('offline evaluation: workload did not separate before/after request and feedback counts')
+  if (result.after.requests <= 0 || result.after.steers <= 0) {
+    throw new Error('offline evaluation: current core produced no request or feedback evidence')
   }
   if (result.prefixOnly.recheckPairs < 1 || result.prefixOnly.identicalPrefixChars <= 0) {
     throw new Error('offline evaluation: no deterministic prefix evidence was collected')
@@ -850,7 +860,7 @@ export function renderMarkdown(result) {
   }
   lines.push('')
   lines.push(
-    `请求数从 ${result.before.requests} 变为 ${result.after.requests}，但计入每次固定提示后，输入总长度从 ${result.before.totalInputCharsWithFixed} 变为 ${result.after.totalInputCharsWithFixed}。字符数不是 token 数；本地耗时包含模拟等待。`,
+    `请求数从 ${result.before.requests} 变为 ${result.after.requests}，反馈消息数从 ${result.before.steers} 变为 ${result.after.steers}；计入每次固定提示后，输入总长度从 ${result.before.totalInputCharsWithFixed} 变为 ${result.after.totalInputCharsWithFixed}。字符数不是 token 数；本地耗时包含模拟等待。`,
   )
   lines.push('')
   lines.push('## 逐任务结果')
@@ -929,7 +939,7 @@ export function renderMarkdownEn(result) {
   }
   lines.push('')
   lines.push(
-    `Requests went from ${result.before.requests} to ${result.after.requests}. Counting the fixed prompt on every request, total input length went from ${result.before.totalInputCharsWithFixed} to ${result.after.totalInputCharsWithFixed}. Characters are not tokens. Elapsed time includes simulated delays.`,
+    `Requests went from ${result.before.requests} to ${result.after.requests} and feedback messages from ${result.before.steers} to ${result.after.steers}. Counting the fixed prompt on every request, total input length went from ${result.before.totalInputCharsWithFixed} to ${result.after.totalInputCharsWithFixed}. Characters are not tokens. Elapsed time includes simulated delays.`,
   )
   lines.push('')
   lines.push('## Per-task results')

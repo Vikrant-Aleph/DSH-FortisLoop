@@ -23,7 +23,6 @@ export const MAX_CLARIFICATIONS = 3
 export const MAX_CLARIFICATION_TEXT_CHARS = 500
 export const MAX_CLARIFICATION_OPTIONS = 8
 export const MAX_CLARIFICATION_OPTION_CHARS = 200
-export const MAX_REVIEW_OUTPUT_CHARS = 32_000
 
 export const VERDICT_KINDS: readonly VerdictKind[] = [
   'PASS',
@@ -175,7 +174,7 @@ function parseClarification(
 /** Validate the closed five-field protocol and all cross-field invariants. */
 export function parseVerificationResult(rawText: string): VerdictParseResult {
   const text = rawText.trim()
-  if (text.length === 0 || text.length > MAX_REVIEW_OUTPUT_CHARS) {
+  if (text.length === 0) {
     return { ok: false, code: 'invalid-json' }
   }
   let parsed: unknown
