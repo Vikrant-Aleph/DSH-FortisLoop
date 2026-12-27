@@ -49,10 +49,10 @@ const readJson = (rel: string): Record<string, unknown> =>
 
 const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
-const CURRENT_VERSION = '0.1.0-beta.5'
+const CURRENT_VERSION = '0.1.0-beta.6'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
-const PREVIOUS_VERSION = '0.1.0-beta.4'
+const PREVIOUS_VERSION = '0.1.0-beta.5'
 const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
 const VERIFIED_DSH_VERSIONS = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1']
 const DOC_WITH_META = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
@@ -455,6 +455,196 @@ describe('documentation contract', () => {
     expect(read('docs/DETAIL.en.md')).not.toContain('简体中文')
   })
 
+  it('records beta.6 passive gating and action-review facts while keeping version history accurate', () => {
+    for (const file of [
+      'README.en.md',
+      'README.md',
+      'docs/usage.en.md',
+      'docs/usage.md',
+      'docs/architecture.en.md',
+      'docs/architecture.md',
+      'docs/DETAIL.en.md',
+      'docs/DETAIL.md',
+      'CONTRIBUTING.en.md',
+      'CONTRIBUTING.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toContain(CURRENT_VERSION)
+      expect(text, file).toContain(PREVIOUS_VERSION)
+      expect(text, file).toContain('v0.1.0-beta.4')
+    }
+
+    // beta.5 corrected the beta.4 version attribution; it did not ship the
+    // beta.6 action-review prompt or the multi-Agent passive gate.
+    const zhReadme = read('README.md')
+    const enReadme = read('README.en.md')
+    const zhPrevious = /上一版 `v0\.1\.0-beta\.5`([^；]+)；/.exec(zhReadme)?.[1] ?? ''
+    const enPrevious = /The previous `v0\.1\.0-beta\.5`([^;]+);/.exec(enReadme)?.[1] ?? ''
+    expect(zhPrevious).toContain('修正了 `0.1.0-beta.4` 的版本归因文档')
+    expect(zhPrevious).not.toContain('操作送审')
+    expect(zhPrevious).not.toContain('被动验收')
+    expect(enPrevious).toContain(
+      'corrected the version attribution in the `0.1.0-beta.4` release documentation',
+    )
+    expect(enPrevious).not.toContain('action-review')
+    expect(enPrevious).not.toContain('passive')
+
+    for (const file of [
+      'README.md',
+      'docs/usage.md',
+      'docs/architecture.md',
+      'docs/DETAIL.md',
+      'CONTRIBUTING.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toContain('修正了 `0.1.0-beta.4` 的版本归因文档')
+      expect(text, file).toContain('排障修正')
+      expect(text, file).toContain('按需 Mermaid CLI')
+      expect(text, file).toContain('`node_modules` 优化')
+      expect(text, file).toContain('旧排障说明')
+      expect(text, file).toContain('完整 Mermaid CLI 开发依赖')
+    }
+    for (const file of [
+      'README.en.md',
+      'docs/usage.en.md',
+      'docs/architecture.en.md',
+      'docs/DETAIL.en.md',
+      'CONTRIBUTING.en.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toMatch(/corrected (?:the )?version attribution/)
+      expect(text, file).toContain('troubleshooting fix')
+      expect(text, file).toContain('on-demand Mermaid CLI')
+      expect(text, file).toContain('`node_modules` optimization')
+      expect(text, file).toContain('old troubleshooting docs')
+      expect(text, file).toContain('full Mermaid CLI dev dependencies')
+    }
+    const zhBeta5UsageRow = read('docs/usage.md')
+      .split('\n')
+      .find((line) => line.includes('v0.1.0-beta.5 GitHub 预发布版'))
+    const enBeta5UsageRow = read('docs/usage.en.md')
+      .split('\n')
+      .find((line) => line.includes('v0.1.0-beta.5 GitHub prerelease'))
+    expect(zhBeta5UsageRow).toContain('修正了 `0.1.0-beta.4` 的版本归因文档')
+    expect(zhBeta5UsageRow).not.toContain('操作送审')
+    expect(enBeta5UsageRow).toContain('corrected version attribution')
+    expect(enBeta5UsageRow).not.toContain('action-review')
+
+    for (const token of ['多 Agent', '根 Agent', '空闲驻留', '结算通知', '操作送审提示', '不拦截工具调用']) {
+      expect(zhReadme, `README.md missing ${token}`).toContain(token)
+    }
+    for (const token of [
+      'multi-Agent',
+      'root Agent',
+      'idle resident',
+      'settlement notices',
+      'action-review prompt',
+      'not tool interception',
+    ]) {
+      expect(enReadme, `README.en.md missing ${token}`).toContain(token)
+    }
+    for (const token of [
+      '暂缓',
+      '恢复',
+      '过期结果',
+      '空闲驻留',
+      '不消耗',
+      '结算通知',
+      '根 Agent',
+      '作废',
+      '中间处理轮次',
+    ]) {
+      expect(read('docs/usage.md'), `docs/usage.md missing ${token}`).toContain(token)
+    }
+    for (const token of [
+      'defers',
+      'stale result',
+      'Idle resident',
+      'consumes no',
+      'settlement',
+      'root Agent',
+      'intermediate handling turns',
+    ]) {
+      expect(read('docs/usage.en.md'), `docs/usage.en.md missing ${token}`).toContain(token)
+    }
+
+    const zhArchitecture = read('docs/architecture.md')
+    const enArchitecture = read('docs/architecture.en.md')
+    for (const token of [
+      '多 Agent 协作下的被动验收触发',
+      '只挂在根 Agent 的 `agent/turn-stopping` 上',
+      'listDescendants',
+      'rootOf',
+      'subagent/start',
+      'subagent/end',
+      'subagent-settled',
+      'agent-message',
+      'isCurrent',
+      'invalidateInFlight',
+      'childId',
+      'randomUUID',
+      'starting',
+      'settling',
+      '空闲驻留',
+      '不清空已经启动的子 Agent',
+      '不合并子 Agent 自己的工具与测试记录',
+      '等待用户回答的本地子 Agent',
+      '回退既有停止验收行为',
+      '只实证于开发依赖固定的 DSH `0.3.0-rc.5`',
+      '每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与操作送审提示都不变',
+      '门控没有额外模型调用或定时轮询',
+      '沿用该任务最近的真实用户需求链；结算通知不算需求',
+      '仅含 `subagent-settled`/`agent-message` 通知',
+      '连续 `taskTurns`',
+      '中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次',
+      '只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增',
+      '验收返回后会重跑门控查询',
+      '验收返回后的 `isCurrent()` 复核都适用这一回退',
+      '门控不可用时不会阻止本次验收结果继续裁决',
+      '普通路径下，选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围',
+      '仅含子 Agent 结算/消息（`subagent-settled`/`agent-message`）的续跑快照则取所选 requirement chain 最早锚点轮次到当前轮的连续区间（`taskTurns`）',
+      '以纳入中间结算处理轮次的根工具、修改与测试证据，但不引入更早任务',
+    ]) {
+      expect(zhArchitecture, `docs/architecture.md missing ${token}`).toContain(token)
+    }
+    for (const token of [
+      'Passive verification gating in multi-Agent collaboration',
+      "attached only to the root Agent's `agent/turn-stopping`",
+      'listDescendants',
+      'rootOf',
+      'subagent/start',
+      'subagent/end',
+      'subagent-settled',
+      'agent-message',
+      'isCurrent',
+      'invalidateInFlight',
+      'childId',
+      'randomUUID',
+      'starting',
+      'settling',
+      'idle resident',
+      'does not clear subagents that have already started',
+      "does not merge the subagents' own tool and test records",
+      'local subagent waiting for a user answer',
+      'falls back to the existing stop-time verification behavior',
+      'Only empirically verified on DSH `0.3.0-rc.5`',
+      'budget of 8 reviews and 7 feedbacks per turn, the `enabled` setting, permissions, and the action-review prompt are unchanged',
+      'no model call or timed polling',
+      "follows the task's most recent real-user requirement chain; settlement notices are not requirements",
+      'A settlement-continuation turn containing only `subagent-settled`/`agent-message` notices and no human input',
+      'contiguous `taskTurns`',
+      'an intermediate root handling turn with only settlement notices and no requirement entry still contributes its root tool, change, and test records',
+      "`isCurrent()` is async, re-runs the gate query after verification returns, and tolerates only the `subagent/catalog` addition for this review's reserved verifier `childId`",
+      'to the `isCurrent()` recheck after verification returns',
+      'when the gate is unavailable during the recheck, it does not block the verdict from being ruled on',
+      'On the ordinary path, the turns represented by the selected entries plus the current turn define where to look for tools and deliverable text',
+      "the lookup uses the contiguous range (`taskTurns`) from the selected requirement chain's earliest anchored turn through the current turn",
+      'root tool, change, and test evidence from intermediate settlement-handling turns is included without bringing in earlier tasks',
+    ]) {
+      expect(enArchitecture, `docs/architecture.en.md missing ${token}`).toContain(token)
+    }
+  })
+
   it('documents the independent subagent verifier protocol, budgets, templates, states, and metrics', () => {
     const enReadme = read('README.en.md')
     const zhReadme = read('README.md')
@@ -698,21 +888,29 @@ describe('documentation contract', () => {
     expect(read('CONTRIBUTING.md')).toContain('99.29%')
 
     const hostSource = read('tests/host/fortisloop-host.test.ts')
-    const hostTestCount = (hostSource.match(/^\s+it\('/gm) ?? []).length
-    expect(hostTestCount).toBe(8)
-    expect(read('CONTRIBUTING.md')).toContain(`当前宿主套件共 ${hostTestCount} 项测试`)
-    expect(read('CONTRIBUTING.md')).toContain(`运行 ${hostTestCount} 项测试`)
-    expect(read('CONTRIBUTING.en.md')).toContain(`current host suite has ${hostTestCount} tests`)
+    const gateHostSource = read('tests/host/fortisloop-subagent-gate.test.ts')
+    const hostTestsIn = (source: string): number => (source.match(/^\s+it\('/gm) ?? []).length
+    expect(hostTestsIn(hostSource)).toBe(8)
+    expect(hostTestsIn(gateHostSource)).toBe(6)
+    const hostTestCount = hostTestsIn(hostSource) + hostTestsIn(gateHostSource)
+    expect(hostTestCount).toBe(14)
+    expect(read('CONTRIBUTING.md')).toContain(`当前宿主套件共 ${hostTestCount} 项测试（2 个文件）`)
+    expect(read('CONTRIBUTING.md')).toContain(`运行 ${hostTestCount} 项测试（2 个文件）`)
+    expect(read('CONTRIBUTING.en.md')).toContain(
+      `current host suite has ${hostTestCount} tests across 2 files`,
+    )
     expect(read('CONTRIBUTING.en.md')).toContain(`${hostTestCount} tests through`)
-    expect(read('CONTRIBUTING.md')).toContain('八宿主测试')
-    expect(read('CONTRIBUTING.en.md')).toContain('The eight host tests')
-    expect(read('docs/architecture.md')).toContain('8/8')
-    expect(read('docs/architecture.en.md')).toContain('8/8')
+    expect(read('CONTRIBUTING.md')).toContain('14 项宿主测试')
+    expect(read('CONTRIBUTING.en.md')).toContain('14 host tests')
+    expect(read('docs/architecture.md')).toContain('14/14')
+    expect(read('docs/architecture.en.md')).toContain('14/14')
+    expect(read('docs/architecture.md')).toContain('fortisloop-subagent-gate.test.ts')
+    expect(read('docs/architecture.en.md')).toContain('fortisloop-subagent-gate.test.ts')
     expect(read('docs/architecture.md')).not.toMatch(/5\/5/)
     expect(read('docs/architecture.en.md')).not.toMatch(/5\/5/)
     for (const [file, fraction, phrase] of [
-      ['docs/usage.md', '8/8', `8 项`],
-      ['docs/usage.en.md', '8/8', `8 tests`],
+      ['docs/usage.md', '14/14', `14 项`],
+      ['docs/usage.en.md', '14/14', `14 tests`],
       ['CHANGELOG.md', '7/7', `7 项`],
       ['CHANGELOG.en.md', '7/7', `7 tests`],
     ] as const) {
@@ -724,7 +922,7 @@ describe('documentation contract', () => {
     }
     for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.en.md']) {
       const text = read(file)
-      expect(text, file).toContain('8/8')
+      expect(text, file).toContain('14/14')
       expect(text, file).not.toMatch(/(?:^|[^0-9])[56]\s*\/\s*[56](?:[^0-9]|$)/)
       expect(text, file).not.toMatch(/五项宿主|5\s*项宿主|five[- ]test Host|five host integration/i)
     }

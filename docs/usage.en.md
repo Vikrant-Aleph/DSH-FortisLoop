@@ -2,19 +2,20 @@
 
 English | [Chinese](usage.md)
 
-When the main Agent is about to finish an ordinary turn, FortisLoop starts an independent verifier subagent to check your requirements against the evidence. If work or evidence is missing and the turn still has review and feedback budget, it can ask the same main Agent to continue and then check again; each turn allows up to 8 reviews and 7 automatic remediation messages, and after the eighth review the verdict is final.
+When the main Agent is about to finish an ordinary turn, FortisLoop starts an independent verifier subagent to check your requirements against the evidence. If work or evidence is missing and the turn still has review and feedback budget, it can ask the same main Agent to continue and then check again; each turn allows up to 8 reviews and 7 automatic remediation messages, and after the eighth review the verdict is final. In multi-Agent collaboration, related subagents and their descendants still working defer overall verification; the check runs after the root Agent has processed their settlement results and is again ready to end the current user-task turn, and idle resident subagents parked on input do not count as working.
 
 [Choose a build](#compatibility) · [Install](#install) · [Verify installation](#verify-installation) · [Read a result](#status-and-logs) · [Configure](#configuration) · [Troubleshoot](#troubleshooting) · [Read logs](#logs-and-diagnostics) · [Cost and privacy](#cost-and-privacy) · [Limits](#limits) · [Uninstall](#uninstall)
 
 ## <a id="compatibility"></a>Choose a build and check version compatibility
 
-The current GitHub prerelease is [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5), shown as `DSH-FortisLoop 0.1.0-beta.5` in the Plugins page. The `package.json` version on current `main` is also `0.1.0-beta.5`. Earlier prereleases use different mechanisms; choose by version and source.
+The current GitHub prerelease is [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6), shown as `DSH-FortisLoop 0.1.0-beta.6` in the Plugins page. The `package.json` version on current `main` is also `0.1.0-beta.6`. Earlier prereleases use different mechanisms; choose by version and source.
 
 | Source | DSH requirement | Mechanism and use case |
 | --- | --- | --- |
-| [v0.1.0-beta.5 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) (2026-12-27) | `engines.dsh` is `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | Recommended install. An independent `spawn` subagent inherits the main Agent's tools and run permissions; up to 8 reviews and 7 feedbacks per turn, with bilingual docs, icons, and activity child rows. |
-| `v0.1.0-beta.5` source built locally from current `main` | Same | For source changes or local validation. The version matches the published package, but repacking may produce a different checksum; never check a local build against the release-page checksum. |
-| [v0.1.0-beta.4 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) (2026-12-27) | Same | Previous build; same independent subagent mechanism, with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization. |
+| [v0.1.0-beta.6 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) | `engines.dsh` is `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | Recommended install. An independent `spawn` subagent inherits the main Agent's tools and run permissions; includes the action-review prompt and passive verification gating in multi-Agent collaboration, with up to 8 reviews and 7 feedback messages per turn. |
+| `v0.1.0-beta.6` source built locally from current `main` | Same | For source changes or local validation. The version matches the published package, but repacking may produce a different checksum; never check a local build against the release-page checksum. |
+| [v0.1.0-beta.5 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) (2026-12-27) | Same | Previous build; same independent subagent mechanism, with the corrected version attribution for the `0.1.0-beta.4` release documentation. |
+| [v0.1.0-beta.4 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4) (2026-12-27) | Same | Earlier build; same independent subagent mechanism, with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization. |
 | [v0.1.0-beta.3 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3) (2026-12-27) | Same | Earlier build; same independent subagent mechanism but with the old troubleshooting docs and full Mermaid CLI dev dependencies. |
 | [v0.1.0-beta.2 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2) (2026-12-27) | Same | Earlier build; direct shared-`llm` request and older budget, without the current subagent tool inheritance and activity child rows. |
 | [v0.1.0-beta.1 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1) (2026-12-26) | Only `0.3.0-rc.5` | Earlier build with the old review flow, old icon, and `.zh-CN.md` Chinese docs. |
@@ -23,15 +24,15 @@ The plugin is not published on npm. Cloning the [repository](https://github.com/
 
 ### Check your environment and the test record
 
-Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.5` declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`: the minimum is `0.3.0-alpha.1`, followed by the rest of the 0.3 series. Only `0.4.0-alpha.1` is included from the 0.4 series. DSH 0.2.x is unsupported.
+Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.6` declares DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`: the minimum is `0.3.0-alpha.1`, followed by the rest of the 0.3 series. Only `0.4.0-alpha.1` is included from the 0.4 series. DSH 0.2.x is unsupported.
 
 | DSH version | Verification recorded by the project |
 | --- | --- |
-| `0.3.0-rc.5` | The current Host integration suite has 8 tests, with a recorded result of 8/8 passing. The tests use scripted model responses and don't measure a live provider's success rate. |
+| `0.3.0-rc.5` | The current Host integration suite has 14 tests across 2 files, with a recorded result of 14/14 passing. The tests use scripted model responses and don't measure a live provider's success rate. |
 | `0.3.0-alpha.1`, `0.3.0-rc.1`, `0.4.0-alpha.1` | Earlier installation and runtime checks. The complete current suite was not rerun on each version. |
 | `0.2.x`, other 0.4 versions | Outside the declared range. There is no runtime verification for 0.2.x. |
 
-`v0.1.0-beta.5` requires Node.js `^24.22.3 || >=26.13.1` (not Node 25). The project ran checks on Windows with Node.js 24.22.3 and pnpm 11.28.5. The runtime has no OS-specific branches, but these results do not establish behavior on other platforms. The `packageManager` pin, pnpm 11.28.5, is for development and installation. The plugin does not need pnpm at runtime.
+`v0.1.0-beta.6` requires Node.js `^24.22.3 || >=26.13.1` (not Node 25). The project ran checks on Windows with Node.js 24.22.3 and pnpm 11.28.5. The runtime has no OS-specific branches, but these results do not establish behavior on other platforms. The `packageManager` pin, pnpm 11.28.5, is for development and installation. The plugin does not need pnpm at runtime.
 
 ## Glossary
 
@@ -46,15 +47,15 @@ Run `dsh --version` to check the CLI you plan to use. `v0.1.0-beta.5` declares D
 
 Installation affects every session in the selected profile. Install trusted code only: Host plugins run in the DSH process. Once enabled, verification can send tool output and file contents to the session's model provider. See [Cost and privacy](#cost-and-privacy).
 
-`v0.1.0-beta.5` requires a working session model route; each review starts an independent subagent through the `subagents` service and its `spawn` provider and inherits the main Agent's tools and run permissions. The plugin declares no required service dependency (`inject = []`); when the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. Status rows also need the Web Connection service. In headless mode, use logs instead. If an older or locally built copy is already installed, check its source. To switch builds, keep a copy of the original package and configuration, [uninstall](#uninstall) the old package, then install the one you want.
+`v0.1.0-beta.6` requires a working session model route; each review starts an independent subagent through the `subagents` service and its `spawn` provider and inherits the main Agent's tools and run permissions. The plugin declares no required service dependency (`inject = []`); when the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. Status rows also need the Web Connection service. In headless mode, use logs instead. If an older or locally built copy is already installed, check its source. To switch builds, keep a copy of the original package and configuration, [uninstall](#uninstall) the old package, then install the one you want.
 
-### Install the v0.1.0-beta.5 GitHub prerelease
+### Install the v0.1.0-beta.6 GitHub prerelease
 
-Download `dsh-fortisloop-0.1.0-beta.5.tgz` and `dsh-fortisloop-0.1.0-beta.5.tgz.sha256` from the [v0.1.0-beta.5 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) into the same directory. Verify them in PowerShell from that directory:
+Download `dsh-fortisloop-0.1.0-beta.6.tgz` and `dsh-fortisloop-0.1.0-beta.6.tgz.sha256` from the [v0.1.0-beta.6 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) into the same directory. Verify them in PowerShell from that directory:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.6.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.6.tgz.sha256
 ```
 
 Compare `Hash` with the SHA-256 at the start of the checksum file, ignoring case. Do not install if they differ. Once they match, **Desktop or Web UI** users can open **Plugins → Add plugin**, enter the absolute path to the downloaded `.tgz`, and select **Enable now**. Closing the dialog instead leaves the bundle off. **CLI** users should follow [Install a tarball from the CLI](#cli-install). Restart if prompted.
@@ -75,18 +76,18 @@ Desktop uses the reserved `desktop` profile, separate from `web`. Prefer the Plu
 
 ### Install an earlier prerelease
 
-Use these only to reproduce old behavior. `v0.1.0-beta.4` (same subagent mechanism with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization), `v0.1.0-beta.3` (same subagent mechanism with old troubleshooting docs and full Mermaid dev dependencies), `v0.1.0-beta.2` (shared-`llm` direct request and older budget), and `v0.1.0-beta.1` (DSH `0.3.0-rc.5` only, old review flow and old docs) are available from their [releases](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases) pages as `.tgz` and matching `.tgz.sha256`. Verify the hash in the same directory, install, and read the documentation bundled with that package. This guide describes `v0.1.0-beta.5` only.
+Use these only to reproduce old behavior. `v0.1.0-beta.5` (same subagent mechanism, with the corrected version attribution for the `0.1.0-beta.4` release documentation), `v0.1.0-beta.4` (with the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization), `v0.1.0-beta.3` (same subagent mechanism with old troubleshooting docs and full Mermaid dev dependencies), `v0.1.0-beta.2` (shared-`llm` direct request and older budget), and `v0.1.0-beta.1` (DSH `0.3.0-rc.5` only, old review flow and old docs) are available from their [releases](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases) pages as `.tgz` and matching `.tgz.sha256`. Verify the hash in the same directory, install, and read the documentation bundled with that package. This guide describes `v0.1.0-beta.6` only.
 
 ### <a id="cli-install"></a>Install a tarball from the CLI
 
 Run these commands in the directory containing the tarball you chose. Replace `web` throughout with the same ordinary profile name if you use another one.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz
 dsh --profile web --dump-config
 ```
 
-Use `./dsh-fortisloop-0.1.0-beta.5.tgz` in a POSIX shell or an absolute path from a different directory. For a local build or older package, substitute its filename. The first command asks DSH to install the package with pnpm and select the new bundle in that profile. The second previews the composed configuration. Look for `id: fortisloop` and `name: dsh-fortisloop` in the same entry. Keep the full dump private. `--dump-config` is unavailable for `desktop`.
+Use `./dsh-fortisloop-0.1.0-beta.6.tgz` in a POSIX shell or an absolute path from a different directory. For a local build or older package, substitute its filename. The first command asks DSH to install the package with pnpm and select the new bundle in that profile. The second previews the composed configuration. Look for `id: fortisloop` and `name: dsh-fortisloop` in the same entry. Keep the full dump private. `--dump-config` is unavailable for `desktop`.
 
 After a successful CLI install, start or restart that DSH process (for example, `dsh web`).
 
@@ -113,6 +114,17 @@ Web and Desktop show the result of each attempt in the assistant reply. If a rec
 | `Independent verification did not complete` | `error` | The original flow continues without a pass or an automatic retry. Look up the [error code](#error-codes) in the log. |
 
 A task gets up to 8 reviews in the same turn (the initial check and up to seven rechecks) and 7 automatic remediation messages. Only `incomplete` and `unverified` trigger repair feedback, and only while both budgets remain. The same main Agent handles the feedback. A recheck runs at the next eligible stop; after the eighth review no automatic continuation occurs. Neither `passed` nor `blocked` sends feedback. The verifier runs as an independent subagent inheriting the parent's tools and run permissions, but its prompt permits only read/search inspection and non-mutating checks such as tests.
+
+### When does verification run in multi-Agent collaboration?
+
+In multi-Agent collaboration, overall verification runs only when the root Agent is ready to end the current user-task turn, and only after related subagents and their descendants have stopped working:
+
+- While related subagents and their descendants are still running, starting up, or settling, FortisLoop defers: it makes no verifier model call and consumes no review or feedback allowance.
+- If the root Agent's inbox still holds unprocessed `subagent-settled` or `agent-message` results, FortisLoop also defers; verification starts only after the root Agent has received and processed those results and is again ready to end the turn.
+- Idle resident subagents parked while waiting for later input do not count as working; completed, failed, or canceled subagents do not block verification either.
+- If a related subagent produces a new result during verification (for example, a new subagent starts or the root Agent receives a new message) and the evidence changes, FortisLoop voids and discards that stale result. The attempt already started is not refunded; when the root Agent has handled the new result and is ready to end again, verification runs again.
+
+Settlement notices continue the current user task, but they never become new user requirements; the verification snapshot remains anchored to the most recent real user task requirements. Root tool, change, and test records from intermediate handling turns are included in the snapshot; the plugin does not aggregate a subagent's own tool and test records. This gate only affects when passive verification runs. The budget of 8 reviews and 7 automatic remediation messages per turn, the `enabled` setting, and the enabled action-review prompt are unchanged, and no extra model call or timed polling is added.
 
 ### <a id="test-evidence"></a>Why isn't “the tests passed” enough?
 
@@ -142,7 +154,7 @@ The only setting is `enabled`, a boolean that defaults to `true`. Missing config
 - The file must be a YAML list. Replace an empty `[]` or merge the entry into the existing list, updating the matching item if present. Save as UTF-8 without a BOM. Windows PowerShell 5.1 adds a BOM with `Set-Content -Encoding utf8`.
 - With configuration hot reload enabled, save a valid patch to apply it. Otherwise restart DSH. To resume, change `false` to `true` and make sure both the bundle and its row are enabled.
 
-`enabled: false` skips the verification evidence snapshot, model request and feedback, leaving the original stop behavior intact. While loaded, the Host adapter still listens to session events and records tool-result metadata. To stop those listeners, switch off the bundle and confirm the change took effect.
+`enabled: false` skips the verification evidence snapshot, model request and feedback, leaving the original stop behavior intact; it also skips multi-Agent gate queries and gate warnings. While loaded, the Host adapter still listens to session events and records tool-result metadata. To stop those listeners, switch off the bundle and confirm the change took effect.
 
 ## <a id="troubleshooting"></a>Troubleshooting
 
@@ -151,6 +163,7 @@ The only setting is `enabled`, a boolean that defaults to `true`. Missing config
 | Missing plugin or unexpected old behavior | Check the package source, host and profile. Installing in `web` does not change Desktop. Restart the right process after a CLI install. For a directory link, check that you rebuilt `dist/index.js`. |
 | Installed but not running | Check the bundle switch, the plugin row and `enabled`. Check [build compatibility](#compatibility), startup diagnostics, the session model route, and whether the `subagents` service and `spawn` provider are available; the child must also inherit the main Agent's tools and run permissions. Current builds have no required service dependency (`inject = []`); when those runtime conditions are missing, verification shows `request-failed`. If prompted to restart, do so and verify again. |
 | Logs present but no Web row | Check the Web Connection service and chat UI. Look for a client sync warning on the Plugins page, retry synchronization or reload the page. Rows lost to history limits, session disposal or plugin reload cannot be restored. |
+| Root Agent finished but no verification record appears | In multi-Agent collaboration, related subagents and their descendants still working, not yet started up or settled, or unprocessed subagent settlement messages in the root Agent's inbox all defer verification: no verifier model call is made and no allowance is consumed. Wait for the subagents to finish and for the root Agent to process them, then end the turn again. Idle resident subagents parked on input do not count as working; if no record appears, check the [skipped-turn conditions](#limits). |
 | No row or log | Make sure the running profile shows `info` logs from `fortisloop`. Try the [installation check](#verify-installation) to rule out [skipped turns](#limits). |
 | Stuck on `Reviewing evidence…` | Check the model service and network. The plugin waits for the provider; changing `timeoutMs` has no effect. If you cancel, inspect work already done before repeating the task. |
 | The row won't expand | When verifier subagent activities exist, the status row should show expandable Thinking or tool child rows; click one to see the redacted, bounded reasoning excerpt or tool input/output summary. Without activities the row stays plain; refresh the page or restart Desktop to load the new build. Main-Agent repair steps remain in DSH's native process summary. |
@@ -191,7 +204,7 @@ In both summaries, `totalInputTokens` adds cache reads, cache writes and uncache
 
 ## <a id="cost-and-privacy"></a>Cost and privacy
 
-Each check starts a fresh independent subagent through the optional `subagents` service and its `spawn` provider. It uses the inherited session's provider and model route; it is parented to the main Agent, has its own context, inherits the parent's tools and run permissions for read/search inspection and non-mutating checks such as tests, and does not replay the main Agent's conversation history. The plugin passes one initial task message: the fixed verifier instructions first, followed by the serialized material; DSH's own child system prompt, tool definitions, and run context are supplied separately by the host. This adds usage and waiting time. The main Agent's model and tool calls for repairs may also incur charges. There is no plugin-imposed timeout or deadline. The legacy `timeoutMs` setting is ignored.
+Each check starts a fresh independent subagent through the optional `subagents` service and its `spawn` provider. It uses the inherited session's provider and model route; it is parented to the main Agent, has its own context, inherits the parent's tools and run permissions for read/search inspection and non-mutating checks such as tests, and does not replay the main Agent's conversation history. The plugin passes one initial task message: the fixed verifier instructions first, followed by the serialized material; DSH's own child system prompt, tool definitions, and run context are supplied separately by the host. This adds usage and waiting time. The main Agent's model and tool calls for repairs may also incur charges. In multi-Agent collaboration, the passive gate before a root stop only queries host state; it makes no model call and sends no extra material. There is no plugin-imposed timeout or deadline. The legacy `timeoutMs` setting is ignored.
 
 ### What goes to the model?
 
@@ -215,7 +228,9 @@ FortisLoop state logs include turn number, state, optional error code and sessio
 
 ## <a id="limits"></a>When can a check or a requirement be missed?
 
-- Checks apply to ordinary main Agent turns with genuine user input. They skip subagents, side chats, scheduled or goal continuations without real user input, and turns that were canceled, errored or truncated (`max-tokens`). New input can invalidate a running check. A start log does not guarantee a final verdict.
+- Checks apply to ordinary main Agent sessions and stay anchored to real user requirements. They skip subagents' own sessions, side chats, scheduled or goal continuations without real user input, and turns that were canceled, errored or truncated (`max-tokens`). A root turn continued to handle a subagent's `subagent-settled` or `agent-message` result can be checked, still anchored to the most recent real user task requirements; these notices do not count as user requirements, and no check runs without a real user requirement. New input can invalidate a running check. A start log does not guarantee a final verdict.
+- In multi-Agent collaboration, FortisLoop defers without consuming allowance while related subagents and their descendants are still working (including running, starting up, or settling) or the root Agent's inbox still holds unprocessed subagent settlement messages; verification runs only after the root Agent has received and processed the results and is again ready to end the current user-task turn. Idle resident subagents parked on input do not count as working; completed, failed, or canceled subagents do not block verification. If a related subagent produces a new result during verification and the evidence changes, that stale result is voided and discarded (the attempt already started is not refunded).
+- Known limits of the multi-Agent gate: DSH still reports a local subagent waiting for a user answer as `running`, so the verification verdict for the root turn may be delayed (the UI is not locked and the root Agent can still end the turn); if optional DSH APIs are missing or a query fails, the previous stop-time verification behavior applies; a run started before a plugin reload may lack lifecycle events, and external subagents can only be tracked through start/end events; a subagent's own tool and test records are not aggregated into verification, so overall verification relies on the root Agent's final answer, root-session records, and the workspace. See [Architecture](architecture.en.md#multi-agent-gate) for implementation and verification scope.
 - The optional `sessionProjections` service can report through `userQuestions` that the main Agent is waiting for an answer. An `open` question skips verification. With `continued`, the Agent has moved on even though you can answer later. A question mark alone doesn't signal a wait.
 - Selection starts with all eligible input from the current turn. Only if every entry continues, amends, references or answers an earlier request does FortisLoop follow that chain back to its first substantive request. A shared topic alone doesn't link tasks. A standalone request can leave earlier constraints and tool evidence behind. Use wording like “only,” “also,” “keep” or “switch back,” or restate important constraints.
 - The plugin uses wording to identify task boundaries. It makes no extra model call to rewrite requirements. For a reply like “as you suggested,” it attaches a recommendation only if it can identify the sentence in the preceding question or options. Rules for identifying tasks, changes and tests can be wrong. The model may miss a defect or ask for unnecessary work. A pass is not proof of correctness.

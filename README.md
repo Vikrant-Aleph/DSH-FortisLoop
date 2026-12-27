@@ -20,24 +20,26 @@
 
 FortisLoop 可以把缺少的证据反馈给**同一个主 Agent**，让它先补测，再检查结果。每轮最多 8 次验收和 7 条自动修复反馈。验收由独立子 Agent 执行，它继承主 Agent 的工具与运行权限；提示词要求其只读取和运行不会修改文件的检查（不是插件强制的只读沙箱），但不能替代 CI 或人工审查。
 
+多 Agent 协作时，FortisLoop 只在根 Agent 的当前用户任务轮次准备结束时整体验收：相关子 Agent 及其后代仍在工作则暂缓，等根 Agent 收到并处理子 Agent 的结算结果、再次准备结束这一轮时才验收；空闲驻留且只在等待后续输入的子 Agent 不算工作，结算通知不当作新的用户需求。启用后，主 Agent 的操作送审提示还会要求在发布版本、部署上线、对外发送等难以撤回的操作前先送审，并在操作后如需修改时先获得你的明确确认；这是提示词约束，不拦截工具调用。
+
 > 启用后会额外调用当前会话的模型，可能发送工具输出和文件内容。处理敏感项目之前，请先了解[费用与隐私](#费用与隐私)。
 
 ## 安装方式
 
-当前 GitHub 预发布版是 [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.4` 使用相同的独立子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；更早的 `v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求和旧预算；`v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
+当前 GitHub 预发布版是 [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。当前版本加入主 Agent 操作送审提示，并在多 Agent 协作时等根 Agent 处理完相关子 Agent 的结果、再次准备结束当前用户任务轮次后才整体验收；空闲驻留等待输入的子 Agent 不算工作，结算通知不当作新的用户需求。这不改变操作送审提示、每轮 8 次验收和 7 条自动修复反馈的预算、权限或配置。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.5` 使用相同的独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档；更早的 `v0.1.0-beta.4` 包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；`v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求和旧预算；`v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
 
 ### 安装 GitHub 预发布版
 
-从 [v0.1.0-beta.5 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) 将以下两个文件下载到同一目录：
+从 [v0.1.0-beta.6 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) 将以下两个文件下载到同一目录：
 
-- `dsh-fortisloop-0.1.0-beta.5.tgz`
-- `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.6.tgz`
+- `dsh-fortisloop-0.1.0-beta.6.tgz.sha256`
 
 在 PowerShell 中计算下载包的 SHA-256 并查看随附校验值：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.6.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.6.tgz.sha256
 ```
 
 将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。发布页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
@@ -46,14 +48,14 @@ Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
 - **命令行**：在压缩包所在目录运行以下命令。把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz`，先确认所用 CLI 版本兼容。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz`，先确认所用 CLI 版本兼容。
 
 ### 从源码构建
 
-需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.5` 的源码并构建：
+需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.6` 的源码并构建：
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
@@ -128,7 +130,7 @@ flowchart TD
     class I,U,K,L,X,Z endNode
 ```
 
-图中省略了其他插件和中途到达的新输入。验收流程会跳过其他子 Agent 的会话、侧聊、没有真实用户输入的自动续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次。“符合要求”还须通过本地测试证据门槛。
+图中省略了其他插件和中途到达的新输入。多 Agent 协作时，相关子 Agent 及后代仍在工作会暂缓整体验收；根 Agent 处理完子 Agent 的结算结果并再次准备结束当前用户任务轮次时才整体验收，结算通知不当作新的用户需求。验收流程会跳过其他子 Agent 自己的会话、侧聊、没有真实用户输入的定时或目标续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次；根 Agent 处理子 Agent 结算结果的那种续跑轮次仍可验收，并锚定最近的真实用户任务需求。“符合要求”还须通过本地测试证据门槛。
 
 </details>
 

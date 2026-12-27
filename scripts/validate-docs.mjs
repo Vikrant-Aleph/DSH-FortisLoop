@@ -596,11 +596,11 @@ export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
 }
 
 const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const CURRENT_VERSION = '0.1.0-beta.5'
+const CURRENT_VERSION = '0.1.0-beta.6'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.4`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.5`
 const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
 
 /** Structural and content checks for one README (language-dependent). */
@@ -770,6 +770,8 @@ export function validateReadme(root, file) {
     'v0.1.0-beta.1',
     'v0.1.0-beta.2',
     'v0.1.0-beta.3',
+    'v0.1.0-beta.4',
+    'v0.1.0-beta.5',
     CURRENT_TAG,
     CURRENT_TARBALL,
     OFFICIAL_REPOSITORY_URL,
@@ -805,6 +807,28 @@ export function validateReadme(root, file) {
   }
   if (file === 'README.md' && !text.includes('较早的构建')) {
     issue(issues, `${file}: expected the earlier-build caveat for v0.1.0-beta.1`)
+  }
+  for (const token of [
+    'multi-Agent',
+    'root Agent',
+    'idle resident',
+    'action-review prompt',
+    'not tool interception',
+  ]) {
+    if (file === 'README.en.md' && !text.includes(token)) {
+      issue(
+        issues,
+        `${file}: the beta.6 multi-Agent passive gate / action-review fact ${JSON.stringify(token)} is missing`,
+      )
+    }
+  }
+  for (const token of ['多 Agent', '根 Agent', '空闲驻留', '操作送审提示', '不拦截工具调用']) {
+    if (file === 'README.md' && !text.includes(token)) {
+      issue(
+        issues,
+        `${file}: the beta.6 multi-Agent passive gate / action-review fact ${JSON.stringify(token)} is missing`,
+      )
+    }
   }
   if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
   if (!text.includes(contract.statusQuestion)) {
@@ -885,6 +909,8 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     '2026-12-27',
     'v0.1.0-beta.1',
     '2026-12-26',
+    'v0.1.0-beta.4',
+    'v0.1.0-beta.5',
     PREVIOUS_RELEASE_URL,
     OFFICIAL_RELEASE_URL,
     'GitHub prerelease',
@@ -923,6 +949,8 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'FortisLoop review metrics',
     'FortisLoop main flow usage',
     'fortisloop-review',
+    '14/14',
+    'fortisloop-subagent-gate.test.ts',
   ]) {
     if (!enContributing.includes(token))
       issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
@@ -931,6 +959,11 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   for (const token of ['## 简体中文', '五字段', '需要澄清', '独立验收未完成']) {
     if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
   }
+  for (const token of ['当前宿主套件共 14 项测试', '14 项测试', '2 个文件'])
+    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
+  for (const token of ['current host suite has 14 tests', '14 tests', '2 files'])
+    if (!enContributing.includes(token))
+      issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
   for (const stale of ['`files` includes `dist`', '`files` 包含 `dist`']) {
     if (enContributing.includes(stale) || zhContributing.includes(stale)) {
       issue(issues, `CONTRIBUTING pair still says the whole dist directory is shipped: ${stale}`)
@@ -980,12 +1013,29 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'testOutcome',
     'priorClarifications',
     'FortisLoop',
+    '14/14',
+    'subagent-settled',
+    'agent-message',
+    'running',
   ]) {
     if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
     if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
   }
   if (!enUsage.includes('GitHub prerelease')) issue(issues, 'docs/usage.en.md is missing "GitHub prerelease"')
   if (!zhUsage.includes('GitHub 预发布版')) issue(issues, 'docs/usage.md is missing "GitHub 预发布版"')
+  for (const token of ['暂缓', '过期结果', '空闲驻留', '不消耗', '结算通知', '中间处理轮次'])
+    if (!zhUsage.includes(token))
+      issue(issues, `docs/usage.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
+  for (const token of [
+    'defers',
+    'stale result',
+    'Idle resident',
+    'consumes no',
+    'settlement',
+    'intermediate handling turns',
+  ])
+    if (!enUsage.includes(token))
+      issue(issues, `docs/usage.en.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
   const enArchitecture = readText(root, 'docs/architecture.en.md')
   const zhArchitecture = readText(root, 'docs/architecture.md')
   for (const token of [
@@ -1071,6 +1121,25 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     'boundaries',
     'data-fortisloop-slot',
     'tailView',
+    'listDescendants',
+    'rootOf',
+    'subagent/start',
+    'subagent/end',
+    'subagent-settled',
+    'agent-message',
+    'isCurrent',
+    'invalidateInFlight',
+    'childId',
+    'randomUUID',
+    'starting',
+    'settling',
+    'idle',
+    'nextStep',
+    'nextTurn',
+    'local: false',
+    '14/14',
+    'fortisloop-subagent-gate.test.ts',
+    'taskTurns',
   ]) {
     if (!enArchitecture.includes(token))
       issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
@@ -1105,6 +1174,46 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     if (!zhArchitecture.includes(token))
       issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
   }
+  for (const token of [
+    '多 Agent 协作下的被动验收触发',
+    '根 Agent',
+    '空闲驻留',
+    '回退既有停止验收行为',
+    '等待用户回答的本地子 Agent',
+    '仅含 `subagent-settled`/`agent-message` 通知',
+    '连续 `taskTurns`',
+    '中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次',
+    '只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增',
+    '验收返回后会重跑门控查询',
+    '验收返回后的 `isCurrent()` 复核都适用这一回退',
+    '门控不可用时不会阻止本次验收结果继续裁决',
+    '普通路径下，选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围',
+    '仅含子 Agent 结算/消息（`subagent-settled`/`agent-message`）的续跑快照则取所选 requirement chain 最早锚点轮次到当前轮的连续区间（`taskTurns`）',
+    '以纳入中间结算处理轮次的根工具、修改与测试证据，但不引入更早任务',
+  ])
+    if (!zhArchitecture.includes(token))
+      issue(issues, `docs/architecture.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
+  for (const token of [
+    'Passive verification gating in multi-Agent collaboration',
+    'root Agent',
+    'idle resident',
+    'falls back to the existing stop-time verification behavior',
+    'local subagent waiting for a user answer',
+    'A settlement-continuation turn containing only `subagent-settled`/`agent-message` notices and no human input',
+    'contiguous `taskTurns`',
+    'an intermediate root handling turn with only settlement notices and no requirement entry still contributes its root tool, change, and test records',
+    "`isCurrent()` is async, re-runs the gate query after verification returns, and tolerates only the `subagent/catalog` addition for this review's reserved verifier `childId`",
+    'to the `isCurrent()` recheck after verification returns',
+    'when the gate is unavailable during the recheck, it does not block the verdict from being ruled on',
+    'On the ordinary path, the turns represented by the selected entries plus the current turn define where to look for tools and deliverable text',
+    "the lookup uses the contiguous range (`taskTurns`) from the selected requirement chain's earliest anchored turn through the current turn",
+    'root tool, change, and test evidence from intermediate settlement-handling turns is included without bringing in earlier tasks',
+  ])
+    if (!enArchitecture.includes(token))
+      issue(
+        issues,
+        `docs/architecture.en.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`,
+      )
   return issues
 }
 

@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 No unreleased changes.
 
+## [0.1.0-beta.6] - 2026-12-27
+
+### Added
+
+- With FortisLoop enabled, the main Agent's instructions gain two requirements. Before a hard-to-reverse action such as publishing a release, deploying, or sending externally, it proactively submits its current work and evidence for verification and proceeds under the original authorization only after that content passes; a version tag push that triggers a release must be reviewed before the push. If verification later finds that an executed action still needs changes, the main Agent must obtain the user's explicit confirmation before reworking; republishing requires separate authorization, and the version is never bumped automatically. These are prompt-level constraints, not tool interception.
+
+### Changed
+
+- In multi-Agent collaboration, overall verification now runs once when the root Agent ends the current user-task turn: while related subagents and their descendants are working, FortisLoop defers, makes no verifier model call, and consumes no review or feedback allowance; verification starts only after the root Agent has received and processed subagent settlement results and is again ready to end the turn. If a related subagent produces a new result during verification and the evidence changes, FortisLoop discards that stale result. Idle resident subagents parked on later input do not count as working; completed, failed, or canceled subagents do not block verification. Each turn still allows up to 8 reviews and 7 automatic remediation messages; configuration, permissions, and other policies are unchanged, as is the enabled action-review prompt. The passive gate uses only host events and optional subagent status queries, adding no model call or timed polling. Settlement notices only continue the existing user task and are not treated as new user requirements.
+
 ## [0.1.0-beta.5] - 2026-12-27
 
 ### Fixed

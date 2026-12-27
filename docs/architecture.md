@@ -4,6 +4,8 @@
 
 DSH-FortisLoop 是一个 DeepSeek Harness Host 插件，在主 Agent 准备正常结束一轮任务时介入。插件从会话事件和工作区选取证据，通过 DSH 的 `subagents` 服务及 `spawn` provider 启动独立验收子 Agent。该子 Agent 继承主 Agent 的工具与运行权限，但不重放主 Agent 历史，也不执行任务修改；它给出判断，插件校验结果、决定是否反馈，执行修改和向用户提问的仍是同一个主 Agent。
 
+**自 v0.1.0-beta.6 起**：插件启用时，通过 DSH 原生的 `systemPrompt.section` 为主 Agent 增加操作送审提示（`fortisloop-action-review`）：在执行发布版本、部署上线、对外发送等难以撤回的操作前先送审，当前内容通过后才按原授权执行，会自动触发发布的版本标签也须在推送前送审；操作执行后如需修改，须先获用户确认，再次发布须另行授权，且不自动递增版本号。验收子 Agent 不获得该提示。它是 prompt 软约束，不拦截工具调用，不新增手动送审 API，也不替代既有的停止时验收流程；原有预算与权限不变。
+
 以“修复购物车运费并运行回归测试”为例，`tests/host/fortisloop-host.test.ts` 中的脚本化场景只经历一次 `turn/start` 和一次 `turn/end`：
 
 | 同一轮内的事件 | 插件的决定 | 状态历史新增项 |
@@ -15,17 +17,18 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件，在主 Agent 准备正�
 
 ### 30 秒数据流
 
-1. **停止入口**：`agent/turn-stopping` 触发 Host 适配层；`FortisLoopController` 校验主 Agent 身份、轮次、真实用户输入、预算与等待状态。
+1. **停止入口**：`agent/turn-stopping` 触发 Host 适配层；适配层先按可选的 `subagents.rootOf`、`listDescendants`、`agents.get` 与活跃 run 判断[多 Agent 被动门控](#multi-agent-gate)，仍在工作时直接暂缓且不消耗次数；随后 `FortisLoopController` 校验主 Agent 身份、轮次、真实用户输入、预算与等待状态。
 2. **证据快照**：`src/core/evidence.ts` 选取当前任务的需求、工具记录、答案正文，并按需只读获取变更文件；`src/core/prompt.ts` 按固定顺序序列化，不插入会话/轮次/尝试等易变元数据。
 3. **独立验收**：`verifyWithHost` 通过 `subagents.startActivation` 在 `spawn` 下创建全新子 Agent；它继承父级的工具、运行权限、预设与模型路由，收到一条以固定 `VERIFIER_SYSTEM_PROMPT` 开头、后跟 `<fortisloop-verification-input>` 材料围栏的初始任务消息，不重放主 Agent 历史。
 4. **活动与结论**：子 Agent 的真实推理与工具动作通过 `session/event` 流入 `reviewing` 活动；完成后 `src/core/verdict.ts` 校验五字段 JSON 并应用测试门槛。控制器发布状态，并在预算内用 `agent.steer()` 让同一个主 Agent 继续修复或补证；下一次正常停止才复验。
 5. **展示与观测**：`GET /api/fortisloop.status` 为网页状态行提供状态与历史；`FortisLoop review metrics` / `review cache summary` 只记录计数、耗时和缓存指标，不记录正文。
 
-**核心不变量（改动前先确认）**：每轮最多 8 次验收、7 条自动修复反馈；业务结论只有 `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`；没有插件侧超时或输出字符上限；每次验收都是独立子 Agent；工具/权限继承与只读检查是提示词约束，并非插件强制的只读沙箱；轮次预算随 `(sessionId, turn)` 结束释放，澄清记录按会话跨轮保留。
+**核心不变量（改动前先确认）**：每轮最多 8 次验收、7 条自动修复反馈；业务结论只有 `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`；没有插件侧超时或输出字符上限；每次验收都是独立子 Agent；工具/权限继承与只读检查是提示词约束，并非插件强制的只读沙箱；轮次预算随 `(sessionId, turn)` 结束释放，澄清记录按会话跨轮保留。多 Agent 协作下的被动门控只决定何时触发整体验收，不改变这些预算、`enabled` 配置或操作送审提示。
 
 | 排查问题 | 代码入口 | 相关测试（`tests/unit/` 下） |
 | --- | --- | --- |
 | [为什么没有验收，或结果被丢弃？](#stop-hook) | `src/index.ts`、`src/core/config.ts`、`FortisLoopController.handleTurnStopping` | `host-waiting.test.ts`、`controller-lifecycle.test.ts` |
+| [多 Agent 协作时为什么暂缓或丢弃验收？](#multi-agent-gate) | `src/index.ts`（`classifyPassiveGate`、`selectRelevantSubagentRuns`、`evaluatePassiveGate`）、`src/core/evidence.ts`、`src/core/controller.ts`（`invalidateInFlight`） | `passive-gate.test.ts`、`evidence.test.ts`、`controller.test.ts` |
 | [哪些要求和文件进了请求？](#snapshot) | `src/core/evidence.ts`、`src/core/prompt.ts` | `evidence.test.ts`、`prompt.test.ts` |
 | [模型结论怎样变成公开状态？](#protocol) | `src/index.ts`（`verifyWithHost`）、`src/core/prompt.ts`、`src/core/verdict.ts`、`src/core/types.ts`；`src/core/review.ts` 仅为离线/单元测试使用的旧直接流协议路径 | `verdict.test.ts`、`review.test.ts`（旧直接流解析）、`host/fortisloop-host.test.ts` |
 | [为什么没有再修复或又问了问题？](#controller) | `src/core/controller.ts`、`src/core/feedback.ts` | `controller.test.ts`、`feedback.test.ts` |
@@ -54,9 +57,32 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件，在主 Agent 准备正�
 
 1. `isMainAgentHeader` 排除 `origin` 为 `subagent` 或 `side` 的会话，也排除 `delegationDepth > 0` 的会话。缺少可选头字段不影响准入。主轮次取消或出错不走正常停止路径；停止信号已中止或本轮 `assistant/message`、`assistant/attempt` 的流记录出现 `max-tokens` 时也跳过。
 2. `userQuestions.active` 中有非空问题且条目标记为 `state: 'open'`（旧格式可缺少 `state`），说明主 Agent 正在等人回答。`continued`、投影不可用或读取失败都不构成等待信号。插件还会单独检查自己的待答问题；正文里的问号不触发等待。
-3. 快照必须找到本轮 `turn/start` 和真实用户输入，不能仅有插件反馈或自动续跑。快照构建抛错或返回 `null` 时跳过。已有任务还需通过[预算和重复停止检查](#controller)。
+3. 普通轮次仍需本轮 `turn/start` 和真实用户输入；插件反馈、定时或目标续跑等不算真实用户输入。仅含 `subagent-settled`/`agent-message` 通知、没有真人输入的结算续跑轮次按[多 Agent 门控](#multi-agent-gate)允许构建证据，并锚定最近的真实用户任务需求。快照构建抛错或返回 `null` 时跳过。已有任务还需通过[预算和重复停止检查](#controller)。
+4. 多 Agent 协作时，根 Agent 的停止还需通过[被动门控](#multi-agent-gate)：相关子 Agent 及后代仍在工作、根 inbox 有未处理的结算消息、或验收返回后异步复核发现新事件或工作状态时，本轮暂缓或丢弃本次验收；门控查询失败时回退既有流程。
 
-开始验收时，控制器先增加 `reviewCount`、发布 `reviewing`，再等待请求。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止请求。启动子 Agent 会向父会话追加 `subagent/catalog` 书签事件；`isCurrent()` 只容忍这一种新增，其他任何主会话序号变化仍会使结果失效。返回时控制器还会检查任务对象、取消信号和 `isCurrent()`，不能用旧判断指导新工作。
+开始验收时，控制器先增加 `reviewCount`、发布 `reviewing`，再等待请求。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止请求。启动子 Agent 会向父会话追加 `subagent/catalog` 书签事件；`isCurrent()` 是 async 的，验收返回后会重跑门控查询，并只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增，其他任何主会话新事件都会使结果失效。返回时控制器还会检查任务对象、取消信号和 `isCurrent()`，不能用旧判断指导新工作。
+
+## <a id="multi-agent-gate"></a>多 Agent 协作下的被动验收触发（v0.1.0-beta.6）
+
+被动门控只挂在根 Agent 的 `agent/turn-stopping` 上。它不启动验收子 Agent、不改变预算，也不清空已经启动的子 Agent；已经开始的验收仍按预算计数。每次停止先读取可选的 `subagents.rootOf(agent)`（存在时要求 `rootOf(agent) === agent`）和 `subagents.listDescendants(rootSessionId, signal)`；子 Agent、侧聊与 `delegationDepth > 0` 的会话继续由 `isMainAgentHeader` 排除。
+
+判断是否暂缓时，适配层综合以下信息：
+
+- **根 inbox 未处理**：根 Agent 的 inbox（`nextStep`、`nextTurn`）仍有来源为 `subagent-settled` 或 `agent-message` 的消息时暂缓。
+- **活跃 run 跟踪**：插件在启用期间通过 `subagent/start` 与 `subagent/end` 维护 run（`runId`、直接子 Agent id、父会话和是否本地）。只把位于该根子树、且不是本次验收预留子 Agent 及其后代的 run 与后代纳入判断；外部 run（`local: false`）视为仍在工作。
+- **本地 Agent 状态**：对相关本地 run，用可选的 `ctx.agents.get(id)` 读取状态。`status` 为 `idle` 且 inbox 中仍有停放的 `nextStep`/`nextTurn` 输入时不算工作；`idle` 而没有停放输入按结算中（settling）暂缓；`running` 或 starting（活跃 run 已发布但 Agent 尚未注册或查询不到）也暂缓。后代目录中仍为 `running` 的本地 Agent 同样暂缓，覆盖漏掉生命周期事件的情况；只有空闲驻留的目录条目不算工作。已完成、失败或取消的子 Agent 不再留下活跃 run，不阻塞验收。
+- **允许**：没有相关活跃工作，且根 inbox 没有上述未处理消息时，进入原有验收流程。
+
+`isCurrent()` 支持异步实现。验收返回后，控制器在裁决前再次 `await` 它：适配层先确认根 session 除本验收子 Agent 预留 `childId` 的 `subagent/catalog` 外没有新事件，再重新执行同一门控查询；等待期间或查询后若又有新事件、信号中止或门控显示仍在工作，则丢弃本次结果。`session/event` 会提前使在途验收失效：根 session 出现非本次预留 `subagent/catalog` 的新事件时调用 `invalidateInFlight`；`agent/inbox/inserted` 的来源为 `subagent-settled` 或 `agent-message` 时也使其失效。已开始的验收即使失效也不退回次数，过期判定不会发布。验收子 Agent 的 `childId` 由 `randomUUID()` 预留，在 `startActivation` 前登记、异步复核结束后移除；它及其后代不参与门控，也只有这个预留子 Agent 的 `subagent/catalog` 被 `isCurrent()` 容忍。
+
+根 Agent 处理子 Agent 结算结果时，轮次可能只有 `subagent-settled` 或 `agent-message` 消息而没有新的真人输入。`buildEvidenceSnapshot` 允许这种轮次构建证据，并沿用该任务最近的真实用户需求链；结算通知不算需求，历史中没有真实用户需求时快照仍返回 `null`。此时快照把所选要求链的最早锚点轮次到当前轮的连续 `taskTurns` 都纳入证据范围：中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次，其中根的工具、修改和测试记录也会计入。验收通过 `verifyWithHost` 启动全新子 Agent；插件不合并子 Agent 自己的工具与测试记录，整体验收依赖根 Agent 的最终答复、根会话记录和工作区。门控没有额外模型调用或定时轮询，只读取宿主事件与可选查询；每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与操作送审提示都不变，禁用插件时不会执行门控查询。
+
+限制：
+
+- 只实证于开发依赖固定的 DSH `0.3.0-rc.5`。DSH 没有公开列出“正在 starting 中”的子 Agent 的 API；门控可见的只是已发布的 `subagent/start`/`subagent/end` 活跃 run 与 `listDescendants()` 目录。正常的 `subagent` 工具会等待子 Agent 启动完成才返回，因此通常的停止边界不会落在这个窗口；若宿主在该窗口内触发停止，门控无法发现尚未出现在事件或目录里的启动中会话。
+- DSH 对等待用户回答的本地子 Agent 仍报告 `status: 'running'`。门控会把它当作仍在工作并暂缓根轮次的验收；这不会锁住界面或阻止根 Agent 结束本轮，但可能延迟验收结论。
+- 可选的 DSH API 缺失、调用失败或抛错（`listDescendants`、`agents.get`、`rootOf` 等）时，只写一条固定警告，随后回退既有停止验收行为。触发前的门控查询和验收返回后的 `isCurrent()` 复核都适用这一回退：门控不可用时不会阻止本次验收结果继续裁决，因此门控不提供绝对保证。`rootOf` 缺失或抛错时仅按 `isMainAgentHeader` 与旧流程处理。门控不会因查询失败而拒绝原流程。
+- 活跃 run 只由插件启用期间观察到的 `subagent/start`/`subagent/end` 事件维护，且只存在内存中。插件重载前已经启动的 run 可能缺少 start 事件；外部子 Agent 没有本地 Agent 状态可查，只能靠这两类事件跟踪。目录中仍为 `running` 的本地后代会被状态查询发现；其余重载或冷恢复窗口是已知残余。
 
 ## <a id="snapshot"></a>从会话事件到验收输入
 
@@ -64,7 +90,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件，在主 Agent 准备正�
 
 `buildEvidenceSnapshot` 从最后一个匹配本轮的 `turn/start` 开始读取事件，遇到对应的 `turn/end` 就停止。真实输入包括来源为 `user`、`user-question-reply` 的消息，以及能配对问题并解析出答案的成功 `ask_user_question` 结果。结构化回答取选项和自定义文本，按 ID 附上对应问题；空的跳过项不算选择。无法提取结构化答案的 `user-question-reply` 回退到消息文本。
 
-`selectCurrentTaskEntries` 先选本轮所有需求。只有本轮每一项都是续写、修订、引用或回答，才沿先前条目倒查到第一条实质请求，再按事件序号排序。控制器可用 `answerTurns` 把普通文本的澄清回答纳入这条链。其他情况下，即使主题词相同，也不引入前轮需求。选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围。
+`selectCurrentTaskEntries` 先选本轮所有需求。只有本轮每一项都是续写、修订、引用或回答，才沿先前条目倒查到第一条实质请求，再按事件序号排序。控制器可用 `answerTurns` 把普通文本的澄清回答纳入这条链。其他情况下，即使主题词相同，也不引入前轮需求。普通路径下，选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围；仅含子 Agent 结算/消息（`subagent-settled`/`agent-message`）的续跑快照则取所选 requirement chain 最早锚点轮次到当前轮的连续区间（`taskTurns`），以纳入中间结算处理轮次的根工具、修改与测试证据，但不引入更早任务。
 
 例如，用户先说“导出报表、中文表头、不要上传”，主 Agent 列出“1. CSV，2. JSON”，用户回答“第二个”，随后要求“只导出本月”，最后又说“把格式改回 CSV”。插件保留用户原话的顺序，给“第二个”附上 `Selected from the preceding main-Agent options: option 2 = JSON`。系统提示要求模型只替换有冲突的格式要求，仍检查本月范围、中文表头和禁止上传。
 
@@ -271,8 +297,8 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ## <a id="compatibility"></a>兼容性与验证范围
 
-`v0.1.0-beta.5`（2026-12-27）声明 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低 `0.3.0-alpha.1`，不包括 0.2.x 或其他 0.4 alpha。上一版 `v0.1.0-beta.4` 使用相同的独立子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；更早的 `v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求与旧预算；`v0.1.0-beta.1` 旧资产只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
+`v0.1.0-beta.6`（2026-12-27）声明 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低 `0.3.0-alpha.1`，不包括 0.2.x 或其他 0.4 alpha。上一版 `v0.1.0-beta.5` 使用相同的独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档；更早的 `v0.1.0-beta.4` 包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；`v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求与旧预算；`v0.1.0-beta.1` 旧资产只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
 
-[更新日志](../CHANGELOG.md)记录的 8/8 对应开发依赖固定的 DSH `0.3.0-rc.5`。`tests/host/fortisloop-host.test.ts` 在真实 Agent Loop 中加载打包入口，使用脚本化模型和工具，连接路由也用测试替身。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的依据是较早的安装与运行验证，不能据此声称完整 8 项套件在每个版本都通过。
+当前工作区宿主套件共 14 项测试、2 个文件（`tests/host/fortisloop-host.test.ts` 8 项、`tests/host/fortisloop-subagent-gate.test.ts` 6 项），最近一次在开发依赖固定的 DSH `0.3.0-rc.5` 上的记录为 14/14 通过；[更新日志](../CHANGELOG.md)中 beta.3 的 8/8 是历史记录。两个宿主文件都在真实 Agent Loop 中加载打包入口，使用脚本化模型和工具，连接路由也用测试替身。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的依据是较早的安装与运行验证，不能据此声称完整 14 项套件在每个版本都通过。
 
 验证命令见[贡献指南](../CONTRIBUTING.md#tests-and-checks)。[离线评测](../eval/offline/README.md)可复现合成样本上的协议决策和输入前缀比较，不能测出真实模型准确率、提供方缓存命中率、费用或延迟。

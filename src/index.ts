@@ -18,12 +18,14 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 
 import { createActivityCollector } from './core/activity.js'
 import { resolveConfig, type ResolvedConfig } from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
-import { isMainAgentHeader } from './core/evidence.js'
+import { isMainAgentHeader, isSubagentMessageSourceKind } from './core/evidence.js'
 import {
   formatCacheHitRate,
   hitRateOf,
@@ -31,7 +33,7 @@ import {
   totalInputTokensOf,
   type UsageSummary,
 } from './core/metrics.js'
-import { buildVerifierPrompt } from './core/prompt.js'
+import { ACTION_REVIEW_SYSTEM_PROMPT, buildVerifierPrompt } from './core/prompt.js'
 import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
 import type {
   ActivityReporter,
@@ -346,6 +348,223 @@ function makeArtifactReader(agent: Agent): ArtifactReader | undefined {
   }
 }
 
+/** Structural view of a local Agent needed by the passive verification gate. */
+export interface PassiveGateAgentState {
+  readonly status?: unknown
+  readonly inbox?: unknown
+}
+
+/** One `listDescendants()` row, read only for membership/identity. */
+export interface PassiveGateDescendant {
+  readonly kind?: unknown
+  readonly id?: unknown
+  readonly parentId?: unknown
+  readonly mode?: unknown
+  readonly activity?: unknown
+  readonly reason?: unknown
+}
+
+/** One published activation tracked from `subagent/start`/`subagent/end`. */
+export interface PassiveGateRun {
+  readonly id: string
+  readonly parentSessionId: string
+  readonly local: boolean
+}
+
+export type PassiveGateDeferReason =
+  'root-inbox-pending' | 'subagent-running' | 'subagent-settling' | 'subagent-starting' | 'external-subagent'
+
+export type PassiveGateDecision =
+  | { readonly kind: 'allow' }
+  | { readonly kind: 'defer'; readonly reason: PassiveGateDeferReason }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason:
+        | 'subagents-unavailable'
+        | 'listing-failed'
+        | 'agents-unavailable'
+        | 'agent-lookup-failed'
+        | 'gate-failed'
+    }
+
+export interface PassiveGateObservation {
+  readonly rootSessionId: string
+  readonly rootInbox?: unknown
+  readonly descendants: readonly PassiveGateDescendant[] | undefined
+  readonly activeRuns: readonly PassiveGateRun[]
+  readonly excludedChildIds?: ReadonlySet<string>
+  readonly agentsAvailable: boolean
+  readonly getAgent?: ((id: string) => PassiveGateAgentState | undefined) | undefined
+}
+
+function inboxMessages(inbox: unknown): readonly unknown[] {
+  const record = asRecord(inbox)
+  if (record === undefined) return []
+  const messages: unknown[] = []
+  for (const key of ['nextStep', 'nextTurn'] as const) {
+    const value = record[key]
+    if (Array.isArray(value)) messages.push(...value)
+  }
+  return messages
+}
+
+/** True when an Agent inbox still holds any parked step or turn input. */
+export function inboxHasParkedMessages(inbox: unknown): boolean {
+  return inboxMessages(inbox).length > 0
+}
+
+/** True when a root inbox still holds an unprocessed subagent result/message. */
+export function hasPendingSubagentInboxMessages(inbox: unknown): boolean {
+  return inboxMessages(inbox).some((message) => {
+    const source = asRecord(asRecord(message)?.['source'])
+    return isSubagentMessageSourceKind(source?.['kind'])
+  })
+}
+
+/**
+ * Descendant child ids belonging to this root's subtree, excluding the
+ * FortisLoop verifier itself and anything it created. Only catalog rows prove
+ * membership; `activity` is deliberately ignored because it only says a
+ * resident Session exists, not whether the child is working.
+ */
+export function selectRelevantSubagentChildIds(
+  rootSessionId: string,
+  descendants: readonly PassiveGateDescendant[] | undefined,
+  excludedChildIds: ReadonlySet<string> = new Set(),
+): string[] {
+  if (excludedChildIds.has(rootSessionId)) return []
+  const parentOf = new Map<string, string>()
+  const childIds: string[] = []
+  const seen = new Set<string>()
+  for (const row of Array.isArray(descendants) ? descendants : []) {
+    const record = asRecord(row)
+    if (record?.['kind'] !== 'child') continue
+    const id = record['id']
+    if (typeof id !== 'string' || id.length === 0 || id === rootSessionId || seen.has(id)) continue
+    const parentId = record['parentId']
+    if (typeof parentId === 'string') parentOf.set(id, parentId)
+    seen.add(id)
+    childIds.push(id)
+  }
+  const underExcluded = (id: string): boolean => {
+    if (excludedChildIds.has(id)) return true
+    const walked = new Set<string>()
+    let current = parentOf.get(id)
+    while (current !== undefined && current !== rootSessionId && !walked.has(current)) {
+      if (excludedChildIds.has(current)) return true
+      walked.add(current)
+      current = parentOf.get(current)
+    }
+    return false
+  }
+  return childIds.filter((id) => !underExcluded(id))
+}
+
+/**
+ * Select active runs belonging to this root's subtree, excluding the
+ * FortisLoop verifier itself (and anything it created). Membership uses the
+ * durable catalogs plus each run's durable direct creator; `activity` and
+ * `capacity.running` are deliberately ignored because they include idle
+ * resident children and starting/closing activations.
+ */
+export function selectRelevantSubagentRuns(
+  rootSessionId: string,
+  descendants: readonly PassiveGateDescendant[] | undefined,
+  activeRuns: readonly PassiveGateRun[],
+  excludedChildIds: ReadonlySet<string> = new Set(),
+): PassiveGateRun[] {
+  const members = new Set<string>(
+    selectRelevantSubagentChildIds(rootSessionId, descendants, excludedChildIds),
+  )
+  if (!excludedChildIds.has(rootSessionId)) members.add(rootSessionId)
+  const relevant: PassiveGateRun[] = []
+  for (const run of Array.isArray(activeRuns) ? activeRuns : []) {
+    const record = asRecord(run)
+    if (record === undefined) continue
+    const id = record['id']
+    const parentSessionId = record['parentSessionId']
+    const local = record['local']
+    if (typeof id !== 'string' || typeof parentSessionId !== 'string' || typeof local !== 'boolean') continue
+    if (excludedChildIds.has(id) || excludedChildIds.has(parentSessionId)) continue
+    if (members.has(id) || members.has(parentSessionId)) {
+      relevant.push({ id, parentSessionId, local })
+    }
+  }
+  return relevant
+}
+
+/**
+ * Purely classify whether passive verification must wait. A relevant active
+ * local run is work while its Agent is running, starting, or settling without
+ * parked input. An idle resident with parked input is waiting, not working.
+ * An external active run has no local Agent to inspect and is therefore work.
+ * Cataloged descendants are also inspected for live Agents that are running;
+ * this covers history/missed lifecycle events after a plugin reload. An idle
+ * cataloged Agent (parked or not) is not work without an active run.
+ */
+export function classifyPassiveGate(observation: PassiveGateObservation): PassiveGateDecision {
+  if (hasPendingSubagentInboxMessages(observation.rootInbox)) {
+    return { kind: 'defer', reason: 'root-inbox-pending' }
+  }
+  const childIds = selectRelevantSubagentChildIds(
+    observation.rootSessionId,
+    observation.descendants,
+    observation.excludedChildIds,
+  )
+  const relevant = selectRelevantSubagentRuns(
+    observation.rootSessionId,
+    observation.descendants,
+    observation.activeRuns,
+    observation.excludedChildIds,
+  )
+  for (const run of relevant) {
+    if (!run.local) return { kind: 'defer', reason: 'external-subagent' }
+    if (!observation.agentsAvailable || typeof observation.getAgent !== 'function') {
+      return { kind: 'unavailable', reason: 'agents-unavailable' }
+    }
+    let agent: PassiveGateAgentState | undefined
+    try {
+      agent = observation.getAgent(run.id)
+    } catch {
+      return { kind: 'unavailable', reason: 'agent-lookup-failed' }
+    }
+    // A local run can be published before its Agent is registered (starting)
+    // or briefly after it leaves the registry (closing); both count as work.
+    if (agent === undefined) return { kind: 'defer', reason: 'subagent-starting' }
+    const record = asRecord(agent)
+    if (record === undefined) return { kind: 'defer', reason: 'subagent-running' }
+    if (record['status'] === 'idle') {
+      let parked = false
+      try {
+        parked = inboxHasParkedMessages(record['inbox'])
+      } catch {
+        return { kind: 'unavailable', reason: 'agent-lookup-failed' }
+      }
+      if (parked) continue
+      return { kind: 'defer', reason: 'subagent-settling' }
+    }
+    return { kind: 'defer', reason: 'subagent-running' }
+  }
+  if (childIds.length > 0) {
+    if (!observation.agentsAvailable || typeof observation.getAgent !== 'function') {
+      return { kind: 'unavailable', reason: 'agents-unavailable' }
+    }
+    for (const id of childIds) {
+      let agent: PassiveGateAgentState | undefined
+      try {
+        agent = observation.getAgent(id)
+      } catch {
+        return { kind: 'unavailable', reason: 'agent-lookup-failed' }
+      }
+      const record = asRecord(agent)
+      if (record?.['status'] === 'running') {
+        return { kind: 'defer', reason: 'subagent-running' }
+      }
+    }
+  }
+  return { kind: 'allow' }
+}
+
 interface SubagentResultLike {
   output?: unknown
   structured?: unknown
@@ -362,6 +581,8 @@ interface SubagentActivationLike {
 interface SubagentServiceLike {
   getProvider?: (name: string) => unknown
   startActivation: (spec: unknown) => Promise<SubagentActivationLike>
+  rootOf?: (agent: Agent) => Agent
+  listDescendants?: (rootSessionId: string, signal?: AbortSignal) => Promise<readonly PassiveGateDescendant[]>
 }
 
 interface AgentsServiceLike {
@@ -457,6 +678,43 @@ function subagentReviewMetrics(
   return metrics
 }
 
+async function evaluatePassiveGate(
+  ctx: Context,
+  agent: Agent,
+  activeRuns: ReadonlyMap<string, PassiveGateRun>,
+  excludedChildIds: ReadonlySet<string>,
+  signal: AbortSignal | undefined,
+): Promise<PassiveGateDecision> {
+  try {
+    const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
+    if (subagents === undefined || typeof subagents.listDescendants !== 'function') {
+      return { kind: 'unavailable', reason: 'subagents-unavailable' }
+    }
+    const rootSessionId = String(agent.session.id)
+    let descendants: readonly PassiveGateDescendant[]
+    try {
+      descendants = await subagents.listDescendants(rootSessionId, signal)
+    } catch {
+      return { kind: 'unavailable', reason: 'listing-failed' }
+    }
+    const agents = optionalService<AgentsServiceLike>(ctx, 'agents')
+    const agentsAvailable = agents !== undefined && typeof agents.get === 'function'
+    return classifyPassiveGate({
+      rootSessionId,
+      rootInbox: agent.inbox,
+      descendants,
+      activeRuns: [...activeRuns.values()],
+      excludedChildIds,
+      agentsAvailable,
+      ...(agentsAvailable && agents !== undefined && typeof agents.get === 'function'
+        ? { getAgent: (id: string) => agents.get?.(id) }
+        : {}),
+    })
+  } catch {
+    return { kind: 'unavailable', reason: 'gate-failed' }
+  }
+}
+
 /**
  * Run verification as a fresh independent in-process subagent. The child has
  * its own context, the parent's tools and run permissions, and the profile's
@@ -473,6 +731,7 @@ async function verifyWithHost(
   attempt: number,
   report: ActivityReporter,
   onMetrics: (metrics: ReviewMetrics) => void,
+  reservedChildId: string,
 ): Promise<VerifyResult> {
   if (signal.aborted) return { kind: 'cancelled' }
   const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
@@ -516,6 +775,7 @@ async function verifyWithHost(
       .startActivation({
         provider: 'spawn',
         label: 'FortisLoop independent verification',
+        childId: reservedChildId,
         parent: agent,
         signal: internal.signal,
         delivery: 'caller',
@@ -690,6 +950,20 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
   }
 }
 
+function registerActionReviewPrompt(ctx: Context): void {
+  ctx.inject(['systemPrompt'], (scope) => {
+    scope.systemPrompt.section({
+      name: 'fortisloop-action-review',
+      order: 700,
+      interpolate: false,
+      text: (assembly) => {
+        const session = assembly.session
+        return session !== undefined && isMainAgentHeader(session.header) ? ACTION_REVIEW_SYSTEM_PROMPT : ''
+      },
+    })
+  })
+}
+
 /**
  * Mount the plugin. All listeners, routes and in-flight reviews live in one
  * Cordis effect so plugin unload removes them and aborts active work.
@@ -708,7 +982,17 @@ export function apply(ctx: Context, config?: Config): void {
   const reviewMetricsByTurn = new Map<string, ReviewMetrics[]>()
   const usageBaselines = new Map<string, UsageTotals | undefined>()
   const askUserCalls = new Map<string, Set<string>>()
+  const activeRuns = new Map<string, PassiveGateRun>()
+  const activeVerifierChildIds = new Set<string>()
   let accepting = true
+
+  const warnGateUnavailable = (reason: string): void => {
+    try {
+      logger.warn(`FortisLoop passive gate skipped (${reason})`)
+    } catch {
+      // Best-effort diagnostics never affect the original turn.
+    }
+  }
 
   const recordFinalOutcome = (
     agent: Agent | undefined,
@@ -736,67 +1020,137 @@ export function apply(ctx: Context, config?: Config): void {
 
   ctx.effect(function* () {
     yield ctx.on('agent/turn-stopping', async (payload) => {
-      if (!accepting || lifecycle.signal.aborted) return
+      // Disabled keeps the exact legacy path: no gate query, warning, or work.
+      if (!accepting || lifecycle.signal.aborted || !resolved.enabled) return
       const work = (async (): Promise<void> => {
         try {
           const agent = payload.agent
           if (!isMainAgentHeader(agent.session.header)) return
+          if (payload.signal.aborted) return
+          const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
+          if (subagents !== undefined && typeof subagents.rootOf === 'function') {
+            let checked = false
+            let isRoot = false
+            try {
+              isRoot = subagents.rootOf(agent) === agent
+              checked = true
+            } catch {
+              // An unavailable root query falls back to the header filter and legacy flow.
+            }
+            if (checked && !isRoot) return
+          }
+          const gate = await evaluatePassiveGate(
+            ctx,
+            agent,
+            activeRuns,
+            activeVerifierChildIds,
+            payload.signal,
+          )
+          if (gate.kind === 'defer') return
+          if (gate.kind === 'unavailable') warnGateUnavailable(gate.reason)
           const sessionId = String(agent.session.id)
           const boundarySeq = Number(agent.session.seq)
           const events = agent.session.snapshotEvents() as unknown as readonly EventLike[]
           const outcomes = finalOutcomes.get(agent)
           const readArtifact = makeArtifactReader(agent)
-          await controller.handleTurnStopping({
-            sessionId,
-            turn: payload.turn,
-            boundarySeq,
-            events,
-            signal: payload.signal,
-            eligible: true,
-            waitingQuestions: waitingQuestionsOf(ctx, agent),
-            ...(outcomes === undefined ? {} : { outcomes }),
-            ...(readArtifact === undefined ? {} : { readArtifact }),
-            verify: (snapshot, signal, report: ActivityReporter) => {
-              const attemptKey = `${sessionId}:${payload.turn}`
-              const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
-              reviewAttempts.set(attemptKey, attempt)
-              return verifyWithHost(ctx, agent, snapshot, signal, attempt, report, (metrics) => {
-                try {
-                  logger.info(formatReviewMetrics(payload.turn, metrics))
-                  const key = `${sessionId}:${payload.turn}`
-                  const list = reviewMetricsByTurn.get(key)
-                  if (list === undefined) reviewMetricsByTurn.set(key, [metrics])
-                  else list.push(metrics)
-                } catch {
-                  // Telemetry is best-effort and never affects verification.
-                }
-              })
-            },
-            steer: (text) => {
-              if (!accepting || lifecycle.signal.aborted) {
-                throw new Error('fortisloop: plugin is unloading')
-              }
-              agent.steer(makeSteerMessage(text))
-            },
-            isCurrent: () => {
-              if (!accepting || lifecycle.signal.aborted) return false
-              const currentSeq = Number(agent.session.seq)
-              if (currentSeq === boundarySeq) return true
-              // Starting the verifier subagent appends its catalog fact to the
-              // parent session. That is our own bookkeeping, not new main-Agent
-              // activity, so tolerate it without relaxing the boundary check
-              // for any other event.
-              if (currentSeq < boundarySeq) return false
-              try {
-                const added = (agent.session.snapshotEvents() as unknown as readonly EventLike[]).filter(
-                  (event) => event.seq >= boundarySeq,
+          const verifierState: { childId: string | undefined } = { childId: undefined }
+          try {
+            await controller.handleTurnStopping({
+              sessionId,
+              turn: payload.turn,
+              boundarySeq,
+              events,
+              signal: payload.signal,
+              eligible: true,
+              waitingQuestions: waitingQuestionsOf(ctx, agent),
+              ...(outcomes === undefined ? {} : { outcomes }),
+              ...(readArtifact === undefined ? {} : { readArtifact }),
+              verify: (snapshot, signal, report: ActivityReporter) => {
+                const attemptKey = `${sessionId}:${payload.turn}`
+                const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
+                reviewAttempts.set(attemptKey, attempt)
+                const reservedChildId = String(randomUUID())
+                verifierState.childId = reservedChildId
+                activeVerifierChildIds.add(reservedChildId)
+                return verifyWithHost(
+                  ctx,
+                  agent,
+                  snapshot,
+                  signal,
+                  attempt,
+                  report,
+                  (metrics) => {
+                    try {
+                      logger.info(formatReviewMetrics(payload.turn, metrics))
+                      const key = `${sessionId}:${payload.turn}`
+                      const list = reviewMetricsByTurn.get(key)
+                      if (list === undefined) reviewMetricsByTurn.set(key, [metrics])
+                      else list.push(metrics)
+                    } catch {
+                      // Telemetry is best-effort and never affects verification.
+                    }
+                  },
+                  reservedChildId,
                 )
-                return added.length > 0 && added.every((event) => event.type === 'subagent/catalog')
-              } catch {
-                return false
-              }
-            },
-          })
+              },
+              steer: (text) => {
+                if (!accepting || lifecycle.signal.aborted) {
+                  throw new Error('fortisloop: plugin is unloading')
+                }
+                agent.steer(makeSteerMessage(text))
+              },
+              isCurrent: async () => {
+                const sessionIsFresh = (): boolean => {
+                  if (!accepting || lifecycle.signal.aborted || payload.signal.aborted) return false
+                  const currentSeq = Number(agent.session.seq)
+                  if (!Number.isFinite(currentSeq) || currentSeq < boundarySeq) return false
+                  if (currentSeq === boundarySeq) return true
+                  const ownChildId = verifierState.childId
+                  if (ownChildId === undefined) return false
+                  let added: readonly EventLike[]
+                  try {
+                    added = (agent.session.snapshotEvents() as unknown as readonly EventLike[]).filter(
+                      (event) => event.seq >= boundarySeq,
+                    )
+                  } catch {
+                    return false
+                  }
+                  // Only this review's reserved verifier catalog is tolerated.
+                  // Any other new root event invalidates the evidence snapshot.
+                  return (
+                    added.length > 0 &&
+                    added.every(
+                      (event) =>
+                        event.type === 'subagent/catalog' &&
+                        String(asRecord(event.data)?.['childId'] ?? '') === ownChildId,
+                    )
+                  )
+                }
+                if (!sessionIsFresh()) return false
+                const excluded = new Set(activeVerifierChildIds)
+                if (verifierState.childId !== undefined) excluded.add(verifierState.childId)
+                const currentGate = await evaluatePassiveGate(
+                  ctx,
+                  agent,
+                  activeRuns,
+                  excluded,
+                  payload.signal,
+                )
+                // Abort/unload or new root evidence during the query must win
+                // over an unavailable lookup's legacy fallback.
+                if (!sessionIsFresh()) return false
+                if (currentGate.kind === 'defer') return false
+                if (currentGate.kind === 'unavailable') warnGateUnavailable(currentGate.reason)
+                return true
+              },
+            })
+          } finally {
+            // Keep the reserved id known through the async freshness check;
+            // only this review's own catalog append may be tolerated.
+            if (verifierState.childId !== undefined) {
+              activeVerifierChildIds.delete(verifierState.childId)
+            }
+          }
         } catch {
           // A verification integration failure must never turn into a main-agent error.
           logger.warn('FortisLoop internal failure during a turn stop; the original turn continues')
@@ -807,6 +1161,29 @@ export function apply(ctx: Context, config?: Config): void {
         await work
       } finally {
         active.delete(work)
+      }
+    })
+
+    yield ctx.on('subagent/start', (info) => {
+      try {
+        const record = asRecord(info)
+        const runId = record?.['runId']
+        const id = record?.['id']
+        const parentSessionId = record?.['parentSessionId']
+        if (typeof runId === 'string' && typeof id === 'string' && typeof parentSessionId === 'string') {
+          activeRuns.set(runId, { id, parentSessionId, local: record?.['local'] === true })
+        }
+      } catch {
+        // Lifecycle observations are best-effort and never affect delegation.
+      }
+    })
+
+    yield ctx.on('subagent/end', (info) => {
+      try {
+        const runId = asRecord(info)?.['runId']
+        if (typeof runId === 'string') activeRuns.delete(runId)
+      } catch {
+        // Lifecycle observations are best-effort and never affect delegation.
       }
     })
 
@@ -825,12 +1202,21 @@ export function apply(ctx: Context, config?: Config): void {
         controller.handleUserInput(sessionId, { text: userMessageText(message), source: 'user' })
       } else if (kind === 'user-question-reply') {
         controller.handleUserInput(sessionId, { source: 'user-question-reply' })
+      } else if (isSubagentMessageSourceKind(kind)) {
+        controller.invalidateInFlight(sessionId, 'fortisloop: subagent result arrived')
       }
     })
 
     yield ctx.on('session/event', (session, event) => {
       const data = asRecord(event.data)
       const sessionId = String(session.id)
+      try {
+        const ownVerifierCatalog =
+          event.type === 'subagent/catalog' && activeVerifierChildIds.has(String(data?.['childId'] ?? ''))
+        if (!ownVerifierCatalog) controller.invalidateInFlight(sessionId)
+      } catch {
+        // A failed invalidation check must not disrupt Session event handling.
+      }
       if (event.type === 'tool/call') {
         if (data?.['name'] === 'ask_user_question' && typeof data['callId'] === 'string') {
           let calls = askUserCalls.get(sessionId)
@@ -928,4 +1314,5 @@ export function apply(ctx: Context, config?: Config): void {
   }, 'fortisloop lifecycle')
 
   registerStatusRoute(ctx, controller)
+  if (resolved.enabled) registerActionReviewPrompt(ctx)
 }

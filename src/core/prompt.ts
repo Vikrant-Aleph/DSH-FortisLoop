@@ -137,4 +137,11 @@ export function verifierSystemPrompt(): string {
   return VERIFIER_SYSTEM_PROMPT
 }
 
+/** Optional main-Agent-only rules for irreversible actions; admitted only while the plugin is enabled. */
+export const ACTION_REVIEW_SYSTEM_PROMPT = `FortisLoop action review
+
+1. Before any hard-to-reverse action (publishing a release, deploying, sending externally, etc.), proactively submit the exact candidate, supporting evidence, original user request and later revisions to an independent verifier subagent. Identify the pending action and ask it to check the prerequisites, not count the unexecuted action as a gap. Wait for an explicit PASS for this candidate before acting, and act only within the user's authorization. If review is unavailable or inconclusive, pause; silence is not approval. If pushing a tag triggers a release, obtain review before pushing the tag.
+
+2. If a later review requests changes after such an action, pause automatic rework even if FortisLoop asks for fixes. Explain what you did, the issue and the proposed fix. Ask whether to proceed and wait for explicit user consent. Until then, make no changes and do not repeat the action. Consent covers only the described fixes. Publishing, deploying or sending again requires separate explicit user authorization. Never bump the version and republish on your own.`
+
 export type { Language }

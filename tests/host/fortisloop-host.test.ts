@@ -38,6 +38,8 @@ const SESSION_ID = 'cart-session'
 const CART_TASK = '修复购物车中数量为 0 时仍计算运费的问题。\n请补一个回归测试，运行相关测试，并说明结果。'
 const ARTIFACT_PATH = '.tmp/fortisloop-host-artifact-fixture.txt'
 const ARTIFACT_CONTENT = 'export const shippingFor = (quantity: number): number => (quantity === 0 ? 0 : 5)\n'
+const SIDE_SESSION_ID = 'fortisloop-side-chat-session'
+const ACTION_REVIEW_MARKER = 'FortisLoop action review'
 
 type MainStep =
   | { kind: 'text'; text: string }
@@ -97,6 +99,47 @@ const toolCallStream = (step: Extract<MainStep, { kind: 'tool' }>): AsyncIterabl
     } satisfies StreamChunk
     yield { type: 'finish', reason: { kind: 'tool-calls' } } satisfies StreamChunk
   })()
+
+function messageModelText(message: unknown): string {
+  const content = (message as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((block) =>
+      block !== null && typeof block === 'object' && typeof (block as { text?: unknown }).text === 'string'
+        ? (block as { text: string }).text
+        : '',
+    )
+    .filter((text) => text.length > 0)
+    .join('\n')
+}
+
+/** Every message text actually sent in one assembled LLM request. */
+function requestModelText(options: GenerateOptions): string {
+  return [options.system ?? '', ...(options.messages as readonly unknown[]).map(messageModelText)]
+    .filter((text) => text.length > 0)
+    .join('\n')
+}
+
+/** System-role text of one request, including in-history system update messages. */
+function requestSystemText(options: GenerateOptions): string {
+  return [
+    options.system ?? '',
+    ...(options.messages as readonly unknown[])
+      .filter((message) => (message as { role?: unknown } | undefined)?.role === 'system')
+      .map(messageModelText),
+  ]
+    .filter((text) => text.length > 0)
+    .join('\n')
+}
+
+/** Short semantic markers the main-Agent-only action-review section must carry. */
+const ACTION_REVIEW_KEY_PHRASES = [
+  'explicit PASS',
+  'before pushing the tag',
+  'pause automatic rework',
+  'separate explicit user authorization',
+  'Never bump the version',
+] as const
 
 interface ReviewInput {
   requirements: { text: string; context?: string }[]
@@ -200,6 +243,7 @@ function scriptedReview(input: ReviewInput): VerificationResult {
 class ScriptedModelAdapter extends LlmAdapter {
   readonly mainCalls: GenerateOptions[] = []
   readonly reviewCalls: GenerateOptions[] = []
+  readonly sideCalls: GenerateOptions[] = []
   private readonly childCalls = new Map<string, number>()
 
   constructor(
@@ -262,6 +306,10 @@ class ScriptedModelAdapter extends LlmAdapter {
         return reasonedTextStream(response)
       }
       return textStream(response)
+    }
+    if (String(options.sessionId) === SIDE_SESSION_ID) {
+      this.sideCalls.push(options)
+      return textStream('比如「潮汐」。')
     }
 
     const index = this.mainCalls.length
@@ -355,6 +403,7 @@ interface ScenarioOptions {
   userText: string
   additionalUserMessages?: readonly string[]
   additionalQuestionReplies?: readonly Record<string, unknown>[]
+  sideChatText?: string
   clarifyFirst?: boolean
   simulateReasoningBudget?: boolean
   childToolProbe?: boolean
@@ -365,6 +414,7 @@ interface ScenarioOptions {
 interface ScenarioResult {
   mainCalls: GenerateOptions[]
   reviewCalls: GenerateOptions[]
+  sideCalls: GenerateOptions[]
   eventTypes: string[]
   turnEndReasons: (string | undefined)[]
   pluginSteerMessages: string[]
@@ -456,6 +506,23 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
       )
       await settleTurn()
     }
+    if (options.sideChatText !== undefined) {
+      // A side chat is a real DSH Agent created outside the main conversation;
+      // it must still be able to use the model without receiving main-only prompts.
+      const sideHandle = await ctx.agents.create({
+        sessionId: brandString<SessionId>(SIDE_SESSION_ID),
+        agentOptions: { provider: PROVIDER, model: MODEL },
+        meta: { cwd: process.cwd(), origin: 'side' },
+      })
+      sideHandle.agent.followup(
+        createUserMessage({
+          content: [{ type: 'text', text: options.sideChatText }],
+          source: { kind: 'user' },
+        }),
+      )
+      await sideHandle.agent.whenIdle()
+      await sideHandle.dispose()
+    }
 
     const events = agent.session.snapshotEvents()
     const turnEndReasons = events
@@ -518,6 +585,7 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
     const result: ScenarioResult = {
       mainCalls: adapter.mainCalls,
       reviewCalls: adapter.reviewCalls,
+      sideCalls: adapter.sideCalls,
       eventTypes: events.map((event) => event.type),
       turnEndReasons,
       pluginSteerMessages,
@@ -550,7 +618,7 @@ beforeAll(async () => {
   fs.mkdirSync('.tmp', { recursive: true })
   fs.writeFileSync(ARTIFACT_PATH, ARTIFACT_CONTENT, 'utf8')
   packed = await loadPackedPlugin()
-  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.5.tgz')
+  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.6.tgz')
   expect(packed.entry.replaceAll('\\', '/')).toContain('/package/dist/index.js')
   expect(packed.module.name).toBe('fortisloop')
   expect(packed.module.inject).toEqual([])
@@ -566,6 +634,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     const result = await runScenario({
       userText: CART_TASK,
       withConnection: true,
+      sideChatText: '帮我想一个产品名字。',
       simulateReasoningBudget: true,
       steps: [
         { kind: 'tool', callId: 'call-edit', name: 'write', args: { path: ARTIFACT_PATH, content: 'fixed' } },
@@ -633,6 +702,16 @@ describe('packed plugin in the real DSH Agent Loop', () => {
 
     expect(result.mainCalls).toHaveLength(4)
     expect(result.mainCallsHaveTools).toEqual([true, true, true, true])
+    // Covers the initial request and every later request, including the ones
+    // that carry FortisLoop feedback (DSH may deliver rules as a system update).
+    for (const call of result.mainCalls) {
+      const systemText = requestSystemText(call)
+      expect(systemText).toContain(ACTION_REVIEW_MARKER)
+      for (const phrase of ACTION_REVIEW_KEY_PHRASES) expect(systemText).toContain(phrase)
+    }
+    for (const call of result.reviewCalls) expect(requestModelText(call)).not.toContain(ACTION_REVIEW_MARKER)
+    expect(result.sideCalls).toHaveLength(1)
+    for (const call of result.sideCalls) expect(requestModelText(call)).not.toContain(ACTION_REVIEW_MARKER)
     expect(result.pluginSteerMessages).toHaveLength(1)
     expect(result.pluginSteerMessages[0]).toContain('<fortisloop-verification>')
     expect(result.pluginSteerMessages[0]).toContain('Status: UNVERIFIED\nAttempt: 1/8')
@@ -720,6 +799,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
       ],
     })
     expect(result.mainCalls).toHaveLength(2)
+    for (const call of result.mainCalls) expect(requestModelText(call)).not.toContain(ACTION_REVIEW_MARKER)
     expect(result.reviewCalls).toEqual([])
     expect(result.pluginSteerMessages).toEqual([])
     expect(result.statusLogLines).toEqual([])

@@ -120,6 +120,24 @@ export function isMainAgentHeader(header: unknown): boolean {
 }
 
 /**
+ * A user-role message authored by subagent orchestration rather than the human.
+ * These messages may continue a task without supplying a new requirement.
+ */
+export function isSubagentMessageSourceKind(kind: unknown): boolean {
+  return kind === 'subagent-settled' || kind === 'agent-message'
+}
+
+/** True when the current turn contains a subagent notice/message and no human message. */
+function hasSubagentContinuationMessage(slice: readonly EventLike[]): boolean {
+  for (const event of slice) {
+    if (event.type !== 'user/message') continue
+    const source = asRecord(dataRecord(event)?.['source'])
+    if (isSubagentMessageSourceKind(source?.['kind'])) return true
+  }
+  return false
+}
+
+/**
  * Return the current turn's event slice, from its last matching `turn/start`
  * to (but excluding) a matching `turn/end` when one is already present.
  */
@@ -746,6 +764,21 @@ function selectCurrentTaskEntries(entries: readonly RequirementEntry[], turn: nu
 }
 
 /**
+ * The latest task's real-user requirement chain: the most recent substantive
+ * (non-continuation) user entry and every continuation entry after it. If the
+ * history contains only continuation-marked entries, all of them belong to
+ * that chain, matching the backward walk of `selectCurrentTaskEntries`.
+ */
+function selectLatestRequirementChain(entries: readonly RequirementEntry[]): RequirementEntry[] {
+  if (entries.length === 0) return []
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const candidate = entries[index]
+    if (candidate !== undefined && !candidate.continuation) return entries.slice(index)
+  }
+  return [...entries]
+}
+
+/**
  * Collect real-user requirement history in chronological order. Only host
  * message sources that are actual user input (not plugin feedback) count;
  * assistant claims and tool output never become requirements. A preceding
@@ -854,12 +887,31 @@ export function buildEvidenceSnapshot(
   const slice = getTurnEvents(events, turn)
   if (slice === null) return null
   const { texts: userTexts, userEventCount } = extractTextRequirements(slice)
-  if (userEventCount === 0) return null
+  const subagentContinuation = userEventCount === 0 && hasSubagentContinuationMessage(slice)
+  if (userEventCount === 0 && !subagentContinuation) return null
   const forcedTurns = new Set<number>(options.continuationTurns ?? [])
   if (options.forceContinuation === true) forcedTurns.add(turn)
-  const scopedEntries = selectCurrentTaskEntries(collectRequirementEntries(events, forcedTurns), turn)
+  const collectedEntries = collectRequirementEntries(events, forcedTurns)
+  const scopedEntries = subagentContinuation
+    ? selectLatestRequirementChain(collectedEntries)
+    : selectCurrentTaskEntries(collectedEntries, turn)
+  // A notification/message can only continue an existing task; without a real
+  // user requirement there is nothing to anchor verification to.
+  if (subagentContinuation && scopedEntries.length === 0) return null
   const requirements = scopedEntries.map((entry) => entry.record).slice(-MAX_REQUIREMENTS)
   const taskTurns = new Set<number>(scopedEntries.map((entry) => entry.turn))
+  if (subagentContinuation) {
+    // A notice-only intermediate turn is still part of the same task. Keep the
+    // whole contiguous range from the selected chain's first turn so its root
+    // change/test evidence is included, without reaching earlier tasks.
+    let firstTurn = turn
+    for (const entry of scopedEntries) {
+      if (entry.turn < firstTurn) firstTurn = entry.turn
+    }
+    for (let taskTurn = firstTurn; taskTurn <= turn; taskTurn += 1) {
+      taskTurns.add(taskTurn)
+    }
+  }
   taskTurns.add(turn)
   const taskSlice = [...taskTurns]
     .sort((left, right) => left - right)

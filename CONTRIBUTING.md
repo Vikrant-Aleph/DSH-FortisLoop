@@ -41,17 +41,17 @@ Biome 使用两空格缩进、单引号、按需分号和 110 列行宽。只格
 - **增加验收活动类型**：改 `src/core/types.ts` 的 `StatusActivityKind`、`src/core/activity.ts` 的活动解析与限长、`client/client.js` 的 `ACTIVITY_ICONS` 原生图标映射和 `tests/unit/{activity,client}.test.ts`；同步架构的活动边界与 README/usage 的活动子行说明。
 - **增加配置项**：同时改 Host `Config` schema（`src/index.ts`）、`src/core/config.ts`、`cordis.patch.yml` 默认值、`tests/unit/config.test.ts`、文档与配置示例；不要把可选项加回必选 `inject`，插件目前无必选依赖。
 - **修改提示词/缓存布局**：保持 `VERIFIER_SYSTEM_PROMPT` 稳定且不插入请求元数据，`buildVerifierUserMessage` 的字段顺序即缓存顺序（需求→澄清→工具证据→文件→交付文本）；补 `tests/unit/prompt.test.ts` 的稳定前缀断言，并确认 README 缓存说明仍准确。
-- **改宿主集成/子 Agent**：从 `tests/host/fortisloop-host.test.ts` 的真实 DSH Agent Loop 与 `spawn` 子 Agent 探针开始，随后补单元测试的预算/失效/取消语义；不要把旧的共享 LLM 直接请求恢复为 Host 路径，它只保留给旧协议解析和离线评测。
+- **改宿主集成/子 Agent**：从 `tests/host/fortisloop-host.test.ts` 的真实 DSH Agent Loop 与 `spawn` 子 Agent 探针开始，随后补单元测试的预算/失效/取消语义；涉及多 Agent 协作下的被动验收时，还要看 `tests/host/fortisloop-subagent-gate.test.ts` 与 `tests/unit/passive-gate.test.ts`，覆盖根 Agent 停止边界的暂缓、恢复、失效与自排除。不要把旧的共享 LLM 直接请求恢复为 Host 路径，它只保留给旧协议解析和离线评测。
 
 ## <a id="tests-and-checks"></a>测试与检查
 
-要复现“缺少测试证据，补测后通过”，运行 `pnpm test:host`。当前宿主套件共 8 项测试，第一项在同一轮断言 `reviewing → unverified → reviewing → passed`、两次独立验收请求和一条反馈，并另有一项真实子 Agent 工具探针证明继承工具与运行权限。真实模型可能自行先跑测试，手动提示不保证走这条路径。
+要复现“缺少测试证据，补测后通过”，运行 `pnpm test:host`。当前宿主套件共 14 项测试（2 个文件）。`tests/host/fortisloop-host.test.ts` 的第一项在同一轮断言 `reviewing → unverified → reviewing → passed`、两次独立验收请求和一条反馈，并另有一项真实子 Agent 工具探针证明继承工具与运行权限；`tests/host/fortisloop-subagent-gate.test.ts` 的 6 项测试覆盖多 Agent 协作下的被动验收：后台子 Agent 暂缓与结算后整体验收、多个子任务只验收一次、验收中依据变化使结果作废、空闲驻留不算工作、子 Agent 自己的停止不触发验收、先后结算时的稳定停止。真实模型可能自行先跑测试，手动提示不保证走这条路径。
 
 | 改动范围 | 命令与检查内容 |
 | --- | --- |
 | 单个测试文件 | `pnpm exec vitest run tests/unit/feedback.test.ts`，替换为目标文件。`pnpm test` 与 `pnpm test:unit` 均运行单元、集成、发布和文档测试，不含宿主套件。 |
 | 核心逻辑或发布库 | `pnpm test:coverage` 运行单元、集成与发布测试，检查 V8 覆盖率。 |
-| Host 或包入口 | `pnpm test:host` 先构建，再按 `vitest.host.config.ts` 在真实 DSH Agent Loop 中运行 8 项测试。 |
+| Host 或包入口 | `pnpm test:host` 先构建，再按 `vitest.host.config.ts` 在真实 DSH Agent Loop 中运行 14 项测试（2 个文件）。 |
 | 文档或品牌资产 | `pnpm test:docs` 检查结构、链接、双语契约和资产；`pnpm docs:render` 用无头浏览器实际渲染并校验 PNG。 |
 | 离线协议对照 | `pnpm eval:offline` 构建后打印 Markdown 和 JSON。`pnpm eval:offline:check` 依赖已有构建，运行断言，省略 JSON 输出。 |
 | 发布脚本或包内容 | `pnpm test:release` 检查提取、工作流、打包及发布冲突；另运行 `pnpm build`，再运行 `pnpm pack:check` 检查实际压缩包。 |
@@ -73,11 +73,11 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 - `tests/unit/`：用可控时钟和假流测试解析、限长、脱敏、反馈去重、并发、取消、销毁、状态历史与客户端兼容行为。默认 `enabled: true`；旧 `timeoutMs` 被忽略，验收不设插件侧超时或截止时间。
 - `tests/integration/`：让控制器使用真实解析和测试证据规则。识别到测试要求时，最新修改后缺少有效通过记录会把模型的 `PASS` 改为 `UNVERIFIED`，最新测试明确失败则改为 `INCOMPLETE`。同时检查多轮预算耗尽后缺口仍在、澄清等待、回答后新轮次和宿主已在等待时的跳过行为。
-- `tests/host/`：`npm pack` 生成临时包，`tar` 解包后导入 `dist/index.js`。官方 `@deepseek-ai/dsh-agent-loop-testkit` 挂载生产循环，脚本化的假 `LlmAdapter` 和本地工具替代在线推理。除补测路径外，还覆盖首次通过、显式关闭、解释类交付、澄清后继续、阻断式 `ask_user_question` 和仅含 `user-question-reply` 的回答、新任务清除旧问题，以及真实验收子 Agent 的工具探针。检查逐轮状态路由、用量和连接清理。
+- `tests/host/`：`npm pack` 生成临时包，`tar` 解包后导入 `dist/index.js`。官方 `@deepseek-ai/dsh-agent-loop-testkit` 挂载生产循环，脚本化的假 `LlmAdapter` 和本地工具替代在线推理。`tests/host/fortisloop-host.test.ts`（8 项）除补测路径外，还覆盖首次通过、显式关闭、解释类交付、澄清后继续、阻断式 `ask_user_question` 和仅含 `user-question-reply` 的回答、新任务清除旧问题、真实验收子 Agent 的工具探针，以及仅主 Agent 收到的操作送审提示；`tests/host/fortisloop-subagent-gate.test.ts`（6 项）用真实的 DSH Agent Loop 与 `subagents` 生命周期覆盖多 Agent 协作下的被动门控：相关子 Agent 运行、结算消息驱动根 Agent 处理、多个或先后结算、验收中依据变化失效、空闲驻留等待、只由根 Agent 停止触发整体验收。检查逐轮状态路由、用量和连接清理。
 - `tests/release/`：用假 `git` 和 `gh` 运行器测试标签、说明、校验和、重复发布与冲突，不操作真实远端。
 - `tests/docs/`：检查文档与实现约定；结构测试通过不能代替浏览器渲染。
 
-默认测试不需要模型密钥或在线推理。报告“八宿主测试”结果时注明 DSH 版本：当前工作区宿主套件为 8/8，对应 `0.3.0-rc.5`；[更新日志](CHANGELOG.md)中的 7/7 是 beta.2 的历史结果。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的兼容性依据是较早的安装或运行验证，不能据此声称完整套件逐版通过。
+默认测试不需要模型密钥或在线推理。报告 14 项宿主测试结果时注明 DSH 版本：当前工作区宿主套件的最近本地记录为 14/14（2 个文件），对应 `0.3.0-rc.5`；[更新日志](CHANGELOG.md)中的 7/7 和 8/8 分别是 beta.2、beta.3 的历史结果。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的兼容性依据是较早的安装或运行验证，不能据此声称完整套件逐版通过。
 
 修改验收路径时，按[架构说明](docs/architecture.md)核对以下边界：
 
@@ -86,6 +86,7 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 3. `agent.steer()` 把插件生成的消息交回同一主 Agent，使用 `role: user` 和来源 `fortisloop-review`，不得计为真实需求。`<fortisloop-verification>` 内保留 `Status:`、`Attempt: n/8`、编号条目和提示句。动态文本折叠换行及控制字符，把 `<`、`>` 替换为 `‹`、`›`；消息上限 12,000 字符。
 4. `error`（独立验收未完成）不算通过。Host 运行时错误代码有 `request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict` 和 `steer-failed`；`invalid-stream` 仅属于旧直接流 `runVerification` 路径。状态日志记录轮次、状态、可选代码与会话 ID，不写模型文本、证据、问题或密钥。区分逐次 `FortisLoop review metrics` 与有验收尝试的轮次结束时记录的 `FortisLoop review cache summary`、`FortisLoop main flow usage`。主流程取可选 `tokenUsage` 差值；请求数、延迟及不可用的计数均为 `unknown`。
 5. 每会话最多保留 32 轮状态。`conversation.chat.node` 保留 `fortisloop-status-1` 至 `fortisloop-status-8`（`MAX_REVIEW_SLOTS = 8`）以兼容历史数据，正常只使用前 8 个槽位。用 `step/end`、`boundaries`、`anchorSeq = step/end.seq + 0.06`、`groupTree: 'turn'` 检查定位。轮次结束时最后槽位设为 `visibility: 'hidden'`，由 `conversation.chat.turnTail` 的 `tailView` 显示结果。保留 `data-fortisloop-status`、`data-fortisloop-row`、`data-fortisloop-slot` 和轮次开启时的 800 ms 轮询。Host 把验收子 Agent 的真实思考（`thinking`）与工具活动（如 `read`、`commands`，含脱敏输入/输出）报告为 `reviewing` 历史中的可展开活动，子行详情脱敏、限长且不写入日志；不采集主 Agent 修复步骤。
+6. 多 Agent 协作下，被动门控只挂在根 Agent 的 `agent/turn-stopping`，依据可选的 `subagents.rootOf`、`listDescendants`、`agents.get` 状态与 `subagent/start`/`subagent/end` 活跃 run 跟踪暂缓验收；根 inbox 有未处理的 `subagent-settled`/`agent-message` 消息、相关子 Agent 及后代仍在工作或尚未完成启动/结算时，不调用验收模型也不消耗次数。验收返回后还要通过 async `isCurrent()` 重新查询，期间新事件或新结果使本次依据变化时，使用 `invalidateInFlight` 提前中止并丢弃过期结果；已开始的验收不退次数。验收子 Agent 预留的 `childId` 及其后代不参与门控，仅它的 `subagent/catalog` 事件可被容忍。结算续跑轮次允许证据快照并锚定最近的真实用户任务需求，结算通知不算需求。每轮 8 次验收、7 条反馈、`enabled` 配置、权限与操作送审提示不变；门控不额外调用模型或定时轮询，DSH API 缺失或查询失败时回退既有停止验收行为。
 
 ## 文档同步
 
@@ -103,9 +104,9 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 两个工作流都在 `ubuntu-latest` 上用上述工具链和冻结锁文件安装，依次检查格式、lint、类型、构建、覆盖率、文档、宿主、打包和渲染。它们逐项调用脚本，并未执行本地 `pnpm verify` 最后的 `pnpm eval:offline:check`。
 
-### 发布运行手册（示例：v0.1.0-beta.5）
+### 发布运行手册（示例：v0.1.0-beta.6）
 
-[DSH-FortisLoop v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) 是 2026-12-27 的 GitHub prerelease，要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，验收通过独立 `spawn` 子 Agent，继承工具与运行权限，每轮 8 次验收、7 条反馈。它的发布资产名是 `dsh-fortisloop-0.1.0-beta.5.tgz`，校验文件是 `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`。上一版 [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27）使用相同的独立子 Agent 机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；更早的 [v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27）使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；[v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27）使用共享 `llm` 的直接请求和旧预算，[v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26）仅支持 DSH `0.3.0-rc.5`。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
+[DSH-FortisLoop v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) 是 2026-12-27 的 GitHub prerelease，要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，验收通过独立 `spawn` 子 Agent，继承工具与运行权限，每轮 8 次验收、7 条反馈；该版加入主 Agent 操作送审提示与多 Agent 协作下的被动验收触发门控。它的发布资产名是 `dsh-fortisloop-0.1.0-beta.6.tgz`，校验文件是 `dsh-fortisloop-0.1.0-beta.6.tgz.sha256`。上一版 [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5)（2026-12-27）使用相同的独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档；更早的 [v0.1.0-beta.4](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27）包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；[v0.1.0-beta.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27）使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；[v0.1.0-beta.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.2)（2026-12-27）使用共享 `llm` 的直接请求和旧预算，[v0.1.0-beta.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.1)（2026-12-26）仅支持 DSH `0.3.0-rc.5`。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
 
 1. 为新版本选择完整 SemVer `X.Y.Z`，可带预发布后缀，不带构建元数据。`package.json` 写版本，标签为 `v` 加同一版本。同步更新双语文档、校验器、宿主包名断言和发布夹具中的当前版本引用，保留历史记录。依赖元数据变化时用 `pnpm install --lockfile-only` 更新锁文件。
 2. 将实际交付的条目从 `CHANGELOG.md` 与 `CHANGELOG.en.md` 的 `## [Unreleased]` 移至 `## [X.Y.Z] - YYYY-MM-DD`。未发布标题不带日期。解析器也接受 `## [X.Y.Z]`，但发布时要人工核对两边的真实日期和内容。两份文件的标签集合必须一致，标签不得重复，所有版本正文都不能为空。

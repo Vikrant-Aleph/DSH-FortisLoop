@@ -116,7 +116,7 @@ function inputFor(
     signal?: AbortSignal
     eligible?: boolean
     waitingQuestions?: string[]
-    isCurrent?: () => boolean
+    isCurrent?: () => boolean | Promise<boolean>
     report?: (report: ActivityReporter) => void
   } = {},
 ): TurnStoppingInput {
@@ -516,6 +516,143 @@ describe('FortisLoopController verification protocol', () => {
     expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
     await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('awaits an async freshness predicate and discards a stale verdict', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    let checks = 0
+    const pending = h.controller.handleTurnStopping(
+      inputFor(h, events, PASS, {
+        isCurrent: async () => {
+          await Promise.resolve()
+          checks += 1
+          return false
+        },
+      }),
+    )
+    await pending
+    expect(checks).toBe(1)
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('treats a rejected freshness check as stale and never publishes the verdict', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    await h.controller.handleTurnStopping(
+      inputFor(h, events, PASS, {
+        isCurrent: async () => {
+          await Promise.resolve()
+          throw new Error('freshness lookup failed')
+        },
+      }),
+    )
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('keeps the attempt in flight during an async freshness check and discards it if invalidated', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    let entered!: () => void
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release!: (current: boolean) => void
+    const freshness = new Promise<boolean>((resolve) => {
+      release = resolve
+    })
+    const run = h.controller.handleTurnStopping(
+      inputFor(h, events, PASS, {
+        isCurrent: () => {
+          entered()
+          return freshness
+        },
+      }),
+    )
+    await enteredPromise
+    h.controller.invalidateInFlight('session-1')
+    expect(h.verifyCalls[0]?.signal.aborted).toBe(true)
+    release(true)
+    await run
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('discards the verdict when the stop signal aborts during an async freshness check', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    const abort = new AbortController()
+    let entered!: () => void
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release!: (current: boolean) => void
+    const freshness = new Promise<boolean>((resolve) => {
+      release = resolve
+    })
+    const run = h.controller.handleTurnStopping(
+      inputFor(h, events, PASS, {
+        signal: abort.signal,
+        isCurrent: () => {
+          entered()
+          return freshness
+        },
+      }),
+    )
+    await enteredPromise
+    abort.abort()
+    release(true)
+    await run
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
+  it('invalidates only the in-flight attempt while retaining its consumed budget', async () => {
+    const h = makeHarness()
+    const events = noTestEvents()
+    const pending = deferred<VerifyResult>()
+    const run = h.controller.handleTurnStopping(inputFor(h, events, () => pending.promise))
+    await Promise.resolve()
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.verifyCalls[0]?.signal.aborted).toBe(false)
+    h.controller.invalidateInFlight('session-1')
+    expect(h.verifyCalls[0]?.signal.aborted).toBe(true)
+    pending.resolve({ kind: 'verdict', verdict: INCOMPLETE })
+    await run
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.controller.historyFor('session-1', 1).map((entry) => entry.state)).toEqual(['reviewing'])
+    expect(h.steers).toEqual([])
+
+    // The invalidated attempt consumed one review; only seven remain.
+    for (let attempt = 2; attempt <= 8; attempt += 1) {
+      await h.controller.handleTurnStopping(
+        inputFor(h, events, INCOMPLETE, { boundarySeq: 500 + attempt * 100 }),
+      )
+    }
+    expect(h.verifyCalls).toHaveLength(8)
+    expect(h.steers).toHaveLength(6)
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'incomplete' })
+    await h.controller.handleTurnStopping(inputFor(h, events, PASS, { boundarySeq: 2000 }))
+    expect(h.verifyCalls).toHaveLength(8)
+    expect(h.steers).toHaveLength(6)
+    // Invalidation never alters a terminal status or unrelated session state.
+    h.controller.invalidateInFlight('session-1')
+    h.controller.invalidateInFlight('unknown-session')
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'incomplete' })
   })
 
   it('retains bounded status history, clears in-progress rows at turn end, and clears all session state on dispose', async () => {

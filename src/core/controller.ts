@@ -60,7 +60,7 @@ export interface TurnStoppingInput {
   verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, report: ActivityReporter) => Promise<VerifyResult>
   steer: (text: string) => void
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
-  isCurrent?: (() => boolean) | undefined
+  isCurrent?: (() => boolean | Promise<boolean>) | undefined
 }
 
 /** Source hint supplied by the Host when a real user input arrives. */
@@ -251,13 +251,26 @@ export class FortisLoopController {
     // The task may have been replaced, cleared, or disposed while we awaited.
     if (this.disposed) return
     if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
-    state.inFlight = false
 
     if (state.invalidated || input.signal.aborted || state.abort.signal.aborted) {
       this.suspendTask(input.sessionId, state)
       return
     }
-    if (input.isCurrent !== undefined && !input.isCurrent()) {
+    let current = true
+    if (input.isCurrent !== undefined) {
+      try {
+        current = await input.isCurrent()
+      } catch {
+        current = false
+      }
+    }
+    // Keep the task in-flight during the async freshness check so input,
+    // disposal, turn changes, or evidence invalidation arriving meanwhile
+    // still abort and discard this attempt.
+    if (this.disposed) return
+    if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
+    state.inFlight = false
+    if (!current || state.invalidated || input.signal.aborted || state.abort.signal.aborted) {
       this.suspendTask(input.sessionId, state)
       return
     }
@@ -669,5 +682,20 @@ export class FortisLoopController {
     this.statuses.clear()
     this.histories.clear()
     this.clarifications.clear()
+  }
+
+  /**
+   * Discard an in-flight review because new main-Agent activity changed its
+   * evidence. The review's consumed budget is deliberately retained.
+   */
+  invalidateInFlight(sessionId: string, reason = 'fortisloop: evidence changed'): void {
+    if (this.disposed) return
+    const sessionTasks = this.tasks.get(sessionId)
+    if (sessionTasks === undefined) return
+    for (const task of sessionTasks.values()) {
+      if (!task.inFlight || task.invalidated) continue
+      task.invalidated = true
+      task.abort.abort(new Error(reason))
+    }
   }
 }

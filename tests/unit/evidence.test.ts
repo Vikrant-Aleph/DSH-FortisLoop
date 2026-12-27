@@ -7,6 +7,7 @@ import {
   detectTestRequirement,
   getTurnEvents,
   isMainAgentHeader,
+  isSubagentMessageSourceKind,
   isTruncatedTurn,
   MAX_EVIDENCE_CHARS,
   MAX_EVIDENCE_RECORDS,
@@ -819,6 +820,386 @@ describe('evidence safety, redaction and bounds', () => {
     expect(message.length).toBeLessThan(MAX_EVIDENCE_CHARS + 12_000)
     expect(message.trimEnd().endsWith('</fortisloop-verification-input>')).toBe(true)
     expect(() => JSON.parse(message.split('\n')[2] ?? '')).not.toThrow()
+  })
+})
+
+describe('subagent continuation turns without a human message', () => {
+  const NOTICE = 'NOTICE_ONLY_TEXT: a background subagent settled.'
+
+  it('builds a snapshot anchored to the original task for a settlement notice', () => {
+    const events = [
+      ...cartTurn({ test: true }).turnEnd(1).build(),
+      ...new Events(500)
+        .turnStart(2)
+        .push('user/message', {
+          id: 'notice-501',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(2, 1, '汇总完成。', {
+          toolCalls: [{ id: 'c2', name: 'pwsh', arguments: '{"command":"pnpm test"}' }],
+        })
+        .toolCall(2, 1, 'c2', 'pwsh', '{"command":"pnpm test"}')
+        .toolResult(2, 1, 'c2', 'Tests  5 passed (5)')
+        .assistant(2, 2, '完成。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 2)
+    expect(value).not.toBeNull()
+    expect(value?.turn).toBe(2)
+    expect(value?.requirements?.map((record) => record.text)).toEqual([CART_TASK])
+    expect(JSON.stringify(value)).not.toContain(NOTICE)
+    expect(value?.evidence.some((record) => record.kind === 'user')).toBe(false)
+    // The anchor turn's real tool evidence is carried into the continuation.
+    expect(value?.evidence.some((record) => record.kind === 'tool' && record.tool === 'write')).toBe(true)
+    // Current root assistant/tool evidence is retained.
+    expect(
+      value?.evidence.some((record) => record.kind === 'assistant' && record.text.includes('汇总完成')),
+    ).toBe(true)
+    expect(
+      value?.evidence.some(
+        (record) => record.kind === 'tool' && record.seq >= 500 && record.testOutcome === 'passed',
+      ),
+    ).toBe(true)
+    expect(value?.gate).toMatchObject({ required: true, satisfied: true })
+  })
+
+  it('accepts an agent-message continuation and delivers the current root summary', () => {
+    const events = [
+      ...new Events(1)
+        .turnStart(1)
+        .user('请翻译：good morning。')
+        .assistant(1, 1, '早上好。')
+        .turnEnd(1)
+        .build(),
+      ...new Events(500)
+        .turnStart(2)
+        .push('user/message', {
+          id: 'agent-message-501',
+          role: 'user',
+          content: [{ type: 'text', text: 'Agent helper sent a message: translation checked.' }],
+          source: { kind: 'agent-message', form: 'relay', senderSessionId: 'child-2' },
+        })
+        .assistant(2, 1, '已完成翻译。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 2)
+    expect(value).not.toBeNull()
+    expect(value?.requirements?.map((record) => record.text)).toEqual(['请翻译：good morning。'])
+    expect(value?.deliverable).toBe('已完成翻译。')
+    expect(JSON.stringify(value)).not.toContain('Agent helper sent a message')
+  })
+
+  it('keeps a new task isolated and anchors to the latest substantive user request', () => {
+    const events = [
+      ...cartTurn({ test: true }).turnEnd(1).build(),
+      ...new Events(500)
+        .turnStart(2)
+        .user('请润色下面这段话：本项目已经完成。')
+        .assistant(2, 1, '本项目已完成。')
+        .turnEnd(2)
+        .build(),
+      ...new Events(900)
+        .turnStart(3)
+        .push('user/message', {
+          id: 'notice-901',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(3, 1, '润色已完成。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 3)
+    expect(value).not.toBeNull()
+    expect(value?.requirements?.map((record) => record.text)).toEqual(['请润色下面这段话：本项目已经完成。'])
+    expect(JSON.stringify(value?.requirements)).not.toContain('购物车')
+    expect(JSON.stringify(value?.requirements)).not.toContain(NOTICE)
+    // Old-task evidence from turn 1 must not be aggregated into this snapshot.
+    expect(value?.evidence.some((record) => record.seq < 500)).toBe(false)
+    expect(JSON.stringify(value)).not.toContain('Updated src/cart.ts')
+    expect(value?.deliverable).toBe('润色已完成。')
+  })
+
+  it('includes the latest anchor and all following continuation entries', () => {
+    const events = [
+      ...new Events(1)
+        .turnStart(1)
+        .user(CART_TASK)
+        .assistant(1, 1, '已修复。', {
+          toolCalls: [{ id: 'c1', name: 'write', arguments: '{"path":"src/cart.ts"}' }],
+        })
+        .toolCall(1, 1, 'c1', 'write', '{"path":"src/cart.ts"}')
+        .toolResult(1, 1, 'c1', 'Updated src/cart.ts')
+        .turnEnd(1)
+        .build(),
+      ...new Events(500)
+        .turnStart(2)
+        .user('再保留免运费阈值 50。')
+        .assistant(2, 1, '已保留。', {
+          toolCalls: [{ id: 'c2', name: 'read', arguments: '{"path":"src/cart.ts"}' }],
+        })
+        .toolCall(2, 1, 'c2', 'read', '{"path":"src/cart.ts"}')
+        .toolResult(2, 1, 'c2', 'threshold = 50')
+        .turnEnd(2)
+        .build(),
+      ...new Events(900)
+        .turnStart(3)
+        .push('user/message', {
+          id: 'notice-901',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(3, 1, '已确认保留阈值。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 3)
+    expect(value?.requirements?.map((record) => record.text)).toEqual([CART_TASK, '再保留免运费阈值 50。'])
+    expect(
+      value?.evidence.some((record) => record.kind === 'tool' && record.seq >= 500 && record.seq < 900),
+    ).toBe(true)
+    expect(
+      value?.evidence.some((record) => record.kind === 'assistant' && record.text.includes('已确认')),
+    ).toBe(true)
+  })
+
+  it('includes intermediate notice-only turns and their root tool evidence in the continuous task range', () => {
+    const events = [
+      ...new Events(1).turnStart(1).user(CART_TASK).assistant(1, 1, '开始处理。').turnEnd(1).build(),
+      ...new Events(500)
+        .turnStart(2)
+        .push('user/message', {
+          id: 'notice-501',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(2, 1, '正在修改。', {
+          toolCalls: [{ id: 'c2', name: 'write', arguments: '{"path":"src/cart.ts"}' }],
+        })
+        .toolCall(2, 1, 'c2', 'write', '{"path":"src/cart.ts"}')
+        .toolResult(2, 1, 'c2', 'Updated src/cart.ts')
+        .assistant(2, 2, '运行回归测试。', {
+          toolCalls: [{ id: 't2', name: 'pwsh', arguments: '{"command":"pnpm test"}' }],
+        })
+        .toolCall(2, 2, 't2', 'pwsh', '{"command":"pnpm test"}')
+        .toolResult(2, 2, 't2', 'Tests  5 passed (5)')
+        .turnEnd(2)
+        .build(),
+      ...new Events(900)
+        .turnStart(3)
+        .push('user/message', {
+          id: 'agent-message-901',
+          role: 'user',
+          content: [{ type: 'text', text: 'AGENT_MESSAGE_ONLY: progress relay.' }],
+          source: { kind: 'agent-message', form: 'relay', senderSessionId: 'child-2' },
+        })
+        .assistant(3, 1, '已了解进度。')
+        .turnEnd(3)
+        .build(),
+      ...new Events(1300)
+        .turnStart(4)
+        .push('user/message', {
+          id: 'notice-1301',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(4, 1, '全部汇总完成。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 4)
+    if (value === null) throw new Error('expected a non-null evidence snapshot')
+    expect(value.requirements?.map((record) => record.text)).toEqual([CART_TASK])
+    expect(JSON.stringify(value)).not.toContain(NOTICE)
+    expect(JSON.stringify(value)).not.toContain('AGENT_MESSAGE_ONLY')
+    const tools = value.evidence.filter(
+      (record): record is Extract<EvidenceRecord, { kind: 'tool' }> => record.kind === 'tool',
+    )
+    expect(tools.map((record) => [record.tool, record.change, record.testOutcome])).toEqual([
+      ['write', true, null],
+      ['pwsh', false, 'passed'],
+    ])
+    expect(tools).toHaveLength(2)
+    expect((tools[0]?.seq ?? 0) < (tools[1]?.seq ?? 0)).toBe(true)
+    expect(tools[0]?.seq).toBe(value.gate.latestChangeSeq)
+    expect(tools[1]?.seq).toBe(value.gate.latestTestSeq)
+    expect(value.gate).toMatchObject({
+      required: true,
+      satisfied: true,
+      latestTestOutcome: 'passed',
+    })
+    expect(
+      value.evidence.some((record) => record.kind === 'assistant' && record.text.includes('全部汇总完成')),
+    ).toBe(true)
+  })
+
+  it('does not pull older tasks into the continuous range of a continuation snapshot', () => {
+    const events = [
+      ...new Events(1)
+        .turnStart(1)
+        .user('修复登录页样式问题。')
+        .assistant(1, 1, '旧任务处理。', {
+          toolCalls: [{ id: 'old', name: 'write', arguments: '{"path":"src/login.css"}' }],
+        })
+        .toolCall(1, 1, 'old', 'write', '{"path":"src/login.css"}')
+        .toolResult(1, 1, 'old', 'Updated src/login.css')
+        .turnEnd(1)
+        .build(),
+      ...new Events(500).turnStart(2).user(CART_TASK).assistant(2, 1, '开始处理。').turnEnd(2).build(),
+      ...new Events(900)
+        .turnStart(3)
+        .push('user/message', {
+          id: 'notice-901',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(3, 1, '修改运费逻辑。', {
+          toolCalls: [{ id: 'c3', name: 'write', arguments: '{"path":"src/cart.ts"}' }],
+        })
+        .toolCall(3, 1, 'c3', 'write', '{"path":"src/cart.ts"}')
+        .toolResult(3, 1, 'c3', 'Updated src/cart.ts')
+        .turnEnd(3)
+        .build(),
+      ...new Events(1300)
+        .turnStart(4)
+        .push('user/message', {
+          id: 'notice-1301',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(4, 1, '汇总完成。')
+        .build(),
+    ]
+    const value = buildEvidenceSnapshot(events, 4)
+    if (value === null) throw new Error('expected a non-null evidence snapshot')
+    expect(value.requirements?.map((record) => record.text)).toEqual([CART_TASK])
+    expect(JSON.stringify(value.requirements)).not.toContain('登录页')
+    const tools = value.evidence.filter(
+      (record): record is Extract<EvidenceRecord, { kind: 'tool' }> => record.kind === 'tool',
+    )
+    expect(tools.map((record) => record.tool)).toEqual(['write'])
+    expect(tools.every((record) => record.seq >= 900)).toBe(true)
+    expect(value.evidence.some((record) => record.seq < 500)).toBe(false)
+    expect(JSON.stringify(value)).not.toContain('src/login.css')
+    expect(value.gate).toMatchObject({ required: true, satisfied: false })
+  })
+
+  it('still returns null without a human message or a subagent notice/message', () => {
+    const events = [
+      ...new Events(1).turnStart(1).user(CART_TASK).assistant(1, 1, '已修复。').turnEnd(1).build(),
+      ...new Events(500).turnStart(2).assistant(2, 1, '没有用户输入也没有通知。').build(),
+    ]
+    expect(buildEvidenceSnapshot(events, 2)).toBeNull()
+
+    const contextOnly = [
+      ...events,
+      ...new Events(900)
+        .turnStart(3)
+        .user('runtime context only', 'runtime-context')
+        .assistant(3, 1, 'still no human input')
+        .build(),
+    ]
+    expect(buildEvidenceSnapshot(contextOnly, 3)).toBeNull()
+
+    // A notice in an older turn does not make a later plain turn continuable.
+    const olderNotice = [
+      ...new Events(1).turnStart(1).user(CART_TASK).assistant(1, 1, '已修复。').turnEnd(1).build(),
+      ...new Events(500)
+        .turnStart(2)
+        .push('user/message', {
+          id: 'notice-501',
+          role: 'user',
+          content: [{ type: 'text', text: NOTICE }],
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent finished.',
+            stopReason: 'completed',
+            senderSessionId: 'child-1',
+          },
+        })
+        .assistant(2, 1, '已汇总。')
+        .turnEnd(2)
+        .build(),
+      ...new Events(900).turnStart(3).assistant(3, 1, 'plain follow-up').build(),
+    ]
+    expect(buildEvidenceSnapshot(olderNotice, 2)).not.toBeNull()
+    expect(buildEvidenceSnapshot(olderNotice, 3)).toBeNull()
+  })
+
+  it('does not verify an orphan notice without any real user requirement', () => {
+    const events = new Events(1)
+      .turnStart(1)
+      .push('user/message', {
+        id: 'notice-2',
+        role: 'user',
+        content: [{ type: 'text', text: NOTICE }],
+        source: {
+          kind: 'subagent-settled',
+          form: 'notice',
+          summary: 'Background subagent finished.',
+          stopReason: 'completed',
+          senderSessionId: 'child-1',
+        },
+      })
+      .assistant(1, 1, '无法确认原始需求。')
+      .build()
+    expect(buildEvidenceSnapshot(events, 1)).toBeNull()
+  })
+
+  it('recognises only the two orchestration-authored message kinds', () => {
+    expect(isSubagentMessageSourceKind('subagent-settled')).toBe(true)
+    expect(isSubagentMessageSourceKind('agent-message')).toBe(true)
+    expect(isSubagentMessageSourceKind('user')).toBe(false)
+    expect(isSubagentMessageSourceKind('fortisloop-review')).toBe(false)
+    expect(isSubagentMessageSourceKind(undefined)).toBe(false)
   })
 })
 

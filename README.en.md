@@ -20,24 +20,26 @@ Before the main Agent finishes a turn, FortisLoop independently checks your requ
 
 FortisLoop can ask **the same Agent** to run the tests again and review the new results. Each turn allows up to 8 reviews and 7 automatic remediation messages. Verification runs in an independent subagent that inherits the main Agent's tools and run permissions; its prompt asks for read-only inspection and non-mutating checks (not a plugin-enforced read-only sandbox). It cannot replace CI or human review.
 
+In multi-Agent collaboration, FortisLoop runs one overall verification when the root Agent is ready to end the current user-task turn: it waits while related subagents and their descendants are working, and checks only after the root Agent has received and processed their settlement results and is again ready to end the turn; idle resident subagents parked on later input do not count as working, and settlement notices are not treated as new user requirements. When enabled, the main Agent's action-review prompt also asks it to submit work for verification before a hard-to-reverse action such as publishing a release, deploying, or sending externally, and to get your explicit confirmation before reworking an executed action that later verification flags; this is a prompt-level constraint, not tool interception.
+
 > Enabling the plugin adds model requests that may include tool output and file contents. Read [Cost and privacy](#cost-and-privacy) before using it on sensitive projects.
 
 ## Installation
 
-The current GitHub prerelease is [v0.1.0-beta.5](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. Verification starts an independent subagent through DSH's `subagents` service and its `spawn` provider; the target profile needs a working session model route, and Web status rows also require the Web Connection service. DSH 0.2.x is unsupported, and the package for npm is not published. The previous `v0.1.0-beta.4` uses the same independent subagent mechanism and includes the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization; the earlier `v0.1.0-beta.3` uses the same subagent mechanism but still has the old troubleshooting docs and full Mermaid CLI dev dependencies; `v0.1.0-beta.2` used a shared `llm` direct request and older budget; the older `v0.1.0-beta.1` (2026-12-26) is an earlier build that supports only exact DSH `0.3.0-rc.5`. See [compatibility and test coverage](docs/usage.en.md#compatibility).
+The current GitHub prerelease is [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6). It requires DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`. Verification starts an independent subagent through DSH's `subagents` service and its `spawn` provider; the target profile needs a working session model route, and Web status rows also require the Web Connection service. The current version adds the main-Agent action-review prompt and, in multi-Agent collaboration, defers overall verification until the root Agent has processed the results of related subagents and is again ready to end the current user-task turn; idle resident subagents parked on input do not count as working, and settlement notices are not treated as new user requirements. This does not change the action-review prompt, the budget of up to 8 reviews and 7 automatic remediation messages per turn, permissions, or configuration. DSH 0.2.x is unsupported, and the package for npm is not published. The previous `v0.1.0-beta.5` uses the same independent subagent mechanism and corrected the version attribution in the `0.1.0-beta.4` release documentation; the earlier `v0.1.0-beta.4` includes the troubleshooting fix, on-demand Mermaid CLI, and `node_modules` optimization; `v0.1.0-beta.3` uses the same subagent mechanism but still has the old troubleshooting docs and full Mermaid CLI dev dependencies; `v0.1.0-beta.2` used a shared `llm` direct request and older budget; the older `v0.1.0-beta.1` (2026-12-26) is an earlier build that supports only exact DSH `0.3.0-rc.5`. See [compatibility and test coverage](docs/usage.en.md#compatibility).
 
 ### Install the GitHub prerelease
 
-Download both files from the [v0.1.0-beta.5 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5) into the same directory:
+Download both files from the [v0.1.0-beta.6 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) into the same directory:
 
-- `dsh-fortisloop-0.1.0-beta.5.tgz`
-- `dsh-fortisloop-0.1.0-beta.5.tgz.sha256`
+- `dsh-fortisloop-0.1.0-beta.6.tgz`
+- `dsh-fortisloop-0.1.0-beta.6.tgz.sha256`
 
 In PowerShell, compute the downloaded package's SHA-256 and display the published checksum:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.5.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.5.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.6.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0-beta.6.tgz.sha256
 ```
 
 Compare `Hash` with the 64-character value before the filename in the checksum file, ignoring case. Do not install if they differ. Published checksums cover assets downloaded from that page, not files you repack locally.
@@ -46,14 +48,14 @@ Compare `Hash` with the 64-character value before the filename in the checksum f
 - **CLI:** Run the following in the directory containing the tarball. Replace `web` with the non-Desktop profile you use.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz
 ```
 
-If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.5.tgz` instead.
+If `dsh` is unavailable, check CLI compatibility before using `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz` instead.
 
 ### Build from source
 
-To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.5` and build it in PowerShell:
+To modify the plugin or build it yourself, you also need pnpm `11.28.5`. Fetch the source containing `v0.1.0-beta.6` and build it in PowerShell:
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
@@ -128,7 +130,7 @@ flowchart TD
     class I,U,K,L,X,Z endNode
 ```
 
-The diagrams omit other plugins and new input during the turn. FortisLoop skips other subagent sessions, side chats, automatic continuations without real user input, cancelled or truncated turns, and turns where DSH confirms the Agent is waiting for an answer. A “Meets requirements” edge also needs the local test-evidence gate.
+The diagrams omit other plugins and new input during the turn. In multi-Agent collaboration, related subagents and their descendants still working defer overall verification; the check runs after the root Agent has processed their settlement results and is again ready to end the current user-task turn, and settlement notices are not treated as new user requirements. FortisLoop skips other subagent sessions, side chats, automatic scheduled or goal continuations without real user input, cancelled or truncated turns, and turns where DSH confirms the Agent is waiting for an answer; a root turn continued to handle a subagent settlement result can be checked, anchored to the most recent real user task requirements. A “Meets requirements” edge also needs the local test-evidence gate.
 
 </details>
 
