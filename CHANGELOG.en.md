@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 No unreleased changes.
 
+## [0.1.0] - 2026-12-28
+
+### Added
+
+- The first stable release adds the only parameterless `verify_task` tool: the main Agent can request verification through a Standard tool call or from its own PTC program, replacing the unreleased parameterized `fortisloop_action_review` tool. Verification follows the current task and stage; a `PASS` covers only its verified scope within the original authorization and is not task completion. Ordinary subagents, side chats, and verifiers cannot see the tool. Calls that never start, exhausted budget, errors, cancellation, and invalidation do not return `PASS`; failures after start return a tool error and an `error` status.
+- Proactive and stop-time verification share one independent verifier, evidence and stage rules, the five verdicts, the local test gate, and a per-turn budget of up to 8 reviews, plus FortisLoop status, history, logs, and metrics. Concurrent requests for the same task and scope coalesce, and a reliable `PASS` can be reused while its scope and evidence remain unchanged; neither consumes review budget. `verify_task` returns the same concise five-field JSON in both Standard and PTC modes and never steers automatically; the 7 automatic remediation messages per turn are counted only when the stop-time entry point actually delivers them.
+
+### Changed
+
+- Streamlined the isolated verifier's instructions, context, and evidence: retain only the verification instructions, runtime context, and task data needed, filtering unrelated project guidance, skill catalogs, development presets, time/progress notices, and repeated prompts. The host's original permissions, read-only inspection and query tools, and other allowed tools are retained; only known unrelated tools for writing, sending, management/planning control, child-Agent creation, schedule changes, and media generation are hidden in the verifier scope. A CUA tool declaration owned by the host scope may stay visible in requests even when tool restrictions cannot hide it, but the verifier scope rejects execution of blocked tools. This is instruction and known-tool filtering, not a read-only, filesystem, or project sandbox; retained tools can still modify the environment, and host permissions determine their actual capabilities. Evidence is limited to requirements, stage, irreversible-action state, execution and test evidence, workspace changes, and deliverables needed for the current task, with redaction and length limits. A short five-field result is returned without an extra wrapper or cache and execution metadata, reducing repeated context, lengthy evidence, and tool output while retaining the five verdicts, evidence citations, and independent test gate.
+- Proactive and stop-time entry points now use one FortisLoop service for budget, state, reliable `PASS` reuse, concurrent coalescing, stages, and rechecks. Workspace fingerprints cover only explicit file-tool paths from the current task, not the whole repository or `.git`; when coverage is unreliable, `PASS` is not reused across execution boundaries. Stop-time verification keeps automatic feedback and rechecks and the final result once the budget is exhausted; errors, cancellation, invalidation, and hidden states never count as a pass.
+- Kept the DSH compatibility declaration `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`: the `0.3.0-rc.5` host-testing baseline remains, later DSH versions from `0.4.0-alpha.1` onward are accepted by default, and `0.4.0-rc.1` offline installation and both call modes were verified. Published `v0.1.0-beta.6` and earlier assets keep their own historical ranges; a declared range does not mean every future version was tested.
+
 ## [0.1.0-beta.6] - 2026-12-27
 
 ### Added

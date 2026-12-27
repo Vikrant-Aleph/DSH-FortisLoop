@@ -2,8 +2,8 @@
 /**
  * Render every Mermaid block in the two READMEs and prove the PNG output is real.
  *
- * Default: read README.md (Chinese default) and README.en.md (English), expect exactly two mermaid blocks
- * in each (four total), render each with Mermaid CLI in a headless Chrome/Edge,
+ * Default: read README.md (Chinese default) and README.en.md (English), expect exactly four mermaid blocks
+ * in each (eight total), render each with Mermaid CLI in a headless Chrome/Edge,
  * validate the PNG signature/IHDR/IEND and delete the temp files. The CLI is
  * fetched on demand with `pnpm dlx` unless a local installation is present.
  * `--out-dir <dir>` keeps copies of the rendered PNGs (for example docs/previews,
@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 export const README_FILES = ['README.md', 'README.en.md']
-export const DIAGRAMS_PER_README = 2
+export const DIAGRAMS_PER_README = 4
 export const MERMAID_CLI_RELATIVE_PATH = 'node_modules/@mermaid-js/mermaid-cli/src/cli.js'
 export const MERMAID_CLI_PACKAGE = '@mermaid-js/mermaid-cli@11.17.1'
 export const MIN_PNG_BYTES = 1024
@@ -170,7 +170,7 @@ export function validatePngFile(filePath) {
   return inspectPngBuffer(buffer, path.basename(filePath))
 }
 
-/** Collect the four diagram jobs (file, index, source, preview filename) from both READMEs. */
+/** Collect the eight diagram jobs (file, index, source, preview filename) from both READMEs. */
 export function readDiagramJobs(root = defaultRoot) {
   const jobs = []
   for (const readmeFile of README_FILES) {
@@ -301,9 +301,9 @@ function printHelp() {
     [
       'Usage: node scripts/render-diagrams.mjs [--out-dir <dir>]',
       '',
-      'Renders the two Mermaid blocks in README.md (Chinese) and README.en.md (English) with Mermaid CLI,',
-      'validates each PNG, and removes the OS temp directory. --out-dir keeps the four',
-      'validated previews in that directory (docs/previews is git-ignored).',
+      'Renders the four Mermaid blocks in README.md (Chinese) and the four in README.en.md (English),',
+      'eight diagrams in total, with Mermaid CLI. Validates each PNG and removes the OS temp directory.',
+      '--out-dir keeps the eight validated previews in that directory (docs/previews is git-ignored).',
       'Run via `pnpm docs:render`: the CLI is fetched on demand with `pnpm dlx` unless installed locally,',
       'so the first run needs network access. Direct `node` invocation requires npm_execpath or a local CLI.',
       'Set PUPPETEER_EXECUTABLE_PATH to choose a Chrome/Edge executable explicitly.',

@@ -229,8 +229,12 @@ describe('core decision flow with the five-verdict protocol', () => {
       .build()
     await h.stop(blocking, (snapshot) => {
       expect(snapshot.requirements?.at(-1)).toEqual({
+        id: 'R2',
         text: 'JSON',
         context: 'Which export format?',
+        turn: 1,
+        seq: 5,
+        source: 'clarification',
       })
       return PASS
     })
@@ -258,8 +262,12 @@ describe('core decision flow with the five-verdict protocol', () => {
       [...blocking, ...reply],
       (snapshot) => {
         expect(snapshot.requirements?.at(-1)).toEqual({
+          id: 'R3',
           text: 'This month',
           context: 'Which month should be exported?',
+          turn: 2,
+          seq: 101,
+          source: 'clarification',
         })
         return PASS
       },

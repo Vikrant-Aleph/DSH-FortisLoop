@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { extractMermaidBlocks } from './render-diagrams.mjs'
+import { DIAGRAMS_PER_README, extractMermaidBlocks } from './render-diagrams.mjs'
 import { validateSvg } from './verify-pack.mjs'
 
 const CURRENT_GUIDES = [
@@ -56,17 +56,16 @@ export const STALE_BUDGET_PATTERNS = [
   /复验后(?:即使|仍|还)/,
   /after the recheck/i,
   /initial (?:review|check) plus one recheck/i,
-  /(?:only|at most) one (?:review|verification)|仅一次验收|最多一次验收/i,
+  /(?:only|at most) one (?:review|verification) (?:is |was )?(?:allowed|permitted|available)|仅一次验收|最多一次验收/i,
 ]
 
 const STALE_BUDGET_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /**
  * UI wording from superseded single-node designs. The current surface has up
- * to eight chronological per-attempt Chat slot nodes; only the closing last
- * attempt slot is hidden, and the turnTail entry renders just that last
- * attempt's outcome. The Chinese UI says 修复 rather than 补救. CHANGELOG files
- * are release-owned and are intentionally not scanned here.
+ * to eight chronological per-attempt Chat slot nodes plus one verify_task row;
+ * only the closing last stop-time slot is hidden. The Chinese UI says 修复
+ * rather than 补救. CHANGELOG files are release-owned and not scanned here.
  */
 export const STALE_STATUS_PATTERNS = [
   /conversation\.composer\.dock/i,
@@ -111,14 +110,14 @@ const STALE_STATUS_FILES = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 
 /**
  * Retired direct, tool-less request wiring and old timeout claims. The Host
- * now starts an independent verifier subagent with inherited tools.
+ * starts an independent verifier subagent with inherited tools.
  */
 export const STALE_VERIFIER_PATTERNS = [
   /ctx\.llm\.stream/i,
   /inject = \['llm'\]/,
   /without tools|tool[- ]less/i,
   /不调用工具|无工具(?:的)?(?:直接)?(?:模型)?请求|直接模型请求/,
-  /不启动子 ?Agent|不创建子 ?Agent|Start no subagent/,
+  /(?:Start|start) no independent (?:verifier )?subagent/,
   /(?:the )?(?:reviewer|verifier) has no tools/i,
   /验收器(?:保持)?只读、?不调用工具|验收器不调用工具/,
   /(?:the )?(?:reviewer|verifier) never runs tests? itself/i,
@@ -149,18 +148,16 @@ export const STALE_ACTIVITY_PATTERNS = [
 ]
 
 /**
- * Retired pre-release wording from before the first GitHub prerelease. Published
- * prereleases and their historical requirements are part of the docs; npm
- * publication is still not part of the process. Patterns stay specific so
- * legitimate phrases such as "not on npm" are allowed.
+ * Retired pre-release and unreleased-build wording. The current guides
+ * document the formal v0.1.0 release and its assets; historical prereleases
+ * are still described by name, but must not be presented as the current
+ * build. npm publication remains outside the process.
  */
 export const STALE_RELEASE_PATTERNS = [
   /has not been released to npm or as a GitHub Release/i,
   /尚未发布到 npm 或 GitHub Release/,
   /there is no registry or hosted-release install source yet/i,
   /没有 npm 仓库或托管 Release/,
-  /DSH-FortisLoop v0\.1\.0(?!-)/,
-  /dsh-fortisloop-0\.1\.0\.tgz/,
   /First-release steps \(v0\.1\.0\)/i,
   /首次发布步骤（v0\.1\.0）/,
   /no Git remote/i,
@@ -172,18 +169,72 @@ export const STALE_RELEASE_PATTERNS = [
   /v0\.1\.0 is unreleased/i,
   /v0\.1\.0 未发布/,
   /v0\.1\.0 尚未发布/,
-  /no Git remote, tag, GitHub Release, npm publication, or remote Actions run/i,
-  /尚未创建 Git 远端、标签、GitHub Release、npm 发布或远端 Actions 运行/,
-  /The plugin is not on npm and v0\.1\.0 is unreleased/i,
-  /插件尚未发布到 npm，v0\.1\.0 未发布/,
+  /unreleased 0\.1\.0/i,
   /do not invent a GitHub repository URL/i,
   /不要虚构 GitHub 仓库 URL/,
   /no invented GitHub\/npm URLs/i,
   /没有虚构的 GitHub\/npm URL/,
-  /unreleased 0\.1\.0/i,
   /(?:README|CONTRIBUTING|CHANGELOG)\.zh-CN\.md|docs\/(?:usage|architecture|DETAIL)\.zh-CN\.md/,
   /FortisLoop emblem:/,
   /FortisLoop 标志：/,
+  /current GitHub prerelease/i,
+  /当前 GitHub 预发布版/,
+  /当前开发源码/,
+  /current development (?:source|build)/i,
+  /未发布（Unreleased）|未发布开发版|未发布开发源码|Unreleased development (?:build|source)/i,
+  /主动验收（未发布）|proactive review is unreleased/i,
+]
+
+/**
+ * Retired unreleased three-argument action-review tool and its claims. The
+ * single parameterless verify_task tool replaced it before any public
+ * release, so current guides must not document the old interface, old
+ * system-prompt constants, or the old "not hosted / no row / no budget"
+ * wording. Internal legacy test file names are not matched here.
+ */
+export const STALE_VERIFY_TASK_PATTERNS = [
+  /fortisloop_action_review/i,
+  /pendingAction/,
+  /ACTION_REVIEW_SYSTEM_PROMPT|ACTION_REVIEW_UNAVAILABLE_SYSTEM_PROMPT/,
+  /registerActionReviewTool|registerActionReviewPrompt|buildActionReviewSnapshot/,
+  /handleActionReview\b/,
+  /三个必填字符串|三个非空字符串|三必填/,
+  /action, target, (?:and )?candidate/i,
+  /`action`\s*[、,，]\s*`target`\s*[、,，]\s*(?:and\s*)?`candidate`/i,
+  /submits? the exact (?:pending )?action/i,
+  /提交精确的 (?:action|待执行操作)/,
+  /主动送审(?:并)?不是插件托管(?:的)?验收/,
+  /不是插件托管的验收/,
+  /主动送审(?:会)?不显示/,
+  /不显示\s*`?FortisLoop`?\s*行/,
+  /不产生\s*FortisLoop\s*行/,
+  /为什么主动送审没有 FortisLoop 状态行？/,
+  /Proactive review is not plugin-hosted verification/i,
+  /No FortisLoop row/i,
+  /shows no `?FortisLoop`? (?:status )?row/i,
+  /uses none of the (?:per-turn )?(?:budget of )?8/i,
+  /no automatic steer or published verdict/i,
+  /does not go through (?:FortisLoop|the plugin's stop hook|the plugin's controller)/i,
+  /no manual (?:review or manual )?recheck API or tool/i,
+  /没有泛用的手动复验 API/,
+  /没有手动复验的 API 或工具/,
+  /没有手动送审或手动复验/,
+  /不经过\s*`?(?:FortisLoopController|verifyWithHost)`?/,
+  /不经过插件的停止钩子、控制器/,
+  /不计入每轮 8 次验收/,
+  /不计入 8\/7/,
+  /不消耗每轮 8 次验收/,
+  /不写\s*`?FortisLoop`?\s*(?:状态)?日志/,
+  /不由插件托管或记录/,
+  /主动送审(?:由主 Agent 提示后)?调用普通独立(?:验收)?子 Agent/,
+  /普通独立验收子 Agent 核对/,
+  /A `FortisLoop` row at the end of a reply only means/i,
+  /回复末尾出现 `FortisLoop` 行，只说明停止时/,
+  /only plugin-hosted verification at the main Agent's stop/i,
+  /Why doesn't a proactive review show a FortisLoop status row\?/i,
+  /没有(?:主动|主动验收)状态或查询/,
+  /没有工具、提示、主动状态(?:或查询)?/,
+  /未发布（Unreleased）/,
 ]
 
 export const EN_INTRO =
@@ -208,6 +259,7 @@ const README_CONTRACT = {
       'Installation',
       'How the loop changes',
       'What the check looks like',
+      'Two entry points, one verification service',
       'Configuration',
       'Turn it off',
       'Cost and privacy',
@@ -217,6 +269,7 @@ const README_CONTRACT = {
     alt: 'DSH-FortisLoop icon',
     switchLink: '[Chinese](README.md)',
     statusQuestion: 'Where is the FortisLoop status shown?',
+    proactiveQuestion: 'Does `verify_task` show a FortisLoop status row?',
     statusRowTokens: [
       'Reviewing evidence…',
       'Check passed',
@@ -237,6 +290,7 @@ const README_CONTRACT = {
       '安装方式',
       '安装前后发生了什么',
       '一次验收的样子',
+      '两种验收，共享验收服务',
       '配置',
       '关闭方式',
       '费用与隐私',
@@ -246,6 +300,7 @@ const README_CONTRACT = {
     alt: 'DSH-FortisLoop 图标',
     switchLink: '[English](README.en.md)',
     statusQuestion: '在哪里看到 FortisLoop 状态？',
+    proactiveQuestion: '`verify_task` 会显示 FortisLoop 状态行吗？',
     statusRowTokens: [
       '正在验收…',
       '验收通过',
@@ -281,8 +336,58 @@ const FIGURE_LABELS = {
       'Feedback gap · main Agent repairs',
       'Feedback and recheck within budget',
       'Failed or could not finish',
+      'Meets the request',
     ],
-    foreign: '用户任务',
+    third: [
+      'Hard-to-reverse action',
+      'Main Agent calls verify_task directly',
+      'no arguments',
+      'the pending action is not counted as a gap or missing deliverable',
+      'FortisLoop-hosted verification: same verification service and independent verifier subagent',
+      'a FortisLoop status row is shown at the tool call',
+      'Returns verdict:PASS successfully',
+      'still within the original user authorization',
+      'Execute the authorized action',
+      'Pause · do not act',
+      'call verify_task again',
+      'Does a later check request changes?',
+      'Pause automatic rework',
+      'User explicitly consents?',
+      'Fix only the described issues',
+      'Another publish, deployment, or send needed?',
+      'Call verify_task again for incremental recheck after the action',
+      'stop-time verification still covers all effective requirements',
+      'Separate explicit authorization',
+      'never bump the version or republish on your own',
+      'Shared 8 reviews and 7 automatic fixes per turn',
+      'same-scope coalescing · reliable PASS reuse costs no budget',
+      'no automatic steer · main Agent only · prompt does not intercept actual tools',
+      'Report the outcome in ordinary conversation',
+    ],
+    fourth: [
+      'Root Agent is ready to finish the current user-task turn',
+      'Is the stopping Agent the root Agent?',
+      'a subagent or nested subagent finishes on its own',
+      'No overall verification',
+      'Are related subagents or descendants still working?',
+      'running, starting, settling, or external runs',
+      'idle resident, completed, failed, or canceled do not block',
+      'Defer · no verifier model call',
+      'consumes no review or feedback budget',
+      'Does the root inbox still hold unprocessed',
+      'subagent-settled or agent-message notices',
+      'Start one overall verification',
+      'based on the root answer, root session, and workspace, not tool or test evidence from the subagents themselves',
+      'Wait for DSH settlement notices',
+      'Root Agent receives and handles the results',
+      'Do new results from related subagents change the evidence during verification?',
+      'Discard the stale result',
+      'used attempts are not refunded',
+      'recheck after the root Agent handles the new results',
+      'Overall verification passed',
+      'FortisLoop row shown',
+      'Apply existing feedback, recheck, and budget rules',
+    ],
   },
   'README.md': {
     first: ['用户任务', '主 Agent 决策', '调用工具？', '执行工具并返回结果', '准备结束', '本轮结束'],
@@ -300,7 +405,63 @@ const FIGURE_LABELS = {
       '预算内发反馈并复验',
       '失败或无法完成',
     ],
-    foreign: 'User task',
+    third: [
+      '难以撤回的操作',
+      '主 Agent 直接调用 verify_task',
+      '无参数',
+      '待执行操作不算遗漏或缺失交付',
+      'FortisLoop 托管验收：同一验收服务与独立 verifier 子 Agent',
+      '调用工具处显示 FortisLoop 状态行',
+      '成功返回 verdict:PASS',
+      '且仍在原用户授权内？',
+      '执行已授权的操作',
+      '暂停 · 不执行操作',
+      '再次 verify_task',
+      '操作后复查要求修改？',
+      '暂停自动返工',
+      '用户明确同意？',
+      '只修复已说明的问题',
+      '需要再次发布、部署或发送？',
+      '操作后需要增量复验时再次调用 verify_task',
+      '停止时验收仍会覆盖全部有效要求',
+      '另行明确授权',
+      '不自行升版或重发',
+      '共享每轮 8 次验收与 7 条自动修复预算',
+      '同范围合流 · 可靠 PASS 复用不计预算',
+      '不自动 steer · 仅主 Agent 可用 · 提示词不拦截实际工具',
+      '在普通对话中说明结果',
+    ],
+    fourth: [
+      '根 Agent 准备结束当前用户任务轮次',
+      '停止的是根 Agent？',
+      '子 Agent 或嵌套子 Agent 自己结束',
+      '不触发整体验收',
+      '相关子 Agent 或后代仍在工作？',
+      '空闲驻留、已完成、失败、已取消不阻塞',
+      '暂缓 · 不调用验收模型',
+      '不消耗验收或反馈次数',
+      '根 inbox 仍有未处理的',
+      '启动一次整体验收',
+      '依据根答复、根会话与工作区，不聚合子 Agent 自己的证据',
+      '等待 DSH 结算通知',
+      '根 Agent 接收并处理结果',
+      '验收期间相关子 Agent 的新结果使依据变化？',
+      '丢弃过期结果',
+      '已用次数不退',
+      '等根 Agent 处理新结果后重新验收',
+      '整体验收通过 · 显示 FortisLoop 行',
+      '按现有反馈、复验与预算规则处理',
+    ],
+    foreign: [
+      'User task',
+      'Main Agent decides',
+      'Calls a tool?',
+      'Hard-to-reverse action',
+      'Main Agent calls',
+      'FortisLoop-hosted verification',
+      'Is the stopping Agent the root Agent?',
+      'Overall verification passed',
+    ],
   },
 }
 
@@ -437,7 +598,6 @@ export function findStaleBudgetPhrases(text) {
   return STALE_BUDGET_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) => String(pattern))
 }
 
-/** Scan current guides and locale metadata for superseded budget prose. */
 export function validateStaleBudgetWording(root, files = STALE_BUDGET_FILES) {
   const issues = []
   for (const file of files) {
@@ -456,7 +616,6 @@ export function findStaleStatusPhrases(text) {
   return STALE_STATUS_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) => String(pattern))
 }
 
-/** Scan user docs and locale metadata for old polling/composer/补救 UI wording. */
 export function validateStaleStatusWording(root, files = STALE_STATUS_FILES) {
   const issues = []
   for (const file of files) {
@@ -477,7 +636,6 @@ export function findStaleVerifierPhrases(text) {
   )
 }
 
-/** Scan user docs and locale metadata for old verifier or timeout wording. */
 export function validateStaleVerifierWording(root, files = STALE_STATUS_FILES) {
   const issues = []
   for (const file of files) {
@@ -498,7 +656,6 @@ export function findStaleActivityPhrases(text) {
   )
 }
 
-/** Scan user docs and locale metadata for retired activity-disclosure wording. */
 export function validateStaleActivityWording(root, files = STALE_STATUS_FILES) {
   const issues = []
   for (const file of files) {
@@ -511,7 +668,7 @@ export function validateStaleActivityWording(root, files = STALE_STATUS_FILES) {
   return issues
 }
 
-/** Return the retired pre-release phrases still present in a text. */
+/** Return retired pre-release/unreleased-build phrases still present in a text. */
 export function findStaleReleasePhrases(text) {
   const normalized = String(text).replace(/\r\n?/g, '\n')
   return STALE_RELEASE_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
@@ -519,7 +676,6 @@ export function findStaleReleasePhrases(text) {
   )
 }
 
-/** Scan user docs and locale metadata for retired pre-release wording. */
 export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
   const issues = []
   for (const file of files) {
@@ -527,6 +683,26 @@ export function validateStaleReleaseWording(root, files = STALE_STATUS_FILES) {
     const hits = findStaleReleasePhrases(readText(root, file))
     if (hits.length > 0) {
       issue(issues, `${file} still contains retired pre-release wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
+/** Return retired action-review tool phrases still present in a text. */
+export function findStaleVerifyTaskPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_VERIFY_TASK_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
+    String(pattern),
+  )
+}
+
+export function validateStaleVerifyTaskWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleVerifyTaskPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains superseded action-review wording: ${hits.join(', ')}`)
     }
   }
   return issues
@@ -596,12 +772,143 @@ export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
 }
 
 const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const CURRENT_VERSION = '0.1.0-beta.6'
+const CURRENT_VERSION = '0.1.0'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
+const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
+const NODE_RANGE = '^24.22.3 || >=26.13.1'
 const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/v0.1.0-beta.5`
-const ALLOWED_REPOSITORY_LINKS = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL])
+const PREVIOUS_VERSION = '0.1.0-beta.6'
+const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
+
+/** Truthful local facts for both READMEs. */
+const README_FACT_TOKENS = [
+  CURRENT_VERSION,
+  CURRENT_TAG,
+  CURRENT_TARBALL,
+  `${CURRENT_TARBALL}.sha256`,
+  OFFICIAL_REPOSITORY_URL,
+  OFFICIAL_RELEASE_URL,
+  PREVIOUS_RELEASE_URL,
+  'v0.1.0-beta.6',
+  'v0.1.0-beta.1',
+  DSH_RANGE,
+  NODE_RANGE,
+  '0.3.0-alpha.1',
+  '0.3.0-rc.5',
+  '0.4.0-alpha.1',
+  '0.4.0-rc.1',
+  '0.2.x',
+  'git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git',
+  'cd DSH-FortisLoop',
+  'pnpm install --frozen-lockfile',
+  'pnpm build',
+  'pnpm pack',
+  `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+  `npx @deepseek-ai/dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+  '`enabled`',
+  '`true`',
+  '`timeoutMs`',
+  'assets/fortisloop.svg',
+  'docs/DETAIL',
+  'docs/usage',
+  'docs/architecture',
+  'CONTRIBUTING',
+  'CHANGELOG',
+  'verify_task',
+  '`pre-action`',
+  '`post-action`',
+  '`completion`',
+  '`PASS`',
+  '`INCOMPLETE`',
+  '`UNVERIFIED`',
+  '`NEEDS_CLARIFICATION`',
+  '`BLOCKED`',
+  '`ERROR`',
+  '`isError`',
+  'PTC',
+]
+
+/** README facts required by language, beyond README_FACT_TOKENS. */
+const README_LANGUAGE_FACTS = {
+  'README.md': [
+    '无参数工具 `verify_task`',
+    '共享验收服务',
+    '与入口无关',
+    '不是任务完成',
+    '不自动 steer',
+    '共享每轮 8 次验收',
+    '7 条自动修复反馈',
+    '同范围合流',
+    '可靠 `PASS` 复用',
+    '外部操作状态指纹',
+    '仅主 Agent 可用',
+    'read/search/shell',
+    'run_code',
+    '未知第三方工具',
+    '`tools` 服务',
+    '不拦截工具调用或不可逆操作',
+    '明确 `PASS`',
+    '原授权',
+    '另行明确授权',
+    '不得自行升版重发',
+    '沉默不是同意',
+    '过期结果',
+    'subagent-settled',
+    'agent-message',
+    '不聚合',
+    '结算通知',
+    '稳定的结束边界触发**一次**整体验收',
+    '不会由每个子 Agent 各自触发，也不会重复验收',
+    '等待用户回答的本地子 Agent',
+    '不会锁住界面，也不构成死锁',
+    '`FortisLoop` 状态行',
+    '工具结果',
+    'goal、schedule、timeline 等只读查询入口',
+  ],
+  'README.en.md': [
+    'no-argument `verify_task` tool',
+    'one verification service',
+    'regardless of entry point',
+    'not task completion',
+    'no automatic steer',
+    '8-review limit is shared',
+    '7 automatic repair messages',
+    'coalesced',
+    'Reliable `PASS` reuse',
+    'external action state',
+    'main Agent only',
+    '`tools` service',
+    'does not intercept tool calls or hard-to-reverse actions',
+    'explicit `PASS`',
+    'original authorization',
+    'separate explicit authorization',
+    'must not bump the version and republish on its own',
+    'Silence is not approval',
+    'stale result',
+    'subagent-settled',
+    'agent-message',
+    'does not aggregate',
+    'Settlement notices are not new user requirements',
+    '**one** overall verification',
+    'it does not trigger once per subagent and verification is not duplicated',
+    'reported as `running` by DSH',
+    'does not lock the UI or create a deadlock',
+    '`FortisLoop` status row',
+    'tool result',
+    'read/search/shell',
+    'run_code',
+    'unknown third-party tools',
+    'goal, schedule, and timeline query entry points',
+  ],
+}
+
+function requireTokens(issues, label, text, tokens) {
+  for (const token of tokens) {
+    if (!text.includes(token)) issue(issues, `${label} is missing ${JSON.stringify(token)}`)
+  }
+}
 
 /** Structural and content checks for one README (language-dependent). */
 export function validateReadme(root, file) {
@@ -687,29 +994,40 @@ export function validateReadme(root, file) {
   }
 
   const blocks = extractMermaidBlocks(text)
-  if (blocks.length !== 2) issue(issues, `${file}: expected exactly 2 mermaid blocks, found ${blocks.length}`)
-  if (blocks.length === 2) {
+  if (blocks.length !== DIAGRAMS_PER_README)
+    issue(issues, `${file}: expected exactly ${DIAGRAMS_PER_README} mermaid blocks, found ${blocks.length}`)
+  if (blocks.length === DIAGRAMS_PER_README) {
     const labels = FIGURE_LABELS[file]
-    const [first, second] = blocks
-    if (/\bflowchart\s+TD\b/.test(first) === false)
-      issue(issues, `${file}: figure 1 must be a top-down flowchart`)
-    if (/\bflowchart\s+TD\b/.test(second) === false)
-      issue(issues, `${file}: figure 2 must be a top-down flowchart`)
-    for (const label of labels.first)
-      if (!first.includes(label))
-        issue(issues, `${file}: figure 1 is missing node label ${JSON.stringify(label)}`)
-    for (const label of labels.second)
-      if (!second.includes(label))
-        issue(issues, `${file}: figure 2 is missing node label ${JSON.stringify(label)}`)
-    if (first.includes(labels.foreign) || second.includes(labels.foreign)) {
-      issue(issues, `${file}: diagram labels must use this page's language only`)
+    const figureLabels = [labels.first, labels.second, labels.third, labels.fourth]
+    const [first, second, third, fourth] = blocks
+    for (const [index, block] of blocks.entries()) {
+      if (/\bflowchart\s+TD\b/.test(block) === false)
+        issue(issues, `${file}: figure ${index + 1} must be a top-down flowchart`)
+      for (const label of figureLabels[index])
+        if (!block.includes(label))
+          issue(issues, `${file}: figure ${index + 1} is missing node label ${JSON.stringify(label)}`)
+      if (file === 'README.en.md' && findHanCharacters(block).length > 0) {
+        issue(issues, `${file}: figure ${index + 1} labels must use this page's language only`)
+      }
+      if (file === 'README.md') {
+        for (const token of labels.foreign) {
+          if (block.includes(token)) {
+            issue(
+              issues,
+              `${file}: figure ${index + 1} labels must use this page's language only (${JSON.stringify(token)})`,
+            )
+          }
+        }
+      }
     }
     for (const token of [
       'classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63',
       'classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447',
     ]) {
-      if (!first.includes(token)) issue(issues, `${file}: figure 1 is missing ${JSON.stringify(token)}`)
-      if (!second.includes(token)) issue(issues, `${file}: figure 2 is missing ${JSON.stringify(token)}`)
+      for (const [index, block] of blocks.entries()) {
+        if (!block.includes(token))
+          issue(issues, `${file}: figure ${index + 1} is missing ${JSON.stringify(token)}`)
+      }
     }
     if (!first.includes('class A,B,C,D,E base')) {
       issue(issues, `${file}: figure 1 is missing "class A,B,C,D,E base"`)
@@ -735,104 +1053,100 @@ export function validateReadme(root, file) {
     ) {
       issue(issues, `${file}: figure 1 must not contain review/remediation styling`)
     }
+    for (const [index, block] of [
+      [2, second],
+      [3, third],
+      [4, fourth],
+    ]) {
+      for (const token of [
+        'classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46',
+        'classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C',
+      ]) {
+        if (!block.includes(token))
+          issue(issues, `${file}: figure ${index} is missing ${JSON.stringify(token)}`)
+      }
+    }
     if (second.split('#FFF5E3').length - 1 !== 1)
       issue(issues, `${file}: amber #FFF5E3 must mark only the single remediation loop`)
+    for (const token of [
+      'class A,B,D,E,F,I,K base',
+      'class C review',
+      'class H,J,N retry',
+      'class G,P,Q,L,M endNode',
+      'B --> C[',
+      'C --> D{',
+      'C -.-> M[',
+      'D -->|',
+      'E --> F{',
+      'F -->',
+      'H --> I{',
+      'I -->|',
+      'J --> K{',
+      'K -->|',
+      '| Q([',
+      '| L([',
+      '| P([',
+      '| G([',
+    ]) {
+      if (!third.includes(token)) issue(issues, `${file}: figure 3 is missing ${JSON.stringify(token)}`)
+    }
+    if (third.split('#FFF5E3').length - 1 !== 1)
+      issue(issues, `${file}: figure 3 amber #FFF5E3 must appear only in its retry class definition`)
+    for (const token of [
+      'class A,B,C,D,G,S,I,K base',
+      'class V,P review',
+      'class J,R retry',
+      'class Z,W endNode',
+      'B -->|',
+      'C -->|',
+      'D -->|',
+      'W --> G[',
+      'G --> S[',
+      'S --> A',
+      'V --> I{',
+      'I -->|',
+      'J --> S',
+      'K -->|',
+      'R --> A',
+      '| Z([',
+      '| P([',
+    ]) {
+      if (!fourth.includes(token)) issue(issues, `${file}: figure 4 is missing ${JSON.stringify(token)}`)
+    }
+    if (fourth.split('#FFF5E3').length - 1 !== 1)
+      issue(issues, `${file}: figure 4 amber #FFF5E3 must appear only in its retry class definition`)
   }
 
   const remote = remoteUrls(text)
   const badges = remote.filter((url) => url.startsWith('https://img.shields.io/badge/'))
   if (badges.length !== 3)
     issue(issues, `${file}: expected exactly 3 remote badge images, found ${badges.length}`)
+  const allowedRemote = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL, PREVIOUS_RELEASE_URL])
   for (const url of remote) {
     if (url.startsWith('https://img.shields.io/badge/')) {
       if (/actions|workflow|CI-/i.test(url))
         issue(issues, `${file}: CI or workflow badges are not allowed: ${url}`)
-    } else if (!ALLOWED_REPOSITORY_LINKS.has(url)) {
+    } else if (!allowedRemote.has(url)) {
       issue(issues, `${file}: unexpected remote URL ${url}`)
     }
   }
   for (const marker of [
     'License-MIT-2366A0',
-    'DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782',
+    'DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782',
     'Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0',
   ]) {
     if (!badges.some((url) => url.includes(marker)))
       issue(issues, `${file}: truthful badge ${marker} is missing`)
   }
 
-  for (const phrase of [
-    '^0.3.0-alpha.1 || 0.4.0-alpha.1',
-    '0.3.0-alpha.1',
-    '0.3.0-rc.5',
-    '0.4.0-alpha.1',
-    '^24.22.3 || >=26.13.1',
-    '0.1.0-beta.1',
-    'v0.1.0-beta.1',
-    'v0.1.0-beta.2',
-    'v0.1.0-beta.3',
-    'v0.1.0-beta.4',
-    'v0.1.0-beta.5',
-    CURRENT_TAG,
-    CURRENT_TARBALL,
-    OFFICIAL_REPOSITORY_URL,
-    OFFICIAL_RELEASE_URL,
-    'git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git',
-    'cd DSH-FortisLoop',
-    'pnpm install --frozen-lockfile',
-    'pnpm build',
-    'pnpm pack',
-    `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
-    `npx @deepseek-ai/dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
-    '`enabled`',
-    '`true`',
-    '`timeoutMs`',
-    '`llm`',
-    'assets/fortisloop.svg',
-    'docs/DETAIL',
-    'docs/usage',
-    'docs/architecture',
-    'CONTRIBUTING',
-    'CHANGELOG',
-  ]) {
-    if (!text.includes(phrase)) issue(issues, `${file}: expected fact ${JSON.stringify(phrase)} is missing`)
-  }
-  if (file === 'README.en.md' && !text.includes('GitHub prerelease')) {
-    issue(issues, `${file}: expected fact "GitHub prerelease" is missing`)
-  }
-  if (file === 'README.md' && !text.includes('GitHub 预发布版')) {
-    issue(issues, `${file}: expected fact "GitHub 预发布版" is missing`)
-  }
-  if (file === 'README.en.md' && !text.includes('earlier build')) {
-    issue(issues, `${file}: expected the earlier-build caveat for v0.1.0-beta.1`)
-  }
-  if (file === 'README.md' && !text.includes('较早的构建')) {
-    issue(issues, `${file}: expected the earlier-build caveat for v0.1.0-beta.1`)
-  }
-  for (const token of [
-    'multi-Agent',
-    'root Agent',
-    'idle resident',
-    'action-review prompt',
-    'not tool interception',
-  ]) {
-    if (file === 'README.en.md' && !text.includes(token)) {
-      issue(
-        issues,
-        `${file}: the beta.6 multi-Agent passive gate / action-review fact ${JSON.stringify(token)} is missing`,
-      )
-    }
-  }
-  for (const token of ['多 Agent', '根 Agent', '空闲驻留', '操作送审提示', '不拦截工具调用']) {
-    if (file === 'README.md' && !text.includes(token)) {
-      issue(
-        issues,
-        `${file}: the beta.6 multi-Agent passive gate / action-review fact ${JSON.stringify(token)} is missing`,
-      )
-    }
-  }
+  requireTokens(issues, file, text, README_FACT_TOKENS)
+  requireTokens(issues, file, text, README_LANGUAGE_FACTS[file] ?? [])
   if (!collectAnchors(text).has('disable')) issue(issues, `${file}: the #disable anchor is missing`)
   if (!text.includes(contract.statusQuestion)) {
     issue(issues, `${file}: FAQ must include the question ${JSON.stringify(contract.statusQuestion)}`)
+  }
+  if (!text.includes(contract.proactiveQuestion)) {
+    issue(issues, `${file}: FAQ must include the question ${JSON.stringify(contract.proactiveQuestion)}`)
   }
   for (const token of contract.statusRowTokens) {
     if (!text.includes(token))
@@ -857,6 +1171,681 @@ function pairHeadings(root, english, chinese, issues, { compareText = false } = 
       issue(issues, `${english} / ${chinese}: H${level} heading text must match for this pair`)
     }
   }
+}
+
+/** Common code/fact tokens required in both members of a documentation pair. */
+const CONTRIBUTING_COMMON = [
+  'pnpm verify',
+  'pnpm release:verify',
+  'pnpm release:preview',
+  'pnpm release:publish',
+  'pnpm test:docs',
+  'pnpm docs:render',
+  'pnpm test:host',
+  'pnpm test:coverage',
+  'pnpm pack:check',
+  'pnpm test:release',
+  'PUPPETEER_EXECUTABLE_PATH',
+  '--require-tag',
+  '--out-dir',
+  '--verify-tag',
+  '--prerelease',
+  CURRENT_TAG,
+  CURRENT_TARBALL,
+  `${CURRENT_TARBALL}.sha256`,
+  OFFICIAL_RELEASE_URL,
+  PREVIOUS_RELEASE_URL,
+  '2026-12-28',
+  '2026-12-27',
+  '2026-12-26',
+  'v0.1.0-beta.1',
+  'v0.1.0-beta.6',
+  'dist/release',
+  '.tmp/release-preview',
+  'CHANGELOG.en.md',
+  '## [Unreleased]',
+  '## [X.Y.Z]',
+  '## English',
+  'dist/index.js',
+  'dist/core/**',
+  'conversation.chat.turnTail',
+  'conversation.chat.node',
+  'visibility',
+  'hidden',
+  'fortisloop-status-1',
+  'fortisloop-status-8',
+  'MAX_REVIEW_SLOTS = 8',
+  'step/end',
+  'boundaries',
+  "groupTree: 'turn'",
+  'data-fortisloop-status',
+  'data-fortisloop-row',
+  'data-fortisloop-slot',
+  'data-fortisloop-action',
+  'tailView',
+  'startActivation',
+  'timeoutMs',
+  'PASS',
+  'INCOMPLETE',
+  'UNVERIFIED',
+  'NEEDS_CLARIFICATION',
+  'BLOCKED',
+  'inject = []',
+  'subagents',
+  'spawn',
+  'verify_task',
+  'ToolDefinition',
+  'systemPrompt.section',
+  'createVerifierIsolation',
+  'deployment:persona-prefix',
+  'agent-message',
+  'VERIFIER_BLOCKED_TOOL_NAMES',
+  'VERIFIER_BLOCKED_MESSAGE_SOURCE_KINDS',
+  'VERIFIER_BLOCKED_SECTION_NAMES',
+  'VERIFIER_BLOCKED_CONTEXT_NAMES',
+  'evidence-unified.ts',
+  'buildVerificationSnapshot',
+  'computeEvidenceFingerprint',
+  'canReusePass',
+  'detectIrreversibleRequirement',
+  'fitRequirementText',
+  'selectVerificationTaskTurns',
+  'selectVerificationTaskEvents',
+  'summarizeVerificationScope',
+  'evidence-unified.test.ts',
+  'coordinator.test.ts',
+  'readTaskWorkspaceState',
+  'read/search/shell',
+  'run_code',
+  'previousFindings',
+  'truncated',
+  'complete: true',
+  'cua_run_code',
+  'timeline_pull',
+  'timeline_read',
+  'team_task_get',
+  'list_agents',
+  'wait_agent',
+  'timeline_tree',
+  'timeline_tasks',
+  'isError',
+  'tool/result',
+  'toolCallId',
+  'settled',
+  'VERIFY_TASK_SYSTEM_PROMPT',
+  'VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT',
+  'VERIFY_TASK_TOOL_DESCRIPTION',
+  'fortisloop-action-status',
+  'tool/ptc-dispatch-start',
+  'tool/ptc-dispatch',
+  'subCallId',
+  'ptcDispatchOrder',
+  'fortisloop-action-review.test.ts',
+  'isolation.test.ts',
+  'fortisloop-subagent-gate.test.ts',
+  'invalid-json',
+  'steer-failed',
+  'FortisLoop review metrics',
+  'FortisLoop main flow usage',
+  'fortisloop-review',
+  'pre-action',
+  'post-action',
+  'completion',
+  'EvidenceFingerprint',
+  'EvidencePassBaseline',
+  'ReviewCoordinator',
+  'ReviewFlight',
+  'scopeKey',
+  'not-started',
+  'evaluatePassiveGate',
+  'rootOf',
+  'listDescendants',
+  'subagent/start',
+  'subagent/end',
+  'subagent-settled',
+  'subagent/catalog',
+  'isCurrent',
+  'invalidateInFlight',
+  'childId',
+  'taskTurns',
+  'Status:',
+  'Attempt: n/8',
+  '12,000',
+]
+
+const CONTRIBUTING_LANGUAGE = {
+  'CONTRIBUTING.md': [
+    '当前宿主套件共 4 个文件',
+    '四张本地化 Mermaid 图',
+    '八张 PNG',
+    '五字段',
+    '可靠 `PASS` 复用',
+    '不自动 steer',
+    '仅主 Agent 可用',
+    '阶段与入口无关',
+    '同范围合流',
+    '共享验收服务与预算',
+    'goal/schedule/timeline 只读查询入口',
+  ],
+  'CONTRIBUTING.en.md': [
+    'current host suite has 4 files',
+    'four localized Mermaid diagrams',
+    'eight PNGs',
+    'five fields',
+    'reliable `PASS` reuse',
+    'no automatic steer',
+    'main-Agent-only',
+    'stage independent of entry',
+    'same-scope coalescing',
+    'shared verification service and budget',
+    'goal/schedule/timeline read-only query entry points',
+  ],
+}
+
+const USAGE_COMMON = [
+  CURRENT_VERSION,
+  CURRENT_TAG,
+  CURRENT_TARBALL,
+  `${CURRENT_TARBALL}.sha256`,
+  OFFICIAL_REPOSITORY_URL,
+  OFFICIAL_RELEASE_URL,
+  PREVIOUS_RELEASE_URL,
+  '2026-12-28',
+  '2026-12-27',
+  '2026-12-26',
+  'v0.1.0-beta.1',
+  'v0.1.0-beta.2',
+  'v0.1.0-beta.3',
+  'v0.1.0-beta.4',
+  'v0.1.0-beta.5',
+  'v0.1.0-beta.6',
+  DSH_RANGE,
+  NODE_RANGE,
+  '0.3.0-alpha.1',
+  '0.3.0-rc.1',
+  '0.3.0-rc.5',
+  '0.4.0-alpha.1',
+  '0.4.0-rc.1',
+  '0.2.x',
+  `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+  'enabled',
+  'timeoutMs',
+  'reviewing',
+  'passed',
+  'incomplete',
+  'unverified',
+  'needs-clarification',
+  'blocked',
+  'error',
+  'detail',
+  'code',
+  'activities',
+  'inject = []',
+  'subagents',
+  'spawn',
+  'verify_task',
+  'pre-action',
+  'post-action',
+  'completion',
+  'incremental',
+  'full',
+  'PTC',
+  'scope',
+  'irreversible',
+  'objectiveEvidence',
+  'workspaceChanges',
+  'artifacts',
+  'deliverable',
+  'priorClarifications',
+  'previousFindings',
+  'truncated',
+  'read/search/shell',
+  'run_code',
+  'PASS',
+  'INCOMPLETE',
+  'UNVERIFIED',
+  'NEEDS_CLARIFICATION',
+  'BLOCKED',
+  'isError',
+  'trigger',
+  'callId',
+  'subCallId',
+  `trigger: 'action'`,
+  'FortisLoop',
+  'FortisLoop review metrics',
+  'FortisLoop review cache summary',
+  'FortisLoop main flow usage',
+  'invalid-json',
+  'invalid-verdict',
+  'steer-failed',
+  'request-failed',
+  'truncated-output',
+  'exitCode',
+  'subagent-settled',
+  'agent-message',
+  'running',
+  'isCurrent()',
+  'GitHub Release',
+  'python -m pytest',
+  'gh api',
+]
+
+const USAGE_LANGUAGE = {
+  'docs/usage.md': [
+    'GitHub 预发布版',
+    '最多 8 次验收',
+    '7 条自动修复反馈',
+    '没有插件设置的超时或截止时间',
+    '暂缓',
+    '过期结果',
+    '空闲驻留',
+    '不消耗',
+    '结算通知',
+    '中间处理轮次',
+    '共享每轮 8 次验收',
+    '可靠 `PASS` 复用',
+    '同范围合流',
+    '指纹',
+    '不自动 steer',
+    '`steerCount`',
+    '`tools` 服务',
+    '不带 `code`',
+    '固定 `detail`',
+    '多 Agent 门控',
+    '稳定的结束边界触发**一次**整体验收',
+    '不会由每个子 Agent 各自触发，也不会重复验收',
+    '也不构成死锁',
+    '跨项目运行时隔离尚未实测',
+    '不是项目或文件访问沙箱',
+    '按需 skill',
+    '未知第三方工具',
+    '截断本身不会自动导致验收失败',
+  ],
+  'docs/usage.en.md': [
+    'GitHub prerelease',
+    'up to 8 reviews',
+    '7 automatic repair messages',
+    'no plugin-imposed timeout or deadline',
+    'deferred',
+    'stale result',
+    'Idle resident',
+    'consumes no',
+    'settlement',
+    'intermediate root handling turns',
+    'shares the 8-review limit per turn',
+    'reliable `PASS` reuse',
+    'same-scope coalescing',
+    'fingerprint',
+    'does not steer automatically',
+    '`steerCount`',
+    '`tools` service',
+    'without `code`',
+    'fixed `detail`',
+    'multi-Agent gate',
+    'only at the stable finish boundary',
+    'it does not trigger once per subagent and is not duplicated',
+    'or create a deadlock',
+    'cross-project runtime isolation has not been tested',
+    'not a project or file-access sandbox',
+    'What does `verify_task` do?',
+    'read/search/shell',
+    'run_code',
+    'unknown third-party tools',
+    'on-demand skills',
+    'Truncation does not itself fail a review',
+    'goal, schedule, and timeline query entry points',
+  ],
+}
+
+const ARCHITECTURE_COMMON = [
+  'MAX_REVIEWS_PER_TASK = 8',
+  'MAX_STEERS_PER_TASK = 7',
+  'VERIFIER_SYSTEM_PROMPT',
+  'REVIEW_SYSTEM_PROMPT',
+  'buildVerifierUserMessage',
+  'buildVerifierPrompt',
+  'buildEvidenceMessage',
+  'startActivation',
+  'subagent/catalog',
+  'temperature',
+  'maxTokens',
+  'fortisloop-review',
+  'timeoutMs',
+  'PASS',
+  'INCOMPLETE',
+  'UNVERIFIED',
+  'NEEDS_CLARIFICATION',
+  'BLOCKED',
+  'ERROR',
+  'summary',
+  'evidence',
+  'issues',
+  'clarifications',
+  'missing',
+  'incorrect',
+  'unverified',
+  'blocked',
+  'requirement',
+  'finding',
+  'suggestion',
+  'question',
+  'reason',
+  'options',
+  'recommendation',
+  'MAX_VERIFICATION_EVIDENCE_RECORDS = 96',
+  'MAX_VERIFICATION_EVIDENCE_CHARS = 48_000',
+  'MAX_VERIFICATION_WORKSPACE_CHANGES = 32',
+  '600',
+  '500',
+  '200',
+  'priorClarifications',
+  'previousFindings',
+  'truncated',
+  'EvidenceTruncation',
+  'unresolvedFindings',
+  'requirements',
+  'context',
+  'objectiveEvidence',
+  'workspaceChanges',
+  'artifacts',
+  'deliverable',
+  'testOutcome',
+  'exitCode',
+  'testCounts',
+  'errors',
+  'changes',
+  'ask_user_question',
+  'user-question-reply',
+  'sessionProjections',
+  'userQuestions',
+  'inject = []',
+  'subagents',
+  'spawn',
+  'verify_task',
+  'ToolDefinition',
+  'systemPrompt.section',
+  'VERIFY_TASK_TOOL_NAME',
+  'VERIFY_TASK_TOOL_DESCRIPTION',
+  'VERIFY_TASK_OUTPUT_SCHEMA',
+  'validateVerifyTaskArgs',
+  'turnForVerifyTaskCall',
+  'registerVerifyTaskTool',
+  'registerVerifyTaskPrompt',
+  'VERIFY_TASK_SYSTEM_PROMPT',
+  'VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT',
+  'fortisloop-verify-task',
+  'deployment:persona-prefix',
+  'agent-message',
+  'runtime-context',
+  'VERIFIER_BLOCKED_TOOL_NAMES',
+  'VERIFIER_BLOCKED_SECTION_NAMES',
+  'VERIFIER_BLOCKED_CONTEXT_NAMES',
+  'VERIFIER_BLOCKED_MESSAGE_SOURCE_KINDS',
+  'agent-instructions',
+  'skill-catalog',
+  'time-context',
+  'goal',
+  'todo-reminder',
+  'timeline-priority',
+  'plan-mode',
+  'harness:identity',
+  'deployment:persona-suffix',
+  'behavior:progress-updates',
+  'team:policy',
+  'timeline:planning',
+  'harness:source',
+  'app:web-surface',
+  'mcp-resource-servers',
+  'tool:write',
+  'timeline:state',
+  'timeline:maintenance',
+  'subagent:identity',
+  'tool:subagent:depth',
+  'tool:subagent_fork:depth',
+  'fortisloop-*',
+  'createVerifierIsolation',
+  'isError',
+  'fortisloop-action-status',
+  'tool/call',
+  'tool/result',
+  'tool/ptc-dispatch-start',
+  'tool/ptc-dispatch',
+  'toolCallId',
+  'subCallId',
+  'ptcDispatchOrder',
+  'settled',
+  'trigger',
+  'callId',
+  'FortisLoop review metrics',
+  'FortisLoop main flow usage',
+  'requests=unknown',
+  'latencyMs=unknown',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'uncachedInputTokens',
+  'outputTokens',
+  'attempt',
+  'unknown',
+  'conversation.chat.node',
+  'conversation.chat.turnTail',
+  'uiConversation',
+  'MAX_RETAINED_STATUSES_PER_SESSION = 32',
+  'MAX_STATUS_ACTIVITIES = 64',
+  'api/fortisloop.status?sessionId=<id>&turn=<n>',
+  '@deepseek-ai/dsh-client-ui-chat',
+  'dsh.client.inject',
+  'dsh.client.external',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  'IconThinkOutlineRegular',
+  'IconApiOutlineRegular',
+  '800 ms',
+  'hidden',
+  'visibility',
+  'activities',
+  "groupTree: 'turn'",
+  'data-fortisloop-status',
+  'fortisloop-status-1',
+  'fortisloop-status-8',
+  'MAX_REVIEW_SLOTS = 8',
+  'step/end',
+  'boundaries',
+  'data-fortisloop-slot',
+  'tailView',
+  'data-fortisloop-action',
+  'completionHistory',
+  'listDescendants',
+  'rootOf',
+  'subagent/start',
+  'subagent/end',
+  'subagent-settled',
+  'isCurrent',
+  'invalidateInFlight',
+  'childId',
+  'randomUUID',
+  'starting',
+  'settling',
+  'idle',
+  'nextStep',
+  'nextTurn',
+  'local: false',
+  'taskTurns',
+  'ReviewCoordinator',
+  'ReviewFlight',
+  'scopeKey',
+  'attachActiveWaiter',
+  'seal()',
+  'confirm(true)',
+  'initiator',
+  'ReviewResolution',
+  'canReusePass',
+  'not-started',
+  'requestReview',
+  'handleVerifyTask',
+  'handleTurnStopping',
+  'evaluatePassiveGate',
+  'verifyWithHost',
+  'VerificationStage',
+  'VerificationMode',
+  'ReviewScope',
+  'taskKey',
+  'requirementIds',
+  'boundarySeq',
+  'sinceSeq',
+  'focus',
+  'EvidenceFingerprint',
+  'requirementRevision',
+  'evidenceRevision',
+  'cacheable',
+  'blockers',
+  'EvidencePassBaseline',
+  'RecentPassEntry',
+  'WorkspaceState',
+  'IrreversibleState',
+  'VerificationSnapshotInput',
+  'EvidenceFileChange',
+  'RequirementRecord',
+  'collectRequirementHistory',
+  'buildEvidenceSnapshot',
+  'pre-action',
+  'post-action',
+  'completion',
+  'incremental',
+  'full',
+  'buildVerificationSnapshot',
+  'computeEvidenceFingerprint',
+  'detectIrreversibleRequirement',
+  'fitRequirementText',
+  'selectVerificationTaskTurns',
+  'selectVerificationTaskEvents',
+  'summarizeVerificationScope',
+  'evidence-unified.ts',
+  'allowSameWindow',
+  'readTaskWorkspaceState',
+  'MAX_TASK_WORKSPACE_PATHS = 64',
+  'MAX_TASK_WORKSPACE_BYTES = 8 MiB',
+  'MAX_TASK_WORKSPACE_READ_MS = 3_000',
+  'workspace-coverage-unknown',
+  'workspace-coverage-incomplete',
+  'read/search/shell',
+  'run_code',
+  'complete: true',
+  'get_goal',
+  'schedule_list',
+  'schedule_view',
+  'timeline_pull',
+  'timeline_read',
+  'team_task_list',
+  'team_task_get',
+  'list_agents',
+  'list_subagent_models',
+  'wait_agent',
+  'timeline_tree',
+  'timeline_tasks',
+  'cua_run_code',
+  'classifyStrict',
+  'python -m pytest',
+  'gh api',
+  'goal/schedule/timeline',
+]
+
+const ARCHITECTURE_LANGUAGE = {
+  'docs/architecture.md': [
+    '不声称完美语义改写',
+    '只实证于开发依赖固定的 DSH `0.3.0-rc.5`',
+    '不合并子 Agent 自己的工具与测试记录',
+    '中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次',
+    '门控不可用时不会阻止本次验收结果继续裁决',
+    '不设置验收超时或截止时间',
+    '请只处理上述未解决的需求',
+    '先验证现有实现',
+    '请用用户的语言一次问清尚未回答的关键问题',
+    '连续 `taskTurns`',
+    '验收返回后会重跑门控查询',
+    '截断本身不自动导致失败',
+    '不主动读取项目指导',
+    '绝不发布 `PASS`',
+  ],
+  'docs/architecture.en.md': [
+    'does not claim perfect semantic rewriting',
+    'Empirically verified only on DSH `0.3.0-rc.5`',
+    "does not merge the subagents' own tool or test records",
+    'an intermediate root handling turn with only settlement notices and no requirement entry still contributes its root tool, change, and test records',
+    'an unavailable gate does not block ruling on the returned verdict',
+    'the plugin imposes no verification timeout or deadline',
+    'Address only the unresolved requirements above',
+    'Verify the existing implementation first',
+    'Ask the user the unanswered key questions once',
+    'contiguous `taskTurns`',
+    'after verification returns, the gate query runs again',
+    'Truncation does not itself fail a review',
+    'does not proactively read project guidance',
+    'never publishing `PASS`',
+  ],
+}
+
+const DETAIL_COMMON = [
+  DSH_RANGE,
+  NODE_RANGE,
+  '^0.3.0-alpha.1 || 0.4.0-alpha.1',
+  '0.3.0-alpha.1',
+  '0.3.0-rc.1',
+  '0.3.0-rc.5',
+  '0.4.0-alpha.1',
+  '0.4.0-rc.1',
+  'v0.1.0-beta.6',
+  'verify_task',
+  'pre-action',
+  'post-action',
+  'completion',
+  'PASS',
+  'INCOMPLETE',
+  'UNVERIFIED',
+  'BLOCKED',
+  'FortisLoop',
+  'subagents',
+  'spawn',
+  'tools',
+  'enabled: false',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'GEMINI.md',
+  '.cursorrules',
+  'read/search/shell',
+  'run_code',
+]
+
+const DETAIL_LANGUAGE = {
+  'docs/DETAIL.md': [
+    '不是文件、只读或项目沙箱',
+    '跨项目运行时隔离未实测',
+    '不自动 steer',
+    '`FortisLoop` 状态行',
+    '不是任务完成',
+    '五字段',
+    '可靠 `PASS` 可以复用',
+    '同任务同范围',
+    '合流',
+    '验收服务',
+    '子 Agent 的结算结果',
+    '按需 skill',
+    '未知第三方工具',
+    'goal/schedule/timeline 只读查询入口',
+  ],
+  'docs/DETAIL.en.md': [
+    'not a file, read-only, or project sandbox',
+    'cross-project runtime isolation has not been tested',
+    'does not steer automatically',
+    '`FortisLoop` status row',
+    'not task completion',
+    'five-field',
+    'reliable `PASS` can be reused',
+    'coalesce',
+    'one verification service',
+    'subagent settlement results',
+    'on-demand skills',
+    'unknown third-party tools',
+    'goal/schedule/timeline read-only query entry points',
+  ],
 }
 
 /** Heading counts, top language switch, and synchronized facts for the doc pairs. */
@@ -884,336 +1873,43 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
       issue(issues, `${english} / ${chinese}: command and config blocks must match in both languages`)
     }
   }
+
   const enContributing = readText(root, 'CONTRIBUTING.en.md')
   const zhContributing = readText(root, 'CONTRIBUTING.md')
-  for (const token of [
-    'pnpm verify',
-    'pnpm release:verify',
-    'pnpm release:preview',
-    'pnpm release:publish',
-    'pnpm test:docs',
-    'pnpm docs:render',
-    'pnpm test:host',
-    'pnpm test:coverage',
-    'pnpm pack:check',
-    'pnpm test:release',
-    'PUPPETEER_EXECUTABLE_PATH',
-    '--require-tag',
-    '--out-dir',
-    '--verify-tag',
-    '--prerelease',
-    `DSH-FortisLoop ${CURRENT_TAG}`,
-    CURRENT_TAG,
-    CURRENT_TARBALL,
-    `${CURRENT_TARBALL}.sha256`,
-    '2026-12-27',
-    'v0.1.0-beta.1',
-    '2026-12-26',
-    'v0.1.0-beta.4',
-    'v0.1.0-beta.5',
-    PREVIOUS_RELEASE_URL,
-    OFFICIAL_RELEASE_URL,
-    'GitHub prerelease',
-    'dist/release',
-    '.tmp/release-preview',
-    'CHANGELOG.en.md',
-    '## [Unreleased]',
-    '## [X.Y.Z]',
-    '## English',
-    'dist/index.js',
-    'dist/core/**',
-    'conversation.chat.turnTail',
-    'conversation.chat.node',
-    'visibility',
-    'hidden',
-    'fortisloop-status-1',
-    'fortisloop-status-8',
-    'MAX_REVIEW_SLOTS = 8',
-    'step/end',
-    'boundaries',
-    "groupTree: 'turn'",
-    'data-fortisloop-slot',
-    'tailView',
-    'startActivation',
-    'timeoutMs',
-    'PASS',
-    'INCOMPLETE',
-    'UNVERIFIED',
-    'NEEDS_CLARIFICATION',
-    'BLOCKED',
-    'inject = []',
-    'subagents',
-    'spawn',
-    'invalid-json',
-    'steer-failed',
-    'FortisLoop review metrics',
-    'FortisLoop main flow usage',
-    'fortisloop-review',
-    '14/14',
-    'fortisloop-subagent-gate.test.ts',
-  ]) {
-    if (!enContributing.includes(token))
-      issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
-    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of ['## 简体中文', '五字段', '需要澄清', '独立验收未完成']) {
-    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of ['当前宿主套件共 14 项测试', '14 项测试', '2 个文件'])
-    if (!zhContributing.includes(token)) issue(issues, `CONTRIBUTING.md is missing ${JSON.stringify(token)}`)
-  for (const token of ['current host suite has 14 tests', '14 tests', '2 files'])
-    if (!enContributing.includes(token))
-      issue(issues, `CONTRIBUTING.en.md is missing ${JSON.stringify(token)}`)
+  requireTokens(issues, 'CONTRIBUTING.en.md', enContributing, CONTRIBUTING_COMMON)
+  requireTokens(issues, 'CONTRIBUTING.md', zhContributing, CONTRIBUTING_COMMON)
+  requireTokens(issues, 'CONTRIBUTING.en.md', enContributing, CONTRIBUTING_LANGUAGE['CONTRIBUTING.en.md'])
+  requireTokens(issues, 'CONTRIBUTING.md', zhContributing, CONTRIBUTING_LANGUAGE['CONTRIBUTING.md'])
   for (const stale of ['`files` includes `dist`', '`files` 包含 `dist`']) {
     if (enContributing.includes(stale) || zhContributing.includes(stale)) {
       issue(issues, `CONTRIBUTING pair still says the whole dist directory is shipped: ${stale}`)
     }
   }
+
   const enUsage = readText(root, 'docs/usage.en.md')
   const zhUsage = readText(root, 'docs/usage.md')
-  for (const token of [
-    'enabled',
-    'timeoutMs',
-    CURRENT_VERSION,
-    CURRENT_TAG,
-    '2026-12-27',
-    `DSH-FortisLoop ${CURRENT_VERSION}`,
-    CURRENT_TARBALL,
-    `${CURRENT_TARBALL}.sha256`,
-    `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
-    '0.1.0-beta.1',
-    'v0.1.0-beta.1',
-    PREVIOUS_RELEASE_URL,
-    '2026-12-26',
-    OFFICIAL_REPOSITORY_URL,
-    OFFICIAL_RELEASE_URL,
-    '^0.3.0-alpha.1 || 0.4.0-alpha.1',
-    '0.3.0-alpha.1',
-    '0.3.0-rc.1',
-    '0.3.0-rc.5',
-    '0.4.0-alpha.1',
-    'reviewing',
-    'passed',
-    'incomplete',
-    'unverified',
-    'needs-clarification',
-    'blocked',
-    'error',
-    'detail',
-    'code',
-    'activities',
-    'inject = []',
-    'subagents',
-    'spawn',
-    'FortisLoop review metrics',
-    'FortisLoop main flow usage',
-    'invalid-json',
-    'invalid-verdict',
-    'steer-failed',
-    'testOutcome',
-    'priorClarifications',
-    'FortisLoop',
-    '14/14',
-    'subagent-settled',
-    'agent-message',
-    'running',
-  ]) {
-    if (!enUsage.includes(token)) issue(issues, `docs/usage.en.md is missing ${JSON.stringify(token)}`)
-    if (!zhUsage.includes(token)) issue(issues, `docs/usage.md is missing ${JSON.stringify(token)}`)
-  }
-  if (!enUsage.includes('GitHub prerelease')) issue(issues, 'docs/usage.en.md is missing "GitHub prerelease"')
-  if (!zhUsage.includes('GitHub 预发布版')) issue(issues, 'docs/usage.md is missing "GitHub 预发布版"')
-  for (const token of ['暂缓', '过期结果', '空闲驻留', '不消耗', '结算通知', '中间处理轮次'])
-    if (!zhUsage.includes(token))
-      issue(issues, `docs/usage.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
-  for (const token of [
-    'defers',
-    'stale result',
-    'Idle resident',
-    'consumes no',
-    'settlement',
-    'intermediate handling turns',
-  ])
-    if (!enUsage.includes(token))
-      issue(issues, `docs/usage.en.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
+  requireTokens(issues, 'docs/usage.en.md', enUsage, USAGE_COMMON)
+  requireTokens(issues, 'docs/usage.md', zhUsage, USAGE_COMMON)
+  requireTokens(issues, 'docs/usage.en.md', enUsage, USAGE_LANGUAGE['docs/usage.en.md'])
+  requireTokens(issues, 'docs/usage.md', zhUsage, USAGE_LANGUAGE['docs/usage.md'])
   const enArchitecture = readText(root, 'docs/architecture.en.md')
   const zhArchitecture = readText(root, 'docs/architecture.md')
-  for (const token of [
-    'MAX_REVIEWS_PER_TASK = 8',
-    'MAX_STEERS_PER_TASK = 7',
-    'VERIFIER_SYSTEM_PROMPT',
-    'buildVerifierUserMessage',
-    'startActivation',
-    'subagent/catalog',
-    'temperature',
-    'fortisloop-review',
-    'timeoutMs',
-    'PASS',
-    'INCOMPLETE',
-    'UNVERIFIED',
-    'NEEDS_CLARIFICATION',
-    'BLOCKED',
-    'ERROR',
-    'summary',
-    'evidence',
-    'issues',
-    'clarifications',
-    'missing',
-    'incorrect',
-    'unverified',
-    'blocked',
-    'requirement',
-    'finding',
-    'suggestion',
-    'question',
-    'reason',
-    'options',
-    'recommendation',
-    '32,000',
-    '600',
-    '500',
-    '200',
-    'priorClarifications',
-    'requirements',
-    'context',
-    'objectiveEvidence',
-    'deliverable',
-    'testOutcome',
-    'ask_user_question',
-    'user-question-reply',
-    'sessionProjections',
-    'userQuestions',
-    'inject = []',
-    'subagents',
-    'spawn',
-    'FortisLoop review metrics',
-    'FortisLoop main flow usage',
-    'requests=unknown',
-    'latencyMs=unknown',
-    'cacheReadTokens',
-    'cacheWriteTokens',
-    'uncachedInputTokens',
-    'outputTokens',
-    'attempt',
-    'unknown',
-    'conversation.chat.node',
-    'conversation.chat.turnTail',
-    'uiConversation',
-    'MAX_RETAINED_STATUSES_PER_SESSION = 32',
-    'MAX_STATUS_ACTIVITIES = 64',
-    'api/fortisloop.status?sessionId=<id>&turn=<n>',
-    '@deepseek-ai/dsh-client-ui-chat',
-    'dsh.client.inject',
-    'dsh.client.external',
-    '@deepseek-ai/dsh-client-ui-primitives/client',
-    'IconThinkOutlineRegular',
-    'IconApiOutlineRegular',
-    '800 ms',
-    'hidden',
-    'visibility',
-    'activities',
-    "groupTree: 'turn'",
-    'data-fortisloop-status',
-    'fortisloop-status-1',
-    'fortisloop-status-8',
-    'MAX_REVIEW_SLOTS = 8',
-    'step/end',
-    'boundaries',
-    'data-fortisloop-slot',
-    'tailView',
-    'listDescendants',
-    'rootOf',
-    'subagent/start',
-    'subagent/end',
-    'subagent-settled',
-    'agent-message',
-    'isCurrent',
-    'invalidateInFlight',
-    'childId',
-    'randomUUID',
-    'starting',
-    'settling',
-    'idle',
-    'nextStep',
-    'nextTurn',
-    'local: false',
-    '14/14',
-    'fortisloop-subagent-gate.test.ts',
-    'taskTurns',
-  ]) {
-    if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
-    if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of [
-    'data-boundaries',
-    'needs-clarification',
-    'error',
-    'invalid-verdict',
-    'truncated-output',
-  ]) {
-    if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
-    if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of [
-    'does not claim perfect semantic requirement rewriting',
-    'FortisLoop review metrics',
-    'FortisLoop main flow usage',
-  ]) {
-    if (!enArchitecture.includes(token))
-      issue(issues, `docs/architecture.en.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of [
-    '不声称做到了完美的语义需求改写',
-    'FortisLoop review metrics',
-    'FortisLoop main flow usage',
-  ]) {
-    if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing ${JSON.stringify(token)}`)
-  }
-  for (const token of [
-    '多 Agent 协作下的被动验收触发',
-    '根 Agent',
-    '空闲驻留',
-    '回退既有停止验收行为',
-    '等待用户回答的本地子 Agent',
-    '仅含 `subagent-settled`/`agent-message` 通知',
-    '连续 `taskTurns`',
-    '中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次',
-    '只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增',
-    '验收返回后会重跑门控查询',
-    '验收返回后的 `isCurrent()` 复核都适用这一回退',
-    '门控不可用时不会阻止本次验收结果继续裁决',
-    '普通路径下，选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围',
-    '仅含子 Agent 结算/消息（`subagent-settled`/`agent-message`）的续跑快照则取所选 requirement chain 最早锚点轮次到当前轮的连续区间（`taskTurns`）',
-    '以纳入中间结算处理轮次的根工具、修改与测试证据，但不引入更早任务',
-  ])
-    if (!zhArchitecture.includes(token))
-      issue(issues, `docs/architecture.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`)
-  for (const token of [
-    'Passive verification gating in multi-Agent collaboration',
-    'root Agent',
-    'idle resident',
-    'falls back to the existing stop-time verification behavior',
-    'local subagent waiting for a user answer',
-    'A settlement-continuation turn containing only `subagent-settled`/`agent-message` notices and no human input',
-    'contiguous `taskTurns`',
-    'an intermediate root handling turn with only settlement notices and no requirement entry still contributes its root tool, change, and test records',
-    "`isCurrent()` is async, re-runs the gate query after verification returns, and tolerates only the `subagent/catalog` addition for this review's reserved verifier `childId`",
-    'to the `isCurrent()` recheck after verification returns',
-    'when the gate is unavailable during the recheck, it does not block the verdict from being ruled on',
-    'On the ordinary path, the turns represented by the selected entries plus the current turn define where to look for tools and deliverable text',
-    "the lookup uses the contiguous range (`taskTurns`) from the selected requirement chain's earliest anchored turn through the current turn",
-    'root tool, change, and test evidence from intermediate settlement-handling turns is included without bringing in earlier tasks',
-  ])
-    if (!enArchitecture.includes(token))
-      issue(
-        issues,
-        `docs/architecture.en.md is missing the beta.6 passive-gate fact ${JSON.stringify(token)}`,
-      )
+  requireTokens(issues, 'docs/architecture.en.md', enArchitecture, ARCHITECTURE_COMMON)
+  requireTokens(issues, 'docs/architecture.md', zhArchitecture, ARCHITECTURE_COMMON)
+  requireTokens(
+    issues,
+    'docs/architecture.en.md',
+    enArchitecture,
+    ARCHITECTURE_LANGUAGE['docs/architecture.en.md'],
+  )
+  requireTokens(issues, 'docs/architecture.md', zhArchitecture, ARCHITECTURE_LANGUAGE['docs/architecture.md'])
+
+  const enDetail = readText(root, 'docs/DETAIL.en.md')
+  const zhDetail = readText(root, 'docs/DETAIL.md')
+  requireTokens(issues, 'docs/DETAIL.en.md', enDetail, DETAIL_COMMON)
+  requireTokens(issues, 'docs/DETAIL.md', zhDetail, DETAIL_COMMON)
+  requireTokens(issues, 'docs/DETAIL.en.md', enDetail, DETAIL_LANGUAGE['docs/DETAIL.en.md'])
+  requireTokens(issues, 'docs/DETAIL.md', zhDetail, DETAIL_LANGUAGE['docs/DETAIL.md'])
   return issues
 }
 
@@ -1291,19 +1987,17 @@ export function validateMetadataAndAssets(root) {
     if (text.length < 200 || text.length > 10_000)
       issue(issues, `${detail} must stay a concise plugin detail page`)
     if (/!\[|<img\b/.test(text)) issue(issues, `${detail} must be text-only (no feature image is packaged)`)
-    if (!text.includes('^0.3.0-alpha.1 || 0.4.0-alpha.1') || !text.includes('0.3.0-alpha.1')) {
-      issue(issues, `${detail} must state the supported DSH range and minimum 0.3.0-alpha.1`)
+    if (!text.includes(DSH_RANGE) || !text.includes('0.3.0-alpha.1')) {
+      issue(issues, `${detail} must state the forward-compatible DSH range and minimum 0.3.0-alpha.1`)
     }
   }
   if (exists(root, 'package.json')) {
     const pkg = JSON.parse(readText(root, 'package.json'))
     if (pkg.name !== 'dsh-fortisloop') issue(issues, 'package.json name must be dsh-fortisloop')
     if (pkg.version !== CURRENT_VERSION)
-      issue(issues, `package.json version should be the published prerelease ${CURRENT_VERSION}`)
-    if (pkg.engines?.node !== '^24.22.3 || >=26.13.1')
-      issue(issues, 'package.json engines.node must be ^24.22.3 || >=26.13.1')
-    if (pkg.engines?.dsh !== '^0.3.0-alpha.1 || 0.4.0-alpha.1')
-      issue(issues, 'package.json engines.dsh must be ^0.3.0-alpha.1 || 0.4.0-alpha.1')
+      issue(issues, `package.json version must be the current release ${CURRENT_VERSION}`)
+    if (pkg.engines?.node !== NODE_RANGE) issue(issues, `package.json engines.node must be ${NODE_RANGE}`)
+    if (pkg.engines?.dsh !== DSH_RANGE) issue(issues, `package.json engines.dsh must be ${DSH_RANGE}`)
     if (pkg.packageManager !== 'pnpm@11.28.5')
       issue(issues, 'package.json packageManager must be pnpm@11.28.5')
     if (pkg.license !== 'MIT') issue(issues, 'package.json license must be MIT')
@@ -1371,6 +2065,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleVerifierWording(root))
   issues.push(...validateStaleActivityWording(root))
   issues.push(...validateStaleReleaseWording(root))
+  issues.push(...validateStaleVerifyTaskWording(root))
   issues.push(...validateEnglishDocsHaveNoHan(root))
   return issues
 }

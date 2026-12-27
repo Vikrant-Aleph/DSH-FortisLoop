@@ -9,23 +9,23 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import Schema from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type {} from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import Schema from '@deepseek-ai/schemastery'
 
 import { createActivityCollector } from './core/activity.js'
-import { resolveConfig, type ResolvedConfig } from './core/config.js'
+import { type ResolvedConfig, resolveConfig } from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
-import { isMainAgentHeader, isSubagentMessageSourceKind } from './core/evidence.js'
+import { isAnswerTask, isMainAgentHeader, isSubagentMessageSourceKind } from './core/evidence.js'
+import { selectVerificationTaskEvents } from './core/evidence-unified.js'
 import {
   formatCacheHitRate,
   hitRateOf,
@@ -33,8 +33,12 @@ import {
   totalInputTokensOf,
   type UsageSummary,
 } from './core/metrics.js'
-import { ACTION_REVIEW_SYSTEM_PROMPT, buildVerifierPrompt } from './core/prompt.js'
-import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
+import { createVerifierIsolation, type VerifierIsolation } from './core/isolation.js'
+import {
+  VERIFY_TASK_SYSTEM_PROMPT,
+  VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT,
+  buildVerifierUserMessage,
+} from './core/prompt.js'
 import type {
   ActivityReporter,
   ArtifactReader,
@@ -44,8 +48,12 @@ import type {
   LogEntry,
   PublicStatus,
   ReviewMetrics,
+  VerificationResult,
+  WorkspaceState,
   VerifyResult,
 } from './core/types.js'
+import { redactSecrets } from './core/redact.js'
+import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
 
 /** Loader row name and diagnostics label. */
 export const name = 'fortisloop'
@@ -58,6 +66,18 @@ const STEER_SOURCE_KIND = 'fortisloop-review'
 const STATUS_ROUTE_PATH = '/api/fortisloop.status'
 /** Never load an unbounded file into the plugin process; the artifact builder bounds it again. */
 const MAX_ARTIFACT_READ_BYTES = 131_072
+/** Name of the one main-Agent-only, statically parameterless verification tool. */
+export const VERIFY_TASK_TOOL_NAME = 'verify_task'
+
+/**
+ * A task-scoped workspace observation only reads the explicit files the task
+ * actually referenced. It never walks the repository and never truncates a
+ * file into a cache key. Unknown coverage fails closed to `reliable: false`.
+ */
+const MAX_TASK_WORKSPACE_PATHS = 64
+const MAX_TASK_WORKSPACE_BYTES = 8 * 1024 * 1024
+const MAX_TASK_WORKSPACE_READ_MS = 3_000
+const TASK_WORKSPACE_FINGERPRINT_DOMAIN = 'fortisloop-task-workspace-v1'
 
 export interface Config {
   /** Defaults to true. False skips verification and feedback. */
@@ -117,6 +137,8 @@ function optionalService<T>(ctx: Context, name: string): T | undefined {
 
 function formatLogEntry(entry: LogEntry): string {
   const parts = [`FortisLoop`, `turn=${entry.turn}`, `state=${entry.state}`]
+  if (entry.trigger !== undefined) parts.push(`trigger=${entry.trigger}`)
+  if (entry.callId !== undefined) parts.push(`callId=${entry.callId}`)
   if (entry.code !== undefined) parts.push(`code=${entry.code}`)
   if (entry.detail !== undefined) parts.push(`detail=${JSON.stringify(entry.detail)}`)
   parts.push(`session=${entry.sessionId}`)
@@ -346,6 +368,277 @@ function makeArtifactReader(agent: Agent): ArtifactReader | undefined {
       return undefined
     }
   }
+}
+
+/** The canonical session cwd used both for artifact reads and cache isolation. */
+export function projectRootOf(agent: Agent): string | undefined {
+  const cwd = agent.session.header.cwd
+  if (typeof cwd !== 'string' || cwd.length === 0) return undefined
+  try {
+    return fs.realpathSync(cwd)
+  } catch {
+    return undefined
+  }
+}
+
+export interface WorkspaceReadOptions {
+  readonly signal?: AbortSignal | undefined
+  /** False when the session boundary moved (or became unreadable) during the observation. */
+  readonly isCurrent?: (() => boolean) | undefined
+  readonly maxPaths?: number | undefined
+  readonly maxBytes?: number | undefined
+  readonly maxMs?: number | undefined
+}
+
+class WorkspaceObservationFailure extends Error {}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/** Tools that provably do not read, write or execute anything in the workspace. */
+const NON_WORKSPACE_TOOL_NAMES: ReadonlySet<string> = new Set(['verify_task', 'ask_user_question'])
+
+interface WorkspaceFacts {
+  readonly paths: Set<string>
+  unknownTool: string | undefined
+  executionTool: boolean
+  answerTask: boolean
+}
+
+function recordArgument(args: unknown): Record<string, unknown> | undefined {
+  if (typeof args === 'string') {
+    try {
+      return asRecord(JSON.parse(args))
+    } catch {
+      return undefined
+    }
+  }
+  return asRecord(args)
+}
+
+/** Explicit paths a known file tool references, or `unknown` when it cannot be determined. */
+function filePathsOfCall(name: string, rawArgs: unknown): { paths: string[]; unknown: boolean } {
+  const args = recordArgument(rawArgs)
+  if (args === undefined) return { paths: [], unknown: true }
+  if (name === 'read' || name === 'write' || name === 'edit' || name === 'read_image') {
+    const requested = args['file_path'] ?? args['path']
+    return typeof requested === 'string' && requested.trim().length > 0
+      ? { paths: [requested.trim()], unknown: false }
+      : { paths: [], unknown: true }
+  }
+  if (name === 'str_replace_editor') {
+    const requested = args['path']
+    return typeof requested === 'string' && requested.trim().length > 0
+      ? { paths: [requested.trim()], unknown: false }
+      : { paths: [], unknown: true }
+  }
+  if (name === 'apply_patch') {
+    const input = args['input']
+    if (typeof input !== 'string') return { paths: [], unknown: true }
+    const paths: string[] = []
+    const header = /^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$/gm
+    for (const match of input.matchAll(header)) {
+      const requested = match[1]
+      if (requested !== undefined && requested.length > 0) paths.push(requested)
+    }
+    return paths.length > 0 ? { paths, unknown: false } : { paths: [], unknown: true }
+  }
+  return { paths: [], unknown: true }
+}
+
+/**
+ * Collect the current task's explicit file references from real tool calls.
+ * Shells, searches, MCP and any unknown tool have unknowable filesystem
+ * coverage and therefore fail closed without triggering any file I/O.
+ */
+function collectTaskWorkspaceFacts(events: readonly EventLike[], turn: number): WorkspaceFacts | undefined {
+  // The evidence builder owns task-boundary selection and already removes
+  // verification-control events, so earlier unrelated tasks are never read.
+  const task = selectVerificationTaskEvents(events, turn)
+  if (task === null) return undefined
+  const answerTask = isAnswerTask(task.requirements.map((requirement) => requirement.text))
+  const facts: WorkspaceFacts = {
+    paths: new Set<string>(),
+    unknownTool: undefined,
+    executionTool: false,
+    answerTask,
+  }
+  const observe = (name: string, rawArgs: unknown): void => {
+    // The PTC wrapper has no file effect of its own; its sub-calls are
+    // observed separately. It is still an execution tool, so an otherwise
+    // empty workspace is not treated as a pure-text answer when it ran.
+    if (name === 'run_code') {
+      facts.executionTool = true
+      return
+    }
+    if (NON_WORKSPACE_TOOL_NAMES.has(name)) return
+    facts.executionTool = true
+    const found = filePathsOfCall(name, rawArgs)
+    if (found.unknown) {
+      facts.unknownTool ??= name
+      return
+    }
+    for (const requested of found.paths) facts.paths.add(requested)
+  }
+  for (const event of task.events) {
+    const data = asRecord(event.data)
+    if (event.type === 'tool/call') {
+      const name = data?.['name']
+      if (typeof name === 'string') observe(name, data?.['arguments'])
+      continue
+    }
+    if (event.type === 'tool/ptc-dispatch-start') {
+      const name = data?.['name']
+      if (typeof name === 'string') observe(name, data?.['arguments'])
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const message = asRecord(data?.['message'])
+      if (!Array.isArray(message?.['content'])) continue
+      for (const block of message['content']) {
+        const record = asRecord(block)
+        if (record?.['type'] === 'tool-call' && typeof record['name'] === 'string') {
+          observe(record['name'], record['arguments'])
+        }
+      }
+    }
+  }
+  return facts
+}
+
+/**
+ * Read a small, task-scoped content fingerprint over only the explicit files
+ * the current task referenced. Files are read completely and stably; a missing
+ * explicit path is encoded as absent. Unknown filesystem coverage (shells,
+ * searches, unknown tools, directories, escaping symlinks, limits, concurrent
+ * edits, abort or non-current session) yields `reliable: false`. An empty
+ * reliable set is allowed only for an answer task with no execution tools.
+ */
+export async function readTaskWorkspaceState(
+  events: readonly EventLike[],
+  turn: number,
+  root: string | undefined,
+  options: WorkspaceReadOptions = {},
+): Promise<WorkspaceState> {
+  if (typeof root !== 'string' || root.length === 0) {
+    return { reliable: false, reason: 'workspace-root-missing' }
+  }
+  if (options.signal?.aborted === true) {
+    return { reliable: false, reason: 'workspace-read-aborted' }
+  }
+  const maxPaths = options.maxPaths ?? MAX_TASK_WORKSPACE_PATHS
+  const maxBytes = options.maxBytes ?? MAX_TASK_WORKSPACE_BYTES
+  const deadline = Date.now() + (options.maxMs ?? MAX_TASK_WORKSPACE_READ_MS)
+  const facts = collectTaskWorkspaceFacts(events, turn)
+  if (facts === undefined) {
+    return { reliable: false, reason: 'workspace-task-scope-unavailable' }
+  }
+  if (facts.unknownTool !== undefined) {
+    return { reliable: false, reason: 'workspace-coverage-unknown' }
+  }
+  if (facts.paths.size > maxPaths) {
+    return { reliable: false, reason: 'workspace-path-limit' }
+  }
+  let realRoot: string
+  try {
+    realRoot = await fs.promises.realpath(root)
+    const stat = await fs.promises.stat(realRoot)
+    if (!stat.isDirectory()) return { reliable: false, reason: 'workspace-root-unreadable' }
+  } catch {
+    return { reliable: false, reason: 'workspace-root-unreadable' }
+  }
+  const hash = createHash('sha256')
+  hash.update(TASK_WORKSPACE_FINGERPRINT_DOMAIN)
+  hash.update('\u0000')
+  if (facts.paths.size === 0) {
+    if (!facts.answerTask || facts.executionTool) {
+      return { reliable: false, reason: 'workspace-coverage-incomplete' }
+    }
+    if (options.isCurrent !== undefined && !options.isCurrent()) {
+      return { root: realRoot, reliable: false, reason: 'workspace-session-changed' }
+    }
+    return { root: realRoot, reliable: true, fingerprint: `sha256:${hash.digest('hex')}` }
+  }
+  let totalBytes = 0
+  const check = (): void => {
+    if (options.signal?.aborted === true) throw new WorkspaceObservationFailure('workspace-read-aborted')
+    if (Date.now() > deadline) throw new WorkspaceObservationFailure('workspace-read-timeout')
+    if (options.isCurrent !== undefined && !options.isCurrent()) {
+      throw new WorkspaceObservationFailure('workspace-session-changed')
+    }
+  }
+  const readOne = async (requestedPath: string): Promise<void> => {
+    check()
+    if (requestedPath.includes('\0')) throw new WorkspaceObservationFailure('workspace-path-invalid')
+    const candidate = path.resolve(realRoot, requestedPath)
+    const relative = path.relative(realRoot, candidate)
+    if (relative.length === 0 || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new WorkspaceObservationFailure('workspace-path-outside-root')
+    }
+    const relativePath = relative.split(path.sep).join('/')
+    hash.update('P\u0000')
+    hash.update(relativePath)
+    hash.update('\u0000')
+    let entry: fs.Stats
+    try {
+      entry = await fs.promises.lstat(candidate)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') {
+        hash.update('M\u0000')
+        return
+      }
+      throw new WorkspaceObservationFailure('workspace-entry-unreadable')
+    }
+    if (entry.isDirectory()) throw new WorkspaceObservationFailure('workspace-path-directory')
+    let realPath: string
+    try {
+      realPath = await fs.promises.realpath(candidate)
+    } catch {
+      throw new WorkspaceObservationFailure('workspace-entry-unreadable')
+    }
+    if (realPath !== realRoot && !realPath.startsWith(realRoot + path.sep)) {
+      throw new WorkspaceObservationFailure('workspace-path-outside-root')
+    }
+    let content: Buffer
+    try {
+      const before = await fs.promises.stat(realPath)
+      if (!before.isFile()) throw new WorkspaceObservationFailure('workspace-entry-unsupported')
+      if (before.size > maxBytes - totalBytes) throw new WorkspaceObservationFailure('workspace-byte-limit')
+      content = await fs.promises.readFile(realPath)
+      const after = await fs.promises.stat(realPath)
+      if (
+        !after.isFile() ||
+        after.size !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        content.length !== before.size
+      ) {
+        throw new WorkspaceObservationFailure('workspace-changed-while-reading')
+      }
+    } catch (error) {
+      if (error instanceof WorkspaceObservationFailure) throw error
+      throw new WorkspaceObservationFailure('workspace-file-unreadable')
+    }
+    totalBytes += content.length
+    hash.update('F\u0000')
+    hash.update(String(content.length))
+    hash.update('\u0000')
+    hash.update(content)
+    hash.update('\u0000')
+  }
+  try {
+    for (const requested of [...facts.paths].sort(compareCodeUnits)) {
+      await readOne(requested)
+    }
+    check()
+  } catch (error) {
+    if (error instanceof WorkspaceObservationFailure) {
+      return { root: realRoot, reliable: false, reason: error.message }
+    }
+    return { root: realRoot, reliable: false, reason: 'workspace-read-failed' }
+  }
+  return { root: realRoot, reliable: true, fingerprint: `sha256:${hash.digest('hex')}` }
 }
 
 /** Structural view of a local Agent needed by the passive verification gate. */
@@ -587,6 +880,7 @@ interface SubagentServiceLike {
 
 interface AgentsServiceLike {
   get?: (id: string) => Agent | undefined
+  list?: () => Agent[]
 }
 
 /** Maximum graceful wait for a cancelled or disposed verifier subagent to clean up. */
@@ -732,6 +1026,7 @@ async function verifyWithHost(
   report: ActivityReporter,
   onMetrics: (metrics: ReviewMetrics) => void,
   reservedChildId: string,
+  isolation?: VerifierIsolation,
 ): Promise<VerifyResult> {
   if (signal.aborted) return { kind: 'cancelled' }
   const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
@@ -742,6 +1037,13 @@ async function verifyWithHost(
     subagents.getProvider('spawn') === undefined
   ) {
     return { kind: 'error', code: 'request-failed' }
+  }
+  // The id is reserved by the caller before startActivation; tracking it now
+  // lets the dedicated helper isolate the child's very first assembled prompt.
+  let isolationTracked = false
+  if (isolation !== undefined) {
+    isolation.track(reservedChildId)
+    isolationTracked = true
   }
 
   const startedAt = Date.now()
@@ -779,7 +1081,9 @@ async function verifyWithHost(
         parent: agent,
         signal: internal.signal,
         delivery: 'caller',
-        prompt: [{ type: 'text', text: buildVerifierPrompt(snapshot) }],
+        // The verifier system prompt is injected only in the reserved child's
+        // scope by the isolation helper; this message is untrusted input data.
+        prompt: [{ type: 'text', text: buildVerifierUserMessage(snapshot) }],
       })
       .then(
         (value) => ({ kind: 'activation' as const, value }),
@@ -896,7 +1200,225 @@ async function verifyWithHost(
       }
     }
     if (activation !== undefined) await disposeSubagentQuietly(activation)
+    if (isolationTracked) {
+      isolationTracked = false
+      isolation?.untrack(reservedChildId)
+    }
   }
+}
+
+const VERIFICATION_ISSUE_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    type: { type: 'string', enum: ['missing', 'incorrect', 'unverified', 'blocked'] },
+    requirement: { type: 'string' },
+    finding: { type: 'string' },
+    suggestion: { type: 'string' },
+  },
+  required: ['type', 'requirement', 'finding', 'suggestion'],
+  additionalProperties: false,
+}
+
+const VERIFICATION_CLARIFICATION_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    question: { type: 'string' },
+    reason: { type: 'string' },
+    options: { type: 'array', items: { type: 'string' } },
+    recommendation: { type: 'string' },
+  },
+  required: ['question', 'reason', 'options'],
+  additionalProperties: false,
+}
+
+/**
+ * The shortest structured result: exactly the verifier's five-field verdict
+ * object. No protocol wrapper, action or pending-action fields are added.
+ */
+export const VERIFY_TASK_OUTPUT_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    verdict: {
+      type: 'string',
+      enum: ['PASS', 'INCOMPLETE', 'UNVERIFIED', 'NEEDS_CLARIFICATION', 'BLOCKED'],
+    },
+    summary: { type: 'string' },
+    evidence: { type: 'array', items: { type: 'string' } },
+    issues: { type: 'array', items: VERIFICATION_ISSUE_SCHEMA },
+    clarifications: { type: 'array', items: VERIFICATION_CLARIFICATION_SCHEMA },
+  },
+  required: ['verdict', 'summary', 'evidence', 'issues', 'clarifications'],
+  additionalProperties: false,
+}
+
+/** Static empty-parameter schema: the tool takes no model arguments. */
+const VERIFY_TASK_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  properties: {},
+  additionalProperties: false,
+}
+
+/**
+ * Full usage guidance for the main Agent. The short system-prompt constraints
+ * stay separate and deliberately do not repeat this text.
+ */
+export const VERIFY_TASK_TOOL_DESCRIPTION =
+  "Independently verify the current work against the user's requirements. Prefer calling this tool before irreversible or externally visible actions, such as publishing releases, pushing version tags, deploying to production, or performing destructive operations. Wait for the verification result before proceeding. Call this tool directly yourself: it runs a fresh independent FortisLoop verifier Agent with the inherited tools and run permissions, records FortisLoop status and logs, uses the turn's shared verification budget, and returns one JSON object with exactly the five fields (verdict, summary, evidence, issues, clarifications) for the current work and verification stage. It does not execute the action. Read the result before acting: only a successful JSON result whose verdict is PASS covers the verified scope within the user's original authorization. PASS is not task completion and approves no other action, candidate or wider scope. INCOMPLETE, UNVERIFIED, NEEDS_CLARIFICATION, BLOCKED, a tool error, cancellation, unavailability, a plain subagent opinion, self-review or silence are not approval; do not proceed with the irreversible action after any of them. Only the main root Agent may call this tool."
+
+/**
+ * Strict argument validation for the raw tool definition. The tool is static
+ * and parameterless, so an omitted argument list is accepted but any supplied
+ * field is rejected; malformed arguments must never be read as approval.
+ */
+export function validateVerifyTaskArgs(rawArgs: unknown): Record<string, never> {
+  if (rawArgs === undefined) return {}
+  const record = asRecord(rawArgs)
+  if (record === undefined) throw new Error('verify_task takes no arguments')
+  const keys = Object.keys(record)
+  if (keys.length > 0) {
+    throw new Error(`verify_task received an unexpected argument: ${keys[0]}`)
+  }
+  return {}
+}
+
+function validTurnOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * Find the turn of this exact tool call in the main-Agent Session log.
+ *
+ * Native calls commit `tool/call` before execution. PTC sub-calls have no
+ * `tool/call`; their `tool/ptc-dispatch-start` carries `subCallId` (the
+ * execution's `callId`) and the parent/root `run_code` call id. The enclosing
+ * `run_code` call holds the turn; a preceding `turn/start` is the conservative
+ * fallback when the enclosing call is not a native entry.
+ */
+export function turnForVerifyTaskCall(events: readonly EventLike[], callId: string): number | undefined {
+  let nativeTurn: number | undefined
+  let ptcTurn: number | undefined
+  let ptcFallback: number | undefined
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]
+    if (event === undefined) continue
+    const data = asRecord(event.data)
+    if (event.type === 'tool/call' && data?.['name'] === VERIFY_TASK_TOOL_NAME && data['callId'] === callId) {
+      nativeTurn = validTurnOf(data['turn']) ?? nativeTurn
+      continue
+    }
+    if (event.type !== 'tool/ptc-dispatch-start') continue
+    if (data?.['name'] !== VERIFY_TASK_TOOL_NAME || data['subCallId'] !== callId) continue
+    const direct = validTurnOf(data['turn'])
+    if (direct !== undefined) ptcTurn = direct
+    for (const key of ['parentCallId', 'rootCallId'] as const) {
+      const enclosingId = data[key]
+      if (typeof enclosingId !== 'string') continue
+      for (const candidate of events) {
+        if (candidate.type !== 'tool/call') continue
+        const candidateData = asRecord(candidate.data)
+        if (candidateData?.['callId'] !== enclosingId) continue
+        const turn = validTurnOf(candidateData['turn'])
+        if (turn !== undefined) ptcTurn = turn
+      }
+    }
+    for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
+      const candidate = events[earlier]
+      if (candidate?.type !== 'turn/start') continue
+      const turn = validTurnOf(asRecord(candidate.data)?.['turn'])
+      if (turn !== undefined) ptcFallback = turn
+      break
+    }
+  }
+  return nativeTurn ?? ptcTurn ?? ptcFallback
+}
+
+/** Project one validated verifier result onto the strict five-field tool output. */
+export function toVerifyTaskResult(verdict: VerificationResult): VerificationResult {
+  return {
+    verdict: verdict.verdict,
+    summary: verdict.summary,
+    evidence: [...verdict.evidence],
+    issues: verdict.issues.map((issue) => ({
+      type: issue.type,
+      requirement: issue.requirement,
+      finding: issue.finding,
+      suggestion: issue.suggestion,
+    })),
+    clarifications: verdict.clarifications.map((clarification) => ({
+      question: clarification.question,
+      reason: clarification.reason,
+      options: [...clarification.options],
+      ...(clarification.recommendation === undefined ? {} : { recommendation: clarification.recommendation }),
+    })),
+  }
+}
+
+const UNSAFE_RESULT_CHARACTERS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: sanitizing verifier protocol text while keeping JSON-escaped line breaks
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g
+
+/**
+ * Sanitize one verifier-supplied string while preserving ordinary line breaks
+ * for JSON escaping. Secrets and fence-like markup stay contained; controls
+ * that could hide text or break framing become spaces.
+ */
+function sanitizeResultString(value: string): string {
+  return redactSecrets(value).replace(UNSAFE_RESULT_CHARACTERS, ' ').replace(/</g, '‹').replace(/>/g, '›')
+}
+
+function renderResultStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => sanitizeResultString(item))
+}
+
+/**
+ * Pure Native text projection: exactly one valid JSON object with the same
+ * five fields as the canonical result. Newlines inside strings are escaped by
+ * JSON.stringify; no prose, wrapper or extra control field is added.
+ */
+export function renderVerifyTaskResultText(value: unknown): string {
+  const record = asRecord(value) ?? {}
+  const verdict = typeof record['verdict'] === 'string' ? record['verdict'] : 'UNKNOWN'
+  const summary = typeof record['summary'] === 'string' ? sanitizeResultString(record['summary']) : ''
+  const evidence = renderResultStringList(record['evidence'])
+  const issues = (Array.isArray(record['issues']) ? record['issues'] : []).flatMap((item) => {
+    const issue = asRecord(item)
+    if (issue === undefined) return []
+    return [
+      {
+        type: typeof issue['type'] === 'string' ? sanitizeResultString(issue['type']) : '',
+        requirement:
+          typeof issue['requirement'] === 'string' ? sanitizeResultString(issue['requirement']) : '',
+        finding: typeof issue['finding'] === 'string' ? sanitizeResultString(issue['finding']) : '',
+        suggestion: typeof issue['suggestion'] === 'string' ? sanitizeResultString(issue['suggestion']) : '',
+      },
+    ]
+  })
+  const clarifications = (Array.isArray(record['clarifications']) ? record['clarifications'] : []).flatMap(
+    (item) => {
+      const clarification = asRecord(item)
+      if (clarification === undefined) return []
+      const recommendation =
+        typeof clarification['recommendation'] === 'string'
+          ? sanitizeResultString(clarification['recommendation'])
+          : ''
+      return [
+        {
+          question:
+            typeof clarification['question'] === 'string'
+              ? sanitizeResultString(clarification['question'])
+              : '',
+          reason:
+            typeof clarification['reason'] === 'string' ? sanitizeResultString(clarification['reason']) : '',
+          options: renderResultStringList(clarification['options']),
+          ...(recommendation.length === 0 ? {} : { recommendation }),
+        },
+      ]
+    },
+  )
+  return JSON.stringify({ verdict, summary, evidence, issues, clarifications })
 }
 
 function registerStatusRoute(ctx: Context, controller: FortisLoopController): void {
@@ -950,15 +1472,19 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
   }
 }
 
-function registerActionReviewPrompt(ctx: Context): void {
+function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean): void {
   ctx.inject(['systemPrompt'], (scope) => {
     scope.systemPrompt.section({
-      name: 'fortisloop-action-review',
+      name: 'fortisloop-verify-task',
       order: 700,
       interpolate: false,
       text: (assembly) => {
         const session = assembly.session
-        return session !== undefined && isMainAgentHeader(session.header) ? ACTION_REVIEW_SYSTEM_PROMPT : ''
+        if (session === undefined || !isMainAgentHeader(session.header)) return ''
+        // Only promise the managed tool while it is actually registered. If the
+        // Host has no tools service (or registration failed), the safe
+        // fallback tells the main Agent to pause instead of citing a missing tool.
+        return isToolReady() ? VERIFY_TASK_SYSTEM_PROMPT : VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT
       },
     })
   })
@@ -975,8 +1501,11 @@ export function apply(ctx: Context, config?: Config): void {
     config: resolved,
     log: (entry) => logger.info(formatLogEntry(entry)),
   })
+  // Only enabled verification can start a verifier child. The helper keeps
+  // main Agents and ordinary subagents untouched and cleans up its reservations.
+  const verifierIsolation = resolved.enabled ? createVerifierIsolation(ctx) : undefined
   const lifecycle = new AbortController()
-  const active = new Set<Promise<void>>()
+  const active = new Set<Promise<unknown>>()
   const finalOutcomes = new WeakMap<Agent, Map<string, FinalToolOutcome>>()
   const reviewAttempts = new Map<string, number>()
   const reviewMetricsByTurn = new Map<string, ReviewMetrics[]>()
@@ -984,7 +1513,29 @@ export function apply(ctx: Context, config?: Config): void {
   const askUserCalls = new Map<string, Set<string>>()
   const activeRuns = new Map<string, PassiveGateRun>()
   const activeVerifierChildIds = new Set<string>()
+  /**
+   * Verifier child ids reserved per parent Session for catalog tolerance.
+   * Each Session's set is bounded and removed on Session/Agent disposal; the
+   * whole map is cleared on plugin unload.
+   */
+  const knownVerifierChildIdsBySession = new Map<string, Set<string>>()
+  const rememberVerifierChild = (sessionId: string, childId: string): void => {
+    let known = knownVerifierChildIdsBySession.get(sessionId)
+    if (known === undefined) {
+      known = new Set()
+      knownVerifierChildIdsBySession.set(sessionId, known)
+    }
+    known.add(childId)
+    if (known.size > 128) {
+      const oldest = known.values().next().value
+      if (oldest !== undefined) known.delete(oldest)
+    }
+  }
+  /** Tool-call ids of verification-control events (never work evidence). */
+  const verifyTaskCallIds = new Set<string>()
   let accepting = true
+  let verifyTaskToolReady = false
+  const verifyTaskRestrictions = new Map<Agent, () => void>()
 
   const warnGateUnavailable = (reason: string): void => {
     try {
@@ -1015,6 +1566,397 @@ export function apply(ctx: Context, config?: Config): void {
     if (map.size > 512) {
       const oldest = map.keys().next().value
       if (oldest !== undefined) map.delete(oldest)
+    }
+  }
+
+  /** Shared passive/active review hooks: one attempt counter and one reserved verifier child. */
+  const makeReviewHooks = (review: {
+    readonly agent: Agent
+    readonly sessionId: string
+    readonly turn: number
+    readonly boundarySeq: number
+    readonly signal: AbortSignal
+    readonly events: readonly EventLike[]
+    readonly projectRoot: string | undefined
+    readonly workspace: WorkspaceState
+    readonly verifierState: { childId: string | undefined }
+  }) => {
+    const verify = (
+      snapshot: EvidenceSnapshot,
+      signal: AbortSignal,
+      report: ActivityReporter,
+    ): Promise<VerifyResult> => {
+      const attemptKey = `${review.sessionId}:${review.turn}`
+      const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
+      reviewAttempts.set(attemptKey, attempt)
+      const reservedChildId = String(randomUUID())
+      review.verifierState.childId = reservedChildId
+      activeVerifierChildIds.add(reservedChildId)
+      rememberVerifierChild(review.sessionId, reservedChildId)
+      return verifyWithHost(
+        ctx,
+        review.agent,
+        snapshot,
+        signal,
+        attempt,
+        report,
+        (metrics) => {
+          try {
+            logger.info(formatReviewMetrics(review.turn, metrics))
+            const key = `${review.sessionId}:${review.turn}`
+            const list = reviewMetricsByTurn.get(key)
+            if (list === undefined) reviewMetricsByTurn.set(key, [metrics])
+            else list.push(metrics)
+          } catch {
+            // Telemetry is best-effort and never affects verification.
+          }
+        },
+        reservedChildId,
+        verifierIsolation,
+      )
+    }
+    const isCurrent = async (): Promise<boolean> => {
+      const sessionIsFresh = (): boolean => {
+        if (!accepting || lifecycle.signal.aborted || review.signal.aborted) return false
+        const currentSeq = Number(review.agent.session.seq)
+        if (!Number.isFinite(currentSeq) || currentSeq < review.boundarySeq) return false
+        if (currentSeq === review.boundarySeq) return true
+        let all: readonly EventLike[]
+        try {
+          all = review.agent.session.snapshotEvents() as unknown as readonly EventLike[]
+        } catch {
+          return false
+        }
+        const added = all.filter((event) => event.seq >= review.boundarySeq)
+        if (added.length === 0) return false
+        const verifyCallIds = new Set<string>()
+        for (const event of all) {
+          if (event.type !== 'tool/call') continue
+          const data = asRecord(event.data)
+          if (data?.['name'] === VERIFY_TASK_TOOL_NAME && typeof data['callId'] === 'string') {
+            verifyCallIds.add(data['callId'])
+          }
+        }
+        // Only this review's reserved verifier catalog and verification-control
+        // events are tolerated. A concurrent verify_task request must be able
+        // to join this review; it contributes no work evidence. Any other new
+        // root event invalidates the evidence snapshot.
+        return added.every((event) => {
+          const data = asRecord(event.data)
+          if (
+            event.type === 'subagent/catalog' &&
+            knownVerifierChildIdsBySession.get(review.sessionId)?.has(String(data?.['childId'] ?? '')) ===
+              true
+          ) {
+            return true
+          }
+          if (event.type === 'tool/call' && data?.['name'] === VERIFY_TASK_TOOL_NAME) return true
+          if (event.type === 'tool/result') {
+            const message = asRecord(data?.['message'])
+            const resultCallId = message?.['toolCallId']
+            return typeof resultCallId === 'string' && verifyCallIds.has(resultCallId)
+          }
+          if (
+            (event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch') &&
+            data?.['name'] === VERIFY_TASK_TOOL_NAME
+          ) {
+            return true
+          }
+          return false
+        })
+      }
+      if (!sessionIsFresh()) return false
+      const excluded = new Set(activeVerifierChildIds)
+      if (review.verifierState.childId !== undefined) excluded.add(review.verifierState.childId)
+      const currentGate = await evaluatePassiveGate(ctx, review.agent, activeRuns, excluded, review.signal)
+      // Abort/unload or new root evidence during the query must win over an
+      // unavailable lookup's legacy fallback.
+      if (!sessionIsFresh()) return false
+      if (currentGate.kind === 'defer') return false
+      if (review.workspace.reliable) {
+        if (review.workspace.fingerprint === undefined || review.projectRoot === undefined) return false
+        const currentWorkspace = await readTaskWorkspaceState(
+          review.events,
+          review.turn,
+          review.projectRoot,
+          { signal: review.signal },
+        )
+        if (
+          !currentWorkspace.reliable ||
+          currentWorkspace.fingerprint !== review.workspace.fingerprint ||
+          currentWorkspace.root !== review.workspace.root
+        ) {
+          return false
+        }
+        if (!sessionIsFresh()) return false
+      }
+      if (currentGate.kind === 'unavailable') warnGateUnavailable(currentGate.reason)
+      return true
+    }
+    return { verify, isCurrent }
+  }
+
+  /** True only for a live main-header root Agent (the subagent lookup is optional). */
+  const isVerifyTaskRootAgent = (agent: Agent | undefined): boolean => {
+    if (agent === undefined) return false
+    if (!isMainAgentHeader(agent.session.header)) return false
+    const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
+    if (subagents !== undefined && typeof subagents.rootOf === 'function') {
+      try {
+        return subagents.rootOf(agent) === agent
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
+  /** The one Agent class allowed to discover and call verify_task. */
+  const isVerifyTaskPrincipal = (agent: Agent): boolean =>
+    isMainAgentHeader(agent.session.header) && isVerifyTaskRootAgent(agent)
+
+  const restrictVerifyTaskForAgent = (agent: Agent): void => {
+    if (!verifyTaskToolReady) return
+    if (isVerifyTaskPrincipal(agent)) return
+    if (verifyTaskRestrictions.has(agent)) return
+    try {
+      const disposer = agent.ctx.tools.restrict({ deny: [VERIFY_TASK_TOOL_NAME] })
+      verifyTaskRestrictions.set(agent, disposer)
+    } catch {
+      try {
+        logger.warn('FortisLoop could not hide the verify_task tool from a non-main Agent')
+      } catch {
+        // Diagnostics are best-effort.
+      }
+    }
+  }
+
+  const applyVerifyTaskRestrictions = (): void => {
+    if (!verifyTaskToolReady) return
+    try {
+      const agents = optionalService<AgentsServiceLike>(ctx, 'agents')
+      if (agents === undefined || typeof agents.list !== 'function') return
+      for (const agent of agents.list()) restrictVerifyTaskForAgent(agent)
+    } catch {
+      // Existing agents remain protected by the execution guard.
+    }
+  }
+
+  const liftVerifyTaskRestrictions = (): void => {
+    for (const [agent, disposer] of verifyTaskRestrictions) {
+      try {
+        disposer()
+      } catch {
+        // The Agent may already be disposed with its own scope.
+      }
+      verifyTaskRestrictions.delete(agent)
+    }
+  }
+
+  /** Raw-managed tool definition; no dsh-tools runtime import and no tools injection in `inject`. */
+  const verifyTaskTool: ToolDefinition = {
+    name: VERIFY_TASK_TOOL_NAME,
+    description: VERIFY_TASK_TOOL_DESCRIPTION,
+    parameters: VERIFY_TASK_PARAMETERS,
+    output: {
+      schema: VERIFY_TASK_OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderVerifyTaskResultText(value) }],
+    },
+    async execute(rawArgs, exec): Promise<unknown> {
+      validateVerifyTaskArgs(rawArgs)
+      const agent = exec.agent
+      if (agent === undefined) {
+        throw new Error('verify_task requires the calling main root Agent; no approval was issued.')
+      }
+      // Native direct calls and PTC program calls by the main root Agent are
+      // both allowed; the verifier still receives the caller's tools and run
+      // permissions. Non-main Agents never reach this body (guard + restrict).
+      if (!isVerifyTaskPrincipal(agent)) {
+        throw new Error('verify_task is only available to the main root Agent; no approval was issued.')
+      }
+      if (exec.signal.aborted) {
+        throw new Error(
+          'verify_task was cancelled before the review started; no verification verdict was issued and no approval was given.',
+        )
+      }
+      if (!accepting || lifecycle.signal.aborted) {
+        throw new Error(
+          'verify_task is unavailable while FortisLoop is unloading; no verification verdict was issued and no approval was given.',
+        )
+      }
+
+      const session = agent.session
+      const sessionId = String(session.id)
+      const callId = String(exec.callId)
+      let events: readonly EventLike[]
+      try {
+        events = session.snapshotEvents() as unknown as readonly EventLike[]
+      } catch {
+        throw new Error(
+          'verify_task could not read the task evidence; no verification verdict was issued and no approval was given.',
+        )
+      }
+      const boundarySeq = Number(session.seq)
+      const turn = turnForVerifyTaskCall(events, callId)
+      if (!Number.isFinite(boundarySeq) || turn === undefined) {
+        throw new Error(
+          'verify_task could not identify this main-Agent tool call; the review was not started.',
+        )
+      }
+
+      // Same eligibility gate as a passive stop before publishing anything or
+      // consuming shared review budget. A deferred gate is a NOT-STARTED error,
+      // never an approval; an unavailable lookup follows the legacy allow+warning.
+      const gate = await evaluatePassiveGate(ctx, agent, activeRuns, activeVerifierChildIds, exec.signal)
+      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted) {
+        throw new Error(
+          'verify_task was cancelled or unloaded before the review started; no verification verdict was issued and no approval was given.',
+        )
+      }
+      if (gate.kind === 'defer') {
+        throw new Error(
+          `verify_task did not start because other Agent or inbox work is still pending (${gate.reason}); wait for it to settle and call verify_task again. No verdict was issued; this is NOT a PASS and no approval was given.`,
+        )
+      }
+      if (gate.kind === 'unavailable') warnGateUnavailable(gate.reason)
+      const seqAt = (): number => {
+        try {
+          return Number(session.seq)
+        } catch {
+          return Number.NaN
+        }
+      }
+      if (seqAt() !== boundarySeq) {
+        throw new Error(
+          'verify_task did not start because the task evidence changed while checking eligibility; call verify_task again for a fresh review. No verdict was issued; this is NOT a PASS.',
+        )
+      }
+
+      // Observe the workspace at this exact boundary. The reader hashes every
+      // included regular file completely (only node_modules is excluded) and
+      // fails closed on limits, unreadable entries or concurrent changes.
+      const projectRoot = projectRootOf(agent)
+      const workspace: WorkspaceState = {
+        ...(await readTaskWorkspaceState(events, turn, projectRoot, {
+          signal: exec.signal,
+          isCurrent: () => seqAt() === boundarySeq,
+        })),
+        boundarySeq,
+      }
+      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted || seqAt() !== boundarySeq) {
+        throw new Error(
+          'verify_task was cancelled or the task evidence changed while reading the workspace; call verify_task again. No verification verdict was issued; this is NOT a PASS.',
+        )
+      }
+
+      const verifierState: { childId: string | undefined } = { childId: undefined }
+      const hooks = makeReviewHooks({
+        agent,
+        sessionId,
+        turn,
+        boundarySeq,
+        signal: exec.signal,
+        events,
+        projectRoot,
+        workspace,
+        verifierState,
+      })
+      const outcomes = finalOutcomes.get(agent)
+      const readArtifact = makeArtifactReader(agent)
+      const work = controller.handleVerifyTask({
+        sessionId,
+        callId,
+        turn,
+        boundarySeq,
+        events,
+        signal: exec.signal,
+        eligible: true,
+        waitingQuestions: waitingQuestionsOf(ctx, agent),
+        workspace,
+        ...(projectRoot === undefined ? {} : { projectRoot }),
+        ...(outcomes === undefined ? {} : { outcomes }),
+        ...(readArtifact === undefined ? {} : { readArtifact }),
+        verify: hooks.verify,
+        isCurrent: hooks.isCurrent,
+      })
+      active.add(work)
+      try {
+        const result = await work
+        if (result.kind === 'verdict') {
+          if (result.verdict === undefined) {
+            throw new Error('verify_task ended without a verdict; no approval was given.')
+          }
+          return toVerifyTaskResult(result.verdict)
+        }
+        if (result.kind === 'error') {
+          throw new Error(
+            `verify_task ended with a verifier error (${result.code ?? 'unknown'}); the work is not verified and no approval was given.`,
+          )
+        }
+        if (result.kind === 'cancelled') {
+          throw new Error(
+            'verify_task was cancelled or invalidated before a verdict; the work is not verified and no approval was given.',
+          )
+        }
+        if (result.reason === 'budget') {
+          throw new Error(
+            "verify_task did not run because this turn's verification budget is exhausted. This is NOT a PASS and no approval was given; no further verification is available in this turn.",
+          )
+        }
+        throw new Error(
+          `verify_task did not start (${result.reason ?? 'unknown'}); this is NOT a PASS and no approval was given.`,
+        )
+      } finally {
+        active.delete(work)
+        // Keep the reserved id known through the async freshness check; only
+        // this review's own catalog append may be tolerated.
+        if (verifierState.childId !== undefined) activeVerifierChildIds.delete(verifierState.childId)
+      }
+    },
+  }
+
+  const registerVerifyTaskTool = (): void => {
+    try {
+      ctx.inject(['tools'], (scope) => {
+        scope.effect(() => {
+          const disposers: (() => void)[] = []
+          const cleanup = (): void => {
+            verifyTaskToolReady = false
+            liftVerifyTaskRestrictions()
+            for (const disposer of disposers.splice(0).reverse()) {
+              try {
+                disposer()
+              } catch {
+                // The registry may already be unloading.
+              }
+            }
+          }
+          try {
+            disposers.push(scope.tools.register(verifyTaskTool))
+            disposers.push(
+              scope.tools.guard((exec) => {
+                if (exec.name !== VERIFY_TASK_TOOL_NAME) return undefined
+                if (exec.agent === undefined) {
+                  return 'verify_task requires the calling main root Agent.'
+                }
+                if (!isMainAgentHeader(exec.agent.session.header) || !isVerifyTaskRootAgent(exec.agent)) {
+                  return 'verify_task is only available to the main root Agent.'
+                }
+                return undefined
+              }),
+            )
+            verifyTaskToolReady = true
+            applyVerifyTaskRestrictions()
+            return cleanup
+          } catch {
+            cleanup()
+            return () => undefined
+          }
+        }, 'fortisloop: verify_task tool')
+      })
+    } catch {
+      // Without a tools service the prompt falls back to the safe pause
+      // guidance and never promises a tool that is not registered.
     }
   }
 
@@ -1053,7 +1995,36 @@ export function apply(ctx: Context, config?: Config): void {
           const events = agent.session.snapshotEvents() as unknown as readonly EventLike[]
           const outcomes = finalOutcomes.get(agent)
           const readArtifact = makeArtifactReader(agent)
+          const projectRoot = projectRootOf(agent)
+          const seqNow = (): number => {
+            try {
+              return Number(agent.session.seq)
+            } catch {
+              return Number.NaN
+            }
+          }
+          const workspace: WorkspaceState = {
+            ...(await readTaskWorkspaceState(events, payload.turn, projectRoot, {
+              signal: payload.signal,
+              isCurrent: () => seqNow() === boundarySeq,
+            })),
+            boundarySeq,
+          }
+          if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || seqNow() !== boundarySeq) {
+            return
+          }
           const verifierState: { childId: string | undefined } = { childId: undefined }
+          const hooks = makeReviewHooks({
+            agent,
+            sessionId,
+            turn: payload.turn,
+            boundarySeq,
+            signal: payload.signal,
+            events,
+            projectRoot,
+            workspace,
+            verifierState,
+          })
           try {
             await controller.handleTurnStopping({
               sessionId,
@@ -1063,86 +2034,18 @@ export function apply(ctx: Context, config?: Config): void {
               signal: payload.signal,
               eligible: true,
               waitingQuestions: waitingQuestionsOf(ctx, agent),
+              workspace,
+              ...(projectRoot === undefined ? {} : { projectRoot }),
               ...(outcomes === undefined ? {} : { outcomes }),
               ...(readArtifact === undefined ? {} : { readArtifact }),
-              verify: (snapshot, signal, report: ActivityReporter) => {
-                const attemptKey = `${sessionId}:${payload.turn}`
-                const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
-                reviewAttempts.set(attemptKey, attempt)
-                const reservedChildId = String(randomUUID())
-                verifierState.childId = reservedChildId
-                activeVerifierChildIds.add(reservedChildId)
-                return verifyWithHost(
-                  ctx,
-                  agent,
-                  snapshot,
-                  signal,
-                  attempt,
-                  report,
-                  (metrics) => {
-                    try {
-                      logger.info(formatReviewMetrics(payload.turn, metrics))
-                      const key = `${sessionId}:${payload.turn}`
-                      const list = reviewMetricsByTurn.get(key)
-                      if (list === undefined) reviewMetricsByTurn.set(key, [metrics])
-                      else list.push(metrics)
-                    } catch {
-                      // Telemetry is best-effort and never affects verification.
-                    }
-                  },
-                  reservedChildId,
-                )
-              },
+              verify: hooks.verify,
               steer: (text) => {
                 if (!accepting || lifecycle.signal.aborted) {
                   throw new Error('fortisloop: plugin is unloading')
                 }
                 agent.steer(makeSteerMessage(text))
               },
-              isCurrent: async () => {
-                const sessionIsFresh = (): boolean => {
-                  if (!accepting || lifecycle.signal.aborted || payload.signal.aborted) return false
-                  const currentSeq = Number(agent.session.seq)
-                  if (!Number.isFinite(currentSeq) || currentSeq < boundarySeq) return false
-                  if (currentSeq === boundarySeq) return true
-                  const ownChildId = verifierState.childId
-                  if (ownChildId === undefined) return false
-                  let added: readonly EventLike[]
-                  try {
-                    added = (agent.session.snapshotEvents() as unknown as readonly EventLike[]).filter(
-                      (event) => event.seq >= boundarySeq,
-                    )
-                  } catch {
-                    return false
-                  }
-                  // Only this review's reserved verifier catalog is tolerated.
-                  // Any other new root event invalidates the evidence snapshot.
-                  return (
-                    added.length > 0 &&
-                    added.every(
-                      (event) =>
-                        event.type === 'subagent/catalog' &&
-                        String(asRecord(event.data)?.['childId'] ?? '') === ownChildId,
-                    )
-                  )
-                }
-                if (!sessionIsFresh()) return false
-                const excluded = new Set(activeVerifierChildIds)
-                if (verifierState.childId !== undefined) excluded.add(verifierState.childId)
-                const currentGate = await evaluatePassiveGate(
-                  ctx,
-                  agent,
-                  activeRuns,
-                  excluded,
-                  payload.signal,
-                )
-                // Abort/unload or new root evidence during the query must win
-                // over an unavailable lookup's legacy fallback.
-                if (!sessionIsFresh()) return false
-                if (currentGate.kind === 'defer') return false
-                if (currentGate.kind === 'unavailable') warnGateUnavailable(currentGate.reason)
-                return true
-              },
+              isCurrent: hooks.isCurrent,
             })
           } finally {
             // Keep the reserved id known through the async freshness check;
@@ -1208,16 +2111,35 @@ export function apply(ctx: Context, config?: Config): void {
     })
 
     yield ctx.on('session/event', (session, event) => {
+      // SessionEvent is merge-extensible; PTC dispatch event types are supplied
+      // by the PTC registry at runtime and may not be in these static types.
+      const eventType = String(event.type)
       const data = asRecord(event.data)
       const sessionId = String(session.id)
       try {
         const ownVerifierCatalog =
-          event.type === 'subagent/catalog' && activeVerifierChildIds.has(String(data?.['childId'] ?? ''))
-        if (!ownVerifierCatalog) controller.invalidateInFlight(sessionId)
+          eventType === 'subagent/catalog' && activeVerifierChildIds.has(String(data?.['childId'] ?? ''))
+        const resultCallId = (() => {
+          if (eventType !== 'tool/result') return undefined
+          const message = asRecord(data?.['message'])
+          return typeof message?.['toolCallId'] === 'string' ? message['toolCallId'] : undefined
+        })()
+        // A concurrent verify_task request (or its result) may join an
+        // in-flight review; it contributes no work evidence and must not
+        // invalidate that review. Every other root event remains evidence-change.
+        const verificationControl =
+          (eventType === 'tool/call' && data?.['name'] === VERIFY_TASK_TOOL_NAME) ||
+          ((eventType === 'tool/ptc-dispatch-start' || eventType === 'tool/ptc-dispatch') &&
+            data?.['name'] === VERIFY_TASK_TOOL_NAME) ||
+          (resultCallId !== undefined && verifyTaskCallIds.has(resultCallId))
+        if (!ownVerifierCatalog && !verificationControl) controller.invalidateInFlight(sessionId)
       } catch {
         // A failed invalidation check must not disrupt Session event handling.
       }
-      if (event.type === 'tool/call') {
+      if (eventType === 'tool/call') {
+        if (data?.['name'] === VERIFY_TASK_TOOL_NAME && typeof data['callId'] === 'string') {
+          verifyTaskCallIds.add(data['callId'])
+        }
         if (data?.['name'] === 'ask_user_question' && typeof data['callId'] === 'string') {
           let calls = askUserCalls.get(sessionId)
           if (calls === undefined) {
@@ -1228,9 +2150,17 @@ export function apply(ctx: Context, config?: Config): void {
         }
         return
       }
-      if (event.type === 'tool/result') {
+      if (eventType === 'tool/ptc-dispatch-start' || eventType === 'tool/ptc-dispatch') {
+        if (data?.['name'] === VERIFY_TASK_TOOL_NAME && typeof data['subCallId'] === 'string') {
+          if (eventType === 'tool/ptc-dispatch-start') verifyTaskCallIds.add(data['subCallId'])
+          else verifyTaskCallIds.delete(data['subCallId'])
+        }
+        return
+      }
+      if (eventType === 'tool/result') {
         const message = asRecord(data?.['message'])
         const callId = typeof message?.['toolCallId'] === 'string' ? message['toolCallId'] : undefined
+        if (callId !== undefined) verifyTaskCallIds.delete(callId)
         const calls = askUserCalls.get(sessionId)
         if (callId !== undefined && calls?.has(callId)) {
           calls.delete(callId)
@@ -1261,10 +2191,10 @@ export function apply(ctx: Context, config?: Config): void {
       if (turn === undefined) return
       const reason = asRecord(data?.['reason'])
       const reasonKind = typeof reason?.['kind'] === 'string' ? reason['kind'] : undefined
-      if (event.type === 'turn/start') {
+      if (eventType === 'turn/start') {
         controller.handleTurnStart(sessionId, turn)
         usageBaselines.set(`${sessionId}:${turn}`, readSessionUsage(ctx, session))
-      } else if (event.type === 'turn/end') {
+      } else if (eventType === 'turn/end') {
         controller.handleTurnEnd(sessionId, turn, reasonKind)
         const key = `${sessionId}:${turn}`
         if (reviewAttempts.has(key)) {
@@ -1293,26 +2223,47 @@ export function apply(ctx: Context, config?: Config): void {
       }
     })
 
+    yield ctx.on('agent/created', ({ agent }) => {
+      // New non-main Agents (subagents, side sessions, verifier children) must
+      // not see or call the control tool. Deny only that one name so every
+      // other inherited tool and run permission remains unchanged.
+      restrictVerifyTaskForAgent(agent)
+      return undefined
+    })
+
     yield ctx.on('agent/disposed', ({ agent }) => {
       const sessionId = String(agent.session.id)
       askUserCalls.delete(sessionId)
+      verifyTaskRestrictions.delete(agent)
+      knownVerifierChildIdsBySession.delete(sessionId)
       controller.handleSessionDisposed(sessionId)
     })
 
     yield ctx.on('session/disposed', (session) => {
       const sessionId = String(session.id)
       askUserCalls.delete(sessionId)
+      knownVerifierChildIdsBySession.delete(sessionId)
       controller.handleSessionDisposed(sessionId)
     })
 
     yield async () => {
       accepting = false
+      verifyTaskToolReady = false
+      liftVerifyTaskRestrictions()
+      verifyTaskCallIds.clear()
       lifecycle.abort(new Error('fortisloop: plugin unloaded'))
       controller.dispose()
       await Promise.allSettled([...active])
+      // A live/reserved verifier keeps its scope isolation until its activation
+      // is disposed; only then release helper listeners and pending reservations.
+      verifierIsolation?.dispose()
+      knownVerifierChildIdsBySession.clear()
     }
   }, 'fortisloop lifecycle')
 
   registerStatusRoute(ctx, controller)
-  if (resolved.enabled) registerActionReviewPrompt(ctx)
+  if (resolved.enabled) {
+    registerVerifyTaskTool()
+    registerVerifyTaskPrompt(ctx, () => verifyTaskToolReady)
+  }
 }

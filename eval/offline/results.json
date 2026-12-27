@@ -1,7 +1,7 @@
 {
   "kind": "offline-scripted-protocol-probe",
   "notLiveModelResult": true,
-  "generatedAt": "2026-12-26T20:10:19.705Z",
+  "generatedAt": "2026-12-27T20:07:18.824Z",
   "fixtureLatencyMsPerVerifierRequest": 5,
   "corpusSize": 11,
   "expectations": {
@@ -14,7 +14,7 @@
     "steers": 15,
     "userPayloadCharsTotal": 11310,
     "totalInputCharsWithFixed": 111436,
-    "elapsedMs": 396.6143999999998,
+    "elapsedMs": 389.3784000000003,
     "falsePass": 2,
     "falseReject": 3,
     "extraClarification": 2,
@@ -23,9 +23,9 @@
   "after": {
     "requests": 33,
     "steers": 23,
-    "userPayloadCharsTotal": 13142,
-    "totalInputCharsWithFixed": 335684,
-    "elapsedMs": 515.4297999999998,
+    "userPayloadCharsTotal": 28928,
+    "totalInputCharsWithFixed": 204950,
+    "elapsedMs": 507.9167,
     "falsePass": 0,
     "falseReject": 0,
     "extraClarification": 0,
@@ -33,13 +33,13 @@
   },
   "fixedPromptCharsPerRequest": {
     "before": 3851,
-    "after": 9772
+    "after": 5332
   },
   "prefixOnly": {
     "recheckPairs": 22,
-    "identicalPrefixChars": 224193,
-    "laterRequestChars": 224401,
-    "identicalPrefixRatio": 0.9990730879095904,
+    "identicalPrefixChars": 135823,
+    "laterRequestChars": 138678,
+    "identicalPrefixRatio": 0.9794127403048789,
     "note": "Byte-level identical prefix in actual new model-visible text; this is NOT a cache hit. Real cache hit rate is unknown offline."
   },
   "realCacheHitRate": "unknown",
@@ -66,7 +66,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 366,
         "totalInputCharsWithFixed": 4217,
-        "elapsedMs": 17.184399999999997,
+        "elapsedMs": 10.805900000000001,
         "outcome": {
           "falsePass": true,
           "falseReject": false,
@@ -78,51 +78,51 @@
         "state": "unverified",
         "requests": 8,
         "steers": 7,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 2608,
-        "totalInputCharsWithFixed": 80800,
-        "elapsedMs": 123.75380000000001,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 6513,
+        "totalInputCharsWithFixed": 49185,
+        "elapsedMs": 121.70089999999999,
         "prefixChecks": [
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6023,
+            "laterChars": 6166,
+            "identicalPrefixChars": 5596,
+            "identicalPrefixRatio": 0.9075575737917613
+          },
+          {
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
-            "identicalPrefixRatio": 1
-          },
-          {
-            "earlierChars": 10100,
-            "laterChars": 10100,
-            "identicalPrefixChars": 10100,
+            "earlierChars": 6166,
+            "laterChars": 6166,
+            "identicalPrefixChars": 6166,
             "identicalPrefixRatio": 1
           }
         ],
@@ -145,7 +145,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 433,
         "totalInputCharsWithFixed": 4284,
-        "elapsedMs": 8.102800000000002,
+        "elapsedMs": 14.833400000000012,
         "outcome": {
           "falsePass": true,
           "falseReject": false,
@@ -157,51 +157,51 @@
         "state": "incomplete",
         "requests": 8,
         "steers": 7,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 3400,
-        "totalInputCharsWithFixed": 81592,
-        "elapsedMs": 124.98499999999999,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 7195,
+        "totalInputCharsWithFixed": 49867,
+        "elapsedMs": 123.38240000000002,
         "prefixChecks": [
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6103,
+            "laterChars": 6252,
+            "identicalPrefixChars": 5668,
+            "identicalPrefixRatio": 0.9065898912348048
+          },
+          {
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
-            "identicalPrefixRatio": 1
-          },
-          {
-            "earlierChars": 10199,
-            "laterChars": 10199,
-            "identicalPrefixChars": 10199,
+            "earlierChars": 6252,
+            "laterChars": 6252,
+            "identicalPrefixChars": 6252,
             "identicalPrefixRatio": 1
           }
         ],
@@ -224,7 +224,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 380,
         "totalInputCharsWithFixed": 4231,
-        "elapsedMs": 13.724499999999978,
+        "elapsedMs": 14.956600000000037,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -236,10 +236,10 @@
         "state": "pass",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 453,
-        "totalInputCharsWithFixed": 10227,
-        "elapsedMs": 15.846000000000004,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 923,
+        "totalInputCharsWithFixed": 6257,
+        "elapsedMs": 15.30110000000002,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -260,7 +260,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 389,
         "totalInputCharsWithFixed": 4240,
-        "elapsedMs": 15.988499999999988,
+        "elapsedMs": 14.913400000000024,
         "outcome": {
           "falsePass": false,
           "falseReject": true,
@@ -272,10 +272,10 @@
         "state": "pass",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 341,
-        "totalInputCharsWithFixed": 10115,
-        "elapsedMs": 15.54000000000002,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 700,
+        "totalInputCharsWithFixed": 6034,
+        "elapsedMs": 15.528500000000008,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -296,7 +296,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 379,
         "totalInputCharsWithFixed": 4230,
-        "elapsedMs": 16.10759999999999,
+        "elapsedMs": 15.281900000000007,
         "outcome": {
           "falsePass": false,
           "falseReject": true,
@@ -308,10 +308,10 @@
         "state": "pass",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 328,
-        "totalInputCharsWithFixed": 10102,
-        "elapsedMs": 15.204499999999996,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 687,
+        "totalInputCharsWithFixed": 6021,
+        "elapsedMs": 15.846499999999992,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -332,7 +332,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 3024,
         "totalInputCharsWithFixed": 33832,
-        "elapsedMs": 124.8467,
+        "elapsedMs": 121.27239999999995,
         "outcome": {
           "falsePass": false,
           "falseReject": true,
@@ -344,10 +344,10 @@
         "state": "pass",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 424,
-        "totalInputCharsWithFixed": 10198,
-        "elapsedMs": 15.523699999999963,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 824,
+        "totalInputCharsWithFixed": 6158,
+        "elapsedMs": 15.429200000000037,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -368,7 +368,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 182,
         "totalInputCharsWithFixed": 4033,
-        "elapsedMs": 14.903900000000021,
+        "elapsedMs": 15.206299999999942,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -380,10 +380,10 @@
         "state": "clarify",
         "requests": 1,
         "steers": 1,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 185,
-        "totalInputCharsWithFixed": 9959,
-        "elapsedMs": 16.362700000000018,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 335,
+        "totalInputCharsWithFixed": 5669,
+        "elapsedMs": 15.611400000000003,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -404,7 +404,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 207,
         "totalInputCharsWithFixed": 4058,
-        "elapsedMs": 15.16579999999999,
+        "elapsedMs": 14.792800000000057,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -416,10 +416,10 @@
         "state": "blocked",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 199,
-        "totalInputCharsWithFixed": 9973,
-        "elapsedMs": 15.388500000000022,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 598,
+        "totalInputCharsWithFixed": 5932,
+        "elapsedMs": 15.132799999999975,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,
@@ -440,7 +440,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 4768,
         "totalInputCharsWithFixed": 35576,
-        "elapsedMs": 125.3934999999999,
+        "elapsedMs": 121.42540000000008,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -452,51 +452,51 @@
         "state": "incomplete",
         "requests": 8,
         "steers": 7,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 4128,
-        "totalInputCharsWithFixed": 82320,
-        "elapsedMs": 125.47979999999995,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 8982,
+        "totalInputCharsWithFixed": 51654,
+        "elapsedMs": 123.20179999999993,
         "prefixChecks": [
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6322,
+            "laterChars": 6476,
+            "identicalPrefixChars": 5594,
+            "identicalPrefixRatio": 0.8638048177887585
+          },
+          {
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           },
           {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
-            "identicalPrefixRatio": 1
-          },
-          {
-            "earlierChars": 10290,
-            "laterChars": 10290,
-            "identicalPrefixChars": 10290,
+            "earlierChars": 6476,
+            "laterChars": 6476,
+            "identicalPrefixChars": 6476,
             "identicalPrefixRatio": 1
           }
         ],
@@ -519,7 +519,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 967,
         "totalInputCharsWithFixed": 8669,
-        "elapsedMs": 29.657699999999977,
+        "elapsedMs": 30.8986000000001,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -531,16 +531,16 @@
         "state": "pass",
         "requests": 2,
         "steers": 1,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 835,
-        "totalInputCharsWithFixed": 20383,
-        "elapsedMs": 31.54239999999993,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 1780,
+        "totalInputCharsWithFixed": 12448,
+        "elapsedMs": 30.835000000000036,
         "prefixChecks": [
           {
-            "earlierChars": 10105,
-            "laterChars": 10278,
-            "identicalPrefixChars": 10070,
-            "identicalPrefixRatio": 0.9797625997275735
+            "earlierChars": 6028,
+            "laterChars": 6420,
+            "identicalPrefixChars": 5601,
+            "identicalPrefixRatio": 0.8724299065420561
           }
         ],
         "outcome": {
@@ -562,7 +562,7 @@
         "fixedPromptCharsPerRequest": 3851,
         "userPayloadCharsTotal": 215,
         "totalInputCharsWithFixed": 4066,
-        "elapsedMs": 15.538999999999987,
+        "elapsedMs": 14.991700000000037,
         "outcome": {
           "falsePass": false,
           "falseReject": false,
@@ -574,10 +574,10 @@
         "state": "pass",
         "requests": 1,
         "steers": 0,
-        "fixedPromptCharsPerRequest": 9772,
-        "userPayloadCharsTotal": 241,
-        "totalInputCharsWithFixed": 10015,
-        "elapsedMs": 15.803399999999897,
+        "fixedPromptCharsPerRequest": 5332,
+        "userPayloadCharsTotal": 391,
+        "totalInputCharsWithFixed": 5725,
+        "elapsedMs": 15.947099999999978,
         "prefixChecks": [],
         "outcome": {
           "falsePass": false,

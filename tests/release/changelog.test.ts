@@ -463,6 +463,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     'Unreleased',
     CURRENT_VERSION,
     PREVIOUS_VERSION,
+    '0.1.0-beta.5',
     '0.1.0-beta.4',
     '0.1.0-beta.3',
     '0.1.0-beta.2',
@@ -471,16 +472,25 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   const releaseVersions = [
     CURRENT_VERSION,
     PREVIOUS_VERSION,
+    '0.1.0-beta.5',
     '0.1.0-beta.4',
     '0.1.0-beta.3',
     '0.1.0-beta.2',
     '0.1.0-beta.1',
   ]
-  const historicalVersions = ['0.1.0-beta.5', '0.1.0-beta.4', '0.1.0-beta.3', '0.1.0-beta.2', '0.1.0-beta.1']
+  const historicalVersions = [
+    '0.1.0-beta.6',
+    '0.1.0-beta.5',
+    '0.1.0-beta.4',
+    '0.1.0-beta.3',
+    '0.1.0-beta.2',
+    '0.1.0-beta.1',
+  ]
   // SHA-256 of the frozen release-notes fixtures. Every published historical
-  // snapshot must stay byte-for-byte intact; beta.6 is the candidate snapshot
+  // snapshot must stay byte-for-byte intact; 0.1.0 is the candidate snapshot
   // generated from the current CHANGELOG pair.
   const fixtureHashes: Record<string, string> = {
+    '0.1.0': 'd28a03035d40c7e5734bfdab4d6401c1adac5ba0760ccba7de29bba3965fed81',
     '0.1.0-beta.1': '6a549a6d104fd5c519344bbaeb90ef7fb3d6504a50f918696c011ae5801773b0',
     '0.1.0-beta.2': 'bfd21f6d6501315f33ed3ad53404847d5225912e68fe164e841d3d1d650d66c7',
     '0.1.0-beta.3': '0d097eb8bcd77391d7342836aa39fe35a9611e1c8b08e29139bf952bf7813931',
@@ -509,6 +519,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const dates: Record<string, string> = {
       [CURRENT_VERSION]: CURRENT_RELEASE_DATE,
       [PREVIOUS_VERSION]: PREVIOUS_RELEASE_DATE,
+      '0.1.0-beta.5': '2026-12-27',
       '0.1.0-beta.4': '2026-12-27',
       '0.1.0-beta.3': '2026-12-27',
       '0.1.0-beta.2': '2026-12-27',
@@ -525,7 +536,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(en).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
     expect(zh).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
 
-    // Unreleased is an empty placeholder again; beta.6 carries the two shipped entries.
+    // The stable entry carries the delivered changes; Unreleased is empty again.
     const enUnreleased = findEntry(enEntries, 'Unreleased')
     const zhUnreleased = findEntry(zhEntries, 'Unreleased')
     expect(enUnreleased.body).toBe('No unreleased changes.')
@@ -549,24 +560,84 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(enLatest.body).toContain('### Changed')
     expect(zhLatest.body).toContain('### 变更')
     for (const fact of [
-      'publishing a release, deploying, or sending externally',
-      'proceeds under the original authorization only after that content passes',
-      'triggers a release must be reviewed before the push',
-      "obtain the user's explicit confirmation before reworking",
-      'republishing requires separate authorization',
-      'the version is never bumped automatically',
-      'prompt-level constraints, not tool interception',
+      'only parameterless `verify_task` tool',
+      'Standard tool call or from its own PTC program',
+      'replacing the unreleased parameterized `fortisloop_action_review` tool',
+      'Verification follows the current task and stage',
+      'a `PASS` covers only its verified scope within the original authorization and is not task completion',
+      'Ordinary subagents, side chats, and verifiers cannot see the tool',
+      'Calls that never start, exhausted budget, errors, cancellation, and invalidation do not return `PASS`',
+      'failures after start return a tool error and an `error` status',
+      'share one independent verifier, evidence and stage rules, the five verdicts, the local test gate, and a per-turn budget of up to 8 reviews',
+      'FortisLoop status, history, logs, and metrics',
+      'Concurrent requests for the same task and scope coalesce',
+      'a reliable `PASS` can be reused while its scope and evidence remain unchanged',
+      'neither consumes review budget',
+      'returns the same concise five-field JSON in both Standard and PTC modes',
+      'never steers automatically',
+      '7 automatic remediation messages per turn are counted only when the stop-time entry point actually delivers them',
+      "Streamlined the isolated verifier's instructions, context, and evidence",
+      'filtering unrelated project guidance, skill catalogs, development presets, time/progress notices, and repeated prompts',
+      "The host's original permissions, read-only inspection and query tools, and other allowed tools are retained",
+      'only known unrelated tools for writing, sending, management/planning control, child-Agent creation, schedule changes, and media generation are hidden in the verifier scope',
+      'A CUA tool declaration owned by the host scope may stay visible in requests even when tool restrictions cannot hide it',
+      'the verifier scope rejects execution of blocked tools',
+      'not a read-only, filesystem, or project sandbox',
+      'retained tools can still modify the environment',
+      'host permissions determine their actual capabilities',
+      'Evidence is limited to requirements, stage, irreversible-action state, execution and test evidence, workspace changes, and deliverables',
+      'A short five-field result is returned without an extra wrapper or cache and execution metadata',
+      'one FortisLoop service for budget, state, reliable `PASS` reuse, concurrent coalescing, stages, and rechecks',
+      'Workspace fingerprints cover only explicit file-tool paths from the current task, not the whole repository or `.git`',
+      'when coverage is unreliable, `PASS` is not reused across execution boundaries',
+      'Stop-time verification keeps automatic feedback and rechecks and the final result once the budget is exhausted',
+      'errors, cancellation, invalidation, and hidden states never count as a pass',
+      '^0.3.0-alpha.1 || >=0.4.0-alpha.1',
+      '`0.3.0-rc.5` host-testing baseline remains',
+      '`0.4.0-rc.1` offline installation and both call modes were verified',
+      'Published `v0.1.0-beta.6` and earlier assets keep their own historical ranges',
+      'a declared range does not mean every future version was tested',
     ]) {
       expect(enLatest.body).toContain(fact)
     }
     for (const fact of [
-      '发布版本、部署上线、对外发送',
-      '当前内容通过后才按原授权执行',
-      '会自动触发发布的版本标签须在推送前送审',
-      '须先获用户明确确认才返工',
-      '再次发布须另行授权',
-      '不自动递增版本号',
-      '提示词约束，不会拦截工具调用',
+      '唯一的无参 `verify_task` 工具',
+      'Standard 工具调用或自己的 PTC 程序内主动请求验收',
+      '取代未发布的有参 `fortisloop_action_review`',
+      '按当前任务和阶段核对',
+      '`PASS` 仅覆盖已验证范围，仍受原授权约束，不是任务完成',
+      '普通子 Agent、侧聊与 verifier 看不到该工具',
+      '未启动、预算耗尽、错误、取消或失效均不返回 `PASS`',
+      '已启动后的失败返回工具错误和 `error` 状态',
+      '共用同一个独立 verifier、证据与阶段规则、五类结论、本地测试门槛与每轮最多 8 次验收预算',
+      '共享 FortisLoop 状态、历史、日志和 metrics',
+      '同一任务同一范围的并发请求合流',
+      '可靠 `PASS` 在范围与证据未变时可复用',
+      '两者均不消耗验收次数',
+      '在 Standard 与 PTC 模式都直接返回同一五字段 JSON 短结果',
+      '从不自动 steer',
+      '每轮 7 条自动修复反馈只由停止时入口实际投递时计数',
+      '精简隔离 verifier 的上下文与证据',
+      '只保留验收所需说明、运行上下文和任务数据',
+      '过滤无关项目指导、skills 目录、开发预设、时间/进度和重复提示',
+      '保留宿主原本的权限、只读检查与查询工具及其他允许的工具',
+      '只在 verifier 作用域隐藏已知写入、发送、管理/规划控制、创建子 Agent、定时修改和媒体生成等无关工具',
+      '由宿主自有作用域提供且无法被工具限制隐藏声明的 CUA 工具仍可能出现在请求中',
+      '验收入口会在执行期拒绝调用',
+      '不是只读、文件系统或项目沙箱',
+      '保留工具仍可能修改环境，实际能力由宿主权限决定',
+      '证据仅带当前任务所需的需求、阶段、不可逆操作状态、执行与测试证据、工作区变化和交付内容',
+      '验收结果为简短五字段结构，不再包一层结果或附带缓存、执行元数据',
+      '主动与停止时入口由统一的 FortisLoop 服务管理预算、状态、可靠 `PASS` 复用、并发合流、阶段和复验',
+      '工作区指纹只覆盖当前任务显式文件工具路径，不读取整个仓库或 `.git`',
+      '覆盖不可靠时不在执行边界间复用 `PASS`',
+      '停止时验收继续按既有规则自动反馈与复验，预算耗尽后保留结论',
+      '错误、取消、失效和隐藏状态从不视为通过',
+      '^0.3.0-alpha.1 || >=0.4.0-alpha.1',
+      '保留 `0.3.0-rc.5` 宿主验证基线',
+      '`0.4.0-rc.1` 已验证离线安装和两种调用方式',
+      '已发布的 `v0.1.0-beta.6` 及更早资产继续保留各自历史区间',
+      '版本准入不代表每个未来版本均已实测',
     ]) {
       expect(zhLatest.body).toContain(fact)
     }
@@ -583,7 +654,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       'adding no model call or timed polling',
       'Settlement notices only continue the existing user task and are not treated as new user requirements',
     ]) {
-      expect(enLatest.body).toContain(fact)
+      expect(enPrevious.body).toContain(fact)
     }
     for (const fact of [
       '多 Agent 协作时，改为在根 Agent 结束当前用户任务轮次时统一整体验收',
@@ -598,13 +669,13 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       '被动门控只使用宿主事件与可选的子 Agent 状态查询，不增加模型调用或定时轮询',
       '结算通知只延续原用户任务，不当作新的用户需求',
     ]) {
-      expect(zhLatest.body).toContain(fact)
+      expect(zhPrevious.body).toContain(fact)
     }
 
-    expect(enPrevious.body).toContain('### Fixed')
-    expect(zhPrevious.body).toContain('### 修复')
-    expect(enPrevious.body).toContain('Corrected the version attribution')
-    expect(zhPrevious.body).toContain('修正 `0.1.0-beta.4` 发布说明的版本归因')
+    expect(enPrevious.body).toContain('### Added')
+    expect(zhPrevious.body).toContain('### 新增')
+    expect(enPrevious.body).toContain('publishing a release, deploying, or sending externally')
+    expect(zhPrevious.body).toContain('发布版本、部署上线、对外发送')
     expect(findEntry(enEntries, '0.1.0-beta.4').body).toContain('### Changed')
     expect(findEntry(zhEntries, '0.1.0-beta.4').body).toContain('### 变更')
     expect(findEntry(enEntries, '0.1.0-beta.4').body).not.toContain('### Fixed')
@@ -613,10 +684,10 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(findEntry(enEntries, '0.1.0-beta.1').body).toContain('### Added')
     expect(findEntry(zhEntries, '0.1.0-beta.1').body).toContain('### 新增')
 
-    expect(bulletCount(enLatest.body)).toBe(2)
-    expect(bulletCount(zhLatest.body)).toBe(2)
-    expect(bulletCount(enPrevious.body)).toBe(1)
-    expect(bulletCount(zhPrevious.body)).toBe(1)
+    expect(bulletCount(enLatest.body)).toBe(5)
+    expect(bulletCount(zhLatest.body)).toBe(5)
+    expect(bulletCount(enPrevious.body)).toBe(2)
+    expect(bulletCount(zhPrevious.body)).toBe(2)
     expect(bulletCount(findEntry(enEntries, '0.1.0-beta.4').body)).toBe(2)
     expect(bulletCount(findEntry(zhEntries, '0.1.0-beta.4').body)).toBe(2)
     expect(bulletCount(findEntry(enEntries, '0.1.0-beta.3').body)).toBe(6)
@@ -627,8 +698,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(bulletCount(findEntry(zhEntries, '0.1.0-beta.1').body)).toBe(13)
     expect(subheadingCount(enLatest.body)).toBe(2)
     expect(subheadingCount(zhLatest.body)).toBe(2)
-    expect(subheadingCount(enPrevious.body)).toBe(1)
-    expect(subheadingCount(zhPrevious.body)).toBe(1)
+    expect(subheadingCount(enPrevious.body)).toBe(2)
+    expect(subheadingCount(zhPrevious.body)).toBe(2)
     expect(subheadingCount(findEntry(enEntries, '0.1.0-beta.4').body)).toBe(1)
     expect(subheadingCount(findEntry(zhEntries, '0.1.0-beta.4').body)).toBe(1)
     expect(subheadingCount(findEntry(enEntries, '0.1.0-beta.3').body)).toBe(2)
@@ -728,25 +799,37 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).toContain('### Changed')
     expect(result.notes).toContain('### 新增')
     expect(result.notes).toContain('### 变更')
-    expect(result.notes).toContain('action-review')
-    expect(result.notes).toContain('multi-Agent')
-    expect(result.notes).toContain('操作送审')
-    expect(result.notes).toContain('多 Agent')
+    expect(result.notes).toContain('`verify_task`')
+    expect(result.notes).toContain('Standard tool call or from its own PTC program')
+    expect(result.notes).toContain('Standard 与 PTC')
+    expect(result.notes).not.toContain('In multi-Agent collaboration')
+    expect(result.notes).not.toContain('多 Agent 协作时')
     expect(result.notes).not.toContain('Corrected the version attribution')
     expect(result.notes).not.toContain('修正 `0.1.0-beta.4` 发布说明的版本归因')
     expect(result.notes).not.toContain('### Fixed')
+    expect(result.notes).not.toContain('### 修复')
     expect(result.notes).not.toContain('Mermaid CLI')
     expect(result.notes).not.toContain('# Changelog')
     expect(result.notes).not.toContain('# 更新日志')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
-    expect(previous.notes).toContain('Corrected the version attribution')
-    expect(previous.notes).toContain('修正 `0.1.0-beta.4` 发布说明的版本归因')
-    expect(previous.notes).toContain('### Fixed')
-    expect(previous.notes).toContain('### 修复')
-    expect(previous.notes).not.toContain('action-review')
-    expect(previous.notes).not.toContain('操作送审')
-    expect(previous.notes).not.toContain('multi-Agent')
+    expect(previous.notes).toContain('publishing a release, deploying, or sending externally')
+    expect(previous.notes).toContain('发布版本、部署上线、对外发送')
+    expect(previous.notes).toContain('### Added')
+    expect(previous.notes).toContain('### Changed')
+    expect(previous.notes).toContain('### 新增')
+    expect(previous.notes).toContain('### 变更')
+    expect(previous.notes).not.toContain('verify_task')
+    expect(previous.notes).toContain('multi-Agent')
+    const beta5 = extractReleaseNotes({ version: '0.1.0-beta.5', english: en, chinese: zh })
+    expect(beta5.notes).toBe(await readFile(fixturePath('0.1.0-beta.5'), 'utf8'))
+    expect(beta5.notes).toContain('Corrected the version attribution')
+    expect(beta5.notes).toContain('修正 `0.1.0-beta.4` 发布说明的版本归因')
+    expect(beta5.notes).toContain('### Fixed')
+    expect(beta5.notes).toContain('### 修复')
+    expect(beta5.notes).not.toContain('action-review')
+    expect(beta5.notes).not.toContain('操作送审')
+    expect(beta5.notes).not.toContain('multi-Agent')
     const beta4 = extractReleaseNotes({ version: '0.1.0-beta.4', english: en, chinese: zh })
     expect(beta4.notes).toBe(await readFile(fixturePath('0.1.0-beta.4'), 'utf8'))
     expect(beta4.notes).toContain('Installed but not running')
@@ -805,7 +888,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
     const snapshot = await readFile(NOTES_SNAPSHOT, 'utf8')
     expect(result.notes).toBe(snapshot)
-    expect(result.prerelease).toBe(true)
+    expect(result.prerelease).toBe(false)
     expect(snapshot.startsWith('## English\n\n')).toBe(true)
     expect(snapshot).toContain('\n\n## 简体中文\n\n')
     expect(snapshot.endsWith('\n')).toBe(true)
@@ -824,8 +907,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
-    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
-    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
+    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(5)
+    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(5)
     expect(result.english.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
     expect(result.chinese.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
     expect(result.english).toContain('### Added')

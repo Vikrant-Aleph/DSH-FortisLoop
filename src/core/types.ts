@@ -39,6 +39,174 @@ export interface VerificationResult {
 
 export type TestOutcome = 'passed' | 'failed' | 'unknown'
 
+/**
+ * When in the task lifecycle a review is requested. The stage is inferred from
+ * the real user requirements and observed execution state, never from which
+ * entry point (passive stop hook or the verify_task tool) triggered the review.
+ */
+export type VerificationStage = 'completion' | 'pre-action' | 'post-action'
+
+/** Full coverage, or incremental recheck that may reuse an unchanged prior PASS. */
+export type VerificationMode = 'full' | 'incremental'
+
+/** Hard-to-reverse external action categories recognised by the evidence layer. */
+export type IrreversibleKind =
+  'release' | 'deploy' | 'publish' | 'push' | 'send' | 'upload' | 'delete' | 'payment' | 'other'
+
+/** Why a prior PASS must not be reused for the current review. */
+export type EvidenceReuseBlocker =
+  | 'no-previous-pass'
+  | 'different-session'
+  | 'different-project'
+  | 'task-changed'
+  | 'requirements-changed'
+  | 'scope-changed'
+  | 'stage-incompatible'
+  | 'workspace-unavailable'
+  | 'workspace-changed'
+  | 'evidence-changed'
+  | 'gate-changed'
+  | 'unresolved-findings'
+  | 'incomplete-pass-scope'
+
+export type RequirementSource = 'original' | 'clarification' | 'correction'
+
+/** A requirement id that belongs to one of the recheck priority groups. */
+export interface EvidenceRecheckFocus {
+  /** Requirement ids with unresolved findings from the preceding review. */
+  unresolved: string[]
+  /** Requirement ids added or amended since the reused PASS. */
+  added: string[]
+  /** Requirement ids whose supporting execution evidence changed since the reused PASS. */
+  affected: string[]
+}
+
+/** One unresolved finding carried forward from the immediately preceding review. */
+export interface PriorFinding {
+  requirementId?: string
+  requirement: string
+  finding: string
+  suggestion: string
+  type?: IssueType
+}
+
+/** Compatibility alias for callers that already imported the earlier name. */
+export type EvidenceUnresolvedFinding = PriorFinding
+
+/** Which inputs were shortened or dropped by the deterministic bounds. */
+export interface EvidenceTruncation {
+  requirements: boolean
+  evidence: boolean
+  workspace: boolean
+  deliverable: boolean
+  artifacts: boolean
+}
+
+/**
+ * The scope a review must account for. `requirementIds` is always the complete
+ * effective requirement set, not a subset; mode/focus only affect how a recheck
+ * may reuse evidence and which gaps are presented first.
+ */
+export interface ReviewScope {
+  /** Stable identity of the requirement chain (task). New substantive requests replace it. */
+  taskKey: string
+  stage: VerificationStage
+  mode: VerificationMode
+  requirementIds: string[]
+  boundarySeq: number
+  /** Prior PASS boundary used by incremental recheck; null for full reviews. */
+  sinceSeq: number | null
+  focus: EvidenceRecheckFocus
+}
+
+export interface WorkspaceFileState {
+  path: string
+  digest?: string
+  change?: 'added' | 'modified' | 'deleted' | 'unchanged' | 'unknown'
+}
+
+/**
+ * Actual workspace observation supplied by the Host adapter. `reliable` must
+ * only be true when the fingerprint was computed from a complete, stable read;
+ * truncated content or a list of paths is not a substitute.
+ */
+export interface WorkspaceState {
+  root?: string
+  fingerprint?: string
+  reliable: boolean
+  /** Optional observed-changes subset (at most 64 entries), never a full manifest. */
+  files?: readonly WorkspaceFileState[]
+  /** Session seq at which the observation was made and remained unchanged. */
+  boundarySeq?: number
+  reason?: string
+}
+
+/** Reliable inputs required before a PASS may be reused across execution windows. */
+export interface EvidenceFingerprint {
+  key: string
+  sessionId?: string
+  projectRoot?: string
+  taskKey: string
+  stage: VerificationStage
+  requirementRevision: string
+  evidenceRevision: string
+  /** Present only when the adapter supplied a reliable workspace fingerprint. */
+  workspace?: string
+  boundarySeq: number
+  gate: 'not-required' | 'satisfied' | 'unsatisfied'
+  /** True only when every factor needed for safe cross-window reuse is actual and reliable. */
+  cacheable: boolean
+  blockers: readonly EvidenceReuseBlocker[]
+}
+
+/** Inputs for the pure fingerprint computation used by the service and adapter. */
+export interface EvidenceFingerprintInput {
+  scope: ReviewScope
+  sessionId?: string
+  projectRoot?: string
+  requirementRevision: string
+  evidenceRevision: string
+  gate: TestGate
+  workspace?: WorkspaceState
+}
+
+/** A prior PASS whose unchanged scope may be reused. */
+export interface EvidencePassBaseline {
+  scope: ReviewScope
+  fingerprint: EvidenceFingerprint
+}
+
+/** Path-keyed workspace change with its key diff or observation digest. */
+export interface EvidenceFileChange {
+  path: string
+  change: 'added' | 'modified' | 'deleted' | 'renamed' | 'unknown'
+  diff?: string
+  digest?: string
+  truncated?: boolean
+}
+
+/**
+ * State of an irreversible external operation inferred from real requirements
+ * and successful tool results. A pre-action PASS means prerequisites were
+ * reviewed; it never means the operation was executed.
+ */
+export interface IrreversibleState {
+  required: boolean
+  executed: boolean
+  /** Required operation categories inferred from the real user requirements. */
+  kinds: readonly IrreversibleKind[]
+  /** Actual categories observed in successful tool evidence; never downstream CI/release completion. */
+  executedKinds?: readonly IrreversibleKind[]
+  evidenceSeqs: readonly number[]
+  summary?: string
+}
+
+export interface EvidenceTestCounts {
+  passed: number
+  failed: number
+  skipped?: number
+}
+
 /** Kind of one concrete action shown under a verification group row. */
 export type StatusActivityKind =
   | 'thinking'
@@ -100,6 +268,14 @@ export type EvidenceRecord =
       test: boolean
       testOutcome: TestOutcome | null
       output: string
+      /** Exit status when the call is a shell/test command and one is authoritative or visible. */
+      exitCode?: number | null
+      /** Parsed pass/fail/skip counts for test runs, only when the output states them. */
+      testCounts?: EvidenceTestCounts
+      /** Key error/failure lines, bounded and redacted. Never the full verbose log. */
+      errors?: readonly string[]
+      /** Path-keyed observed changes for a mutating call. */
+      changes?: readonly EvidenceFileChange[]
     }
 
 export interface TestGate {
@@ -127,6 +303,8 @@ export interface FinalToolOutcome {
 
 /** A real user requirement or decision in chronological order. */
 export interface RequirementRecord {
+  /** Stable id (`R1`, `R2`, ...) used by scope/focus across rechecks. */
+  id?: string
   /** The user's own text, kept in order and not rewritten. */
   text: string
   /**
@@ -134,6 +312,11 @@ export interface RequirementRecord {
    * follow-up such as "the second one". It is context, never a requirement.
    */
   context?: string
+  /** Turn in which the requirement was stated. */
+  turn?: number
+  /** Session event seq where the requirement was stated. */
+  seq?: number
+  source?: RequirementSource
 }
 
 /** Read-only result from an injected artifact reader; the plugin bounds and redacts it later. */
@@ -148,6 +331,17 @@ export interface FileArtifact {
   path: string
   content: string
   truncated?: boolean
+}
+
+/**
+ * The exact pending operation a main Agent asks FortisLoop to review before
+ * executing it. This is untrusted review input, never a user requirement or
+ * evidence that anything has been executed.
+ */
+export interface PendingAction {
+  action: string
+  target: string
+  candidate: string
 }
 
 export interface EvidenceSnapshot {
@@ -169,6 +363,54 @@ export interface EvidenceSnapshot {
   priorClarifications?: readonly Clarification[]
   /** Actual file contents for task-scoped change tools, bounded and redacted. */
   artifacts?: readonly FileArtifact[]
+  /** Complete review scope computed for the unified builder. Optional for legacy fixtures. */
+  scope?: ReviewScope
+  /** Freshness/reuse fingerprint computed for the unified builder. */
+  fingerprint?: EvidenceFingerprint
+  /** Inferred irreversible-operation state, present when the task requires one. */
+  irreversible?: IrreversibleState
+  /** Final observed workspace changes, path-keyed and bounded. */
+  workspaceChanges?: readonly EvidenceFileChange[]
+  /** Unresolved findings from the preceding review; data, never new requirements. */
+  previousFindings?: readonly PriorFinding[]
+  /** Set when bounds shortened or dropped input material that a PASS must not silently ignore. */
+  truncated?: EvidenceTruncation
+  /**
+   * Present only for a pre-execution action authorization gate. It is data the
+   * main Agent proposes to execute, not one of the requirements or evidence.
+   * Legacy compatibility only; unified reviews express this with `scope.stage`
+   * and `irreversible`.
+   */
+  pendingAction?: PendingAction
+}
+
+/** Unified input for both the passive entry point and the no-argument verify_task tool. */
+export interface VerificationSnapshotInput {
+  events: readonly EventLike[]
+  turn: number
+  boundarySeq?: number | undefined
+  finalOutcomes?: ReadonlyMap<string, FinalToolOutcome> | undefined
+  /** Session identity for cache isolation. */
+  sessionId?: string | undefined
+  /** Canonical project root (session cwd) for cache isolation. */
+  projectRoot?: string | undefined
+  /** Actual workspace observation from the adapter; absence is treated as unreliable. */
+  workspace?: WorkspaceState | undefined
+  /** Prior PASS whose unchanged scope may be reused. */
+  previousPass?: EvidencePassBaseline | undefined
+  /** Requirement ids carrying unresolved findings from the preceding review. */
+  unresolved?: readonly string[] | undefined
+  /** Structured unresolved findings carried forward from the preceding review. */
+  previousFindings?: readonly PriorFinding[] | undefined
+  /** Deprecated input alias accepted for compatibility; normalized into previousFindings. */
+  unresolvedFindings?: readonly PriorFinding[] | undefined
+  readArtifact?: ArtifactReader | undefined
+  forceContinuation?: boolean | undefined
+  continuationTurns?: readonly number[] | undefined
+  /** Disable incremental reuse and recompute a full scope. */
+  forceFull?: boolean | undefined
+  /** Entry-point metadata only; never influences stage inference. */
+  trigger?: ReviewTrigger | undefined
 }
 
 /** A compromised or timed-out verification is an ERROR; it is never a pass. */
@@ -203,6 +445,9 @@ export type ReviewOutcome =
 /** Kept as a convenient name for existing core call sites. */
 export type VerifyResult = ReviewOutcome
 
+/** Which entry point published a status row. Missing means the passive completion check. */
+export type ReviewTrigger = 'completion' | 'action'
+
 /** Short, non-sensitive status publication carried by the log and the in-reply row. */
 export interface PublicStatus {
   state: ReviewPhase
@@ -213,6 +458,10 @@ export interface PublicStatus {
   code?: ReviewErrorCode
   /** Concrete actions retained for optional status-row activity display. */
   activities?: readonly StatusActivity[]
+  /** Explicit only for the managed action-review entry point. */
+  trigger?: ReviewTrigger
+  /** Calling tool call id, explicit only for the managed action-review entry point. */
+  callId?: string
 }
 
 export interface LogEntry {
@@ -222,4 +471,6 @@ export interface LogEntry {
   state: ReviewPhase
   code?: ReviewErrorCode
   detail?: string
+  trigger?: ReviewTrigger
+  callId?: string
 }

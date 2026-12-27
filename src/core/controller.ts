@@ -3,37 +3,55 @@
  * five business verdicts, plugin-side ERROR, bounded remediation/recheck,
  * clarification waiting, deduplication, cancellation, and status history.
  *
- * The controller is host-agnostic. Each stop supplies a `verify` closure and
- * lifecycle inputs; the adapter supplies a `steer` callback and the host's
- * currently waiting user-question texts.
+ * Both entry points (`handleTurnStopping` and the no-argument `verify_task`
+ * tool via `handleVerifyTask`) are thin wrappers over one private
+ * `requestReview` pipeline. They share the verifier, prompt, scope, budget,
+ * PASS cache, statuses, history, in-flight coalescing and invalidation. Only
+ * delivery (steer vs tool result) and diagnostic source metadata differ.
  */
 
+import type { ResolvedConfig } from './config.js'
+import {
+  ReviewCoordinator,
+  ReviewFlight,
+  type ReviewActiveWaiter,
+  type ReviewInitiator,
+  type ReviewWaiterOutcome,
+  type RecentPassEntry,
+} from './coordinator.js'
+import { isContinuationRequirementText, isTruncatedTurn, normalizePendingAction } from './evidence.js'
+import { buildVerificationSnapshot, canReusePass } from './evidence-unified.js'
 import {
   clarificationKey,
   dedupeClarifications,
   formatVerificationFeedback,
   isFeedbackVerdict,
+  publicDetailForActiveReviewEnded,
   publicDetailForError,
   publicDetailForResult,
 } from './feedback.js'
-import { buildEvidenceSnapshot, isContinuationRequirementText, isTruncatedTurn } from './evidence.js'
 import type {
   ActivityReporter,
   ArtifactReader,
   Clarification,
   EventLike,
+  EvidenceFingerprint,
+  EvidencePassBaseline,
   EvidenceSnapshot,
   FinalToolOutcome,
   Language,
   LogEntry,
+  PendingAction,
+  PriorFinding,
   PublicStatus,
   ReviewErrorCode,
   ReviewPhase,
+  ReviewScope,
   StatusActivity,
   VerificationResult,
   VerifyResult,
+  WorkspaceState,
 } from './types.js'
-import type { ResolvedConfig } from './config.js'
 
 /** Default independent verification attempts per task: up to eight checks. */
 export const MAX_REVIEWS_PER_TASK = 8
@@ -44,24 +62,96 @@ export const MAX_RETAINED_STATUSES_PER_SESSION = 32
 /** Most concrete activity rows shown under one verification group. */
 export const MAX_STATUS_ACTIVITIES = 64
 
-export interface TurnStoppingInput {
+const ABORTED = Symbol('fortisloop-aborted')
+
+/**
+ * Resolve with an abort sentinel as soon as the supplied signal aborts. The
+ * losing task promise is always observed so a late verifier rejection cannot
+ * become an unhandled rejection after the request already returned.
+ */
+async function raceWithSignal<T>(task: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
+  if (signal.aborted) {
+    void task.then(
+      () => undefined,
+      () => undefined,
+    )
+    return ABORTED
+  }
+  return await new Promise<T | typeof ABORTED>((resolve, reject) => {
+    let settled = false
+    const onAbort = (): void => finish(() => resolve(ABORTED))
+    const finish = (complete: () => void): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      complete()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    task.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    )
+  })
+}
+
+interface ReviewInputBase {
   sessionId: string
   turn: number
   boundarySeq: number
   events: readonly EventLike[]
   signal: AbortSignal
-  /** False for subagents, side conversations, and other non-main sessions. */
-  eligible: boolean
+  /** False when the Host's equivalent passive gate defers this review. */
+  eligible?: boolean | undefined
   outcomes?: ReadonlyMap<string, FinalToolOutcome> | undefined
-  /** Questions the host confirms are currently being asked and awaited by the main Agent. */
+  /** Questions the host confirms are currently awaited by the main Agent. */
   waitingQuestions?: readonly string[] | undefined
   /** Optional read-only file-content reader used only for task-scoped change artifacts. */
   readArtifact?: ArtifactReader | undefined
+  /** Canonical project root (session cwd) for cache isolation. */
+  projectRoot?: string | undefined
+  /** Reliable workspace observation from the Host; absence disables PASS reuse. */
+  workspace?: WorkspaceState | undefined
+  /** Legacy pre-execution candidate; unified `scope.stage` replaces it. */
+  pendingAction?: PendingAction | undefined
   verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, report: ActivityReporter) => Promise<VerifyResult>
-  steer: (text: string) => void
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
   isCurrent?: (() => boolean | Promise<boolean>) | undefined
 }
+
+export interface TurnStoppingInput extends ReviewInputBase {
+  /** False for subagents, side conversations, and other non-main sessions. */
+  eligible: boolean
+  steer: (text: string) => void
+}
+
+/**
+ * Input for one explicit `verify_task` call. The public tool is parameterless;
+ * the controller builds the same evidence snapshot as the passive stop hook
+ * from the current session events and the adapter's reliable workspace read.
+ */
+export interface ActionReviewInput extends ReviewInputBase {
+  callId: string
+}
+
+/** Preferred name for the active entry point input; old callers may use ActionReviewInput. */
+export type VerifyTaskInput = ActionReviewInput
+
+/** Why a managed action review did not start. None of these are approvals. */
+export type ActionReviewNotStartedReason =
+  'disabled' | 'busy' | 'budget' | 'no-snapshot' | 'gate' | 'defer' | 'aborted'
+
+/**
+ * Result of the active entry point. Only `verdict` carries a business result;
+ * every error, cancellation and not-started result is an `isError` tool call.
+ * The tool renders only the five-field verification verdict, never this wrapper.
+ */
+export type ActionReviewResult =
+  | { kind: 'verdict'; verdict: VerificationResult; attempt: number }
+  | { kind: 'error'; code: ReviewErrorCode; attempt: number }
+  | { kind: 'cancelled'; attempt: number }
+  | { kind: 'not-started'; reason: ActionReviewNotStartedReason }
+
+export type VerifyTaskResult = ActionReviewResult
 
 /** Source hint supplied by the Host when a real user input arrives. */
 export interface UserInputHint {
@@ -89,13 +179,14 @@ interface TaskState {
   reviewCount: number
   steerCount: number
   lastBoundarySeq: number
-  inFlight: boolean
-  invalidated: boolean
-  /** A prior review asked for INCOMPLETE/UNVERIFIED; a later stop may recheck. */
+  /** A prior verdict allows a later stop to request verification again. */
   awaitingNextReview: boolean
   /** A clarification feedback was sent; stops pass until a real user answer arrives. */
   awaitingUser: boolean
-  abort: AbortController
+  /** Requirement ids carrying unresolved findings from the preceding review. */
+  unresolved?: readonly string[] | undefined
+  /** Concrete short findings from the preceding review, in stable order. */
+  previousFindings?: readonly PriorFinding[] | undefined
 }
 
 /** Per-session clarification memory: asked/pending/answered keys survive turn boundaries. */
@@ -108,6 +199,16 @@ interface ClarificationState {
   answerTurns: Set<number>
 }
 
+interface FlightArgs {
+  flight: ReviewFlight
+  input: ActionReviewInput | TurnStoppingInput
+  source: ReviewInitiator
+  snapshot: EvidenceSnapshot
+  verifierSnapshot: EvidenceSnapshot
+  report: ActivityReporter
+  state: TaskState
+}
+
 /**
  * State is isolated by session and turn. Budgets reset for a new turn after a
  * valid user answer; clarification memory stays in the session until the task
@@ -118,6 +219,8 @@ export class FortisLoopController {
   private readonly statuses = new Map<string, Map<number, PublicStatus>>()
   private readonly histories = new Map<string, Map<number, PublicStatus[]>>()
   private readonly clarifications = new Map<string, ClarificationState>()
+  private readonly coordinator = new ReviewCoordinator()
+  private readonly flightTasks = new WeakMap<ReviewFlight, TaskState>()
   private disposed = false
 
   constructor(private readonly deps: ControllerDeps) {}
@@ -159,195 +262,671 @@ export class FortisLoopController {
   }
 
   /**
-   * Handle one awaited `agent/turn-stopping` notification. The returned
-   * promise is the same promise the host awaits; duplicates and terminal
-   * states return immediately without issuing another request.
+   * Passive completion entry point. It is a thin delivery wrapper: the shared
+   * request pipeline owns the attempt, and this path only supplies the steer
+   * callback used for passive remediation and clarification feedback.
    */
   async handleTurnStopping(input: TurnStoppingInput): Promise<void> {
-    if (this.disposed || !this.deps.config.enabled || !input.eligible) return
-    if (input.signal.aborted) return
-    if (isTruncatedTurn(input.events, input.turn)) return
-    // A host-confirmed pending user question means the main Agent is already
-    // waiting for the human. Yield now: no verification, no duplicate question.
-    if ((input.waitingQuestions?.length ?? 0) > 0) return
-
-    const sessionClarification = this.ensureClarification(input.sessionId)
-    if (
-      sessionClarification.pending.length > 0 &&
-      !sessionClarification.userResponded &&
-      sessionClarification.awaitingUser
-    ) {
-      return
-    }
-
-    let snapshot: EvidenceSnapshot | null
-    try {
-      const answeredPending = sessionClarification.pending.length > 0 && sessionClarification.userResponded
-      if (answeredPending) sessionClarification.answerTurns.add(input.turn)
-      snapshot = buildEvidenceSnapshot(input.events, input.turn, input.outcomes, {
-        ...(answeredPending ? { continuationTurns: [...sessionClarification.answerTurns] } : {}),
-        ...(input.readArtifact === undefined ? {} : { readArtifact: input.readArtifact }),
-      })
-    } catch {
-      return
-    }
-    if (snapshot === null) return
-
-    let sessionTasks = this.tasks.get(input.sessionId)
-    if (sessionTasks === undefined) {
-      sessionTasks = new Map()
-      this.tasks.set(input.sessionId, sessionTasks)
-    }
-    let state = sessionTasks.get(input.turn)
-    if (state === undefined) {
-      state = {
-        turn: input.turn,
-        reviewCount: 0,
-        steerCount: 0,
-        lastBoundarySeq: input.boundarySeq,
-        inFlight: false,
-        invalidated: false,
-        awaitingNextReview: true,
-        awaitingUser: false,
-        abort: new AbortController(),
-      }
-      sessionTasks.set(input.turn, state)
-    } else {
-      if (state.inFlight || state.invalidated) return
-      if (input.boundarySeq <= state.lastBoundarySeq) return
-      if (state.awaitingUser) {
-        if (!sessionClarification.userResponded) return
-        state.awaitingUser = false
-      } else if (!state.awaitingNextReview) {
-        return
-      }
-      if (state.reviewCount >= MAX_REVIEWS_PER_TASK) return
-      state.lastBoundarySeq = input.boundarySeq
-    }
-
-    state.invalidated = false
-    state.inFlight = true
-    state.reviewCount += 1
-    const attempt = state.reviewCount
-    const activities: StatusActivity[] = []
-    const report = (activity: StatusActivity): void => recordActivity(activities, activity)
-    this.publishStatus(input.sessionId, 'reviewing', input.turn, {}, activities)
-
-    const verifySignal = AbortSignal.any([input.signal, state.abort.signal])
-    const priorClarifications =
-      sessionClarification.pending.length > 0 ? sessionClarification.pending : undefined
-    const verifierSnapshot: EvidenceSnapshot =
-      priorClarifications === undefined ? snapshot : { ...snapshot, priorClarifications }
-    let result: VerifyResult
-    try {
-      result = await input.verify(verifierSnapshot, verifySignal, report)
-    } catch {
-      result =
-        verifySignal.aborted || state.invalidated
-          ? { kind: 'cancelled' }
-          : { kind: 'error', code: 'request-failed' }
-    }
-
-    // The task may have been replaced, cleared, or disposed while we awaited.
-    if (this.disposed) return
-    if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
-
-    if (state.invalidated || input.signal.aborted || state.abort.signal.aborted) {
-      this.suspendTask(input.sessionId, state)
-      return
-    }
-    let current = true
-    if (input.isCurrent !== undefined) {
-      try {
-        current = await input.isCurrent()
-      } catch {
-        current = false
-      }
-    }
-    // Keep the task in-flight during the async freshness check so input,
-    // disposal, turn changes, or evidence invalidation arriving meanwhile
-    // still abort and discard this attempt.
-    if (this.disposed) return
-    if (this.tasks.get(input.sessionId)?.get(input.turn) !== state) return
-    state.inFlight = false
-    if (!current || state.invalidated || input.signal.aborted || state.abort.signal.aborted) {
-      this.suspendTask(input.sessionId, state)
-      return
-    }
-    if (result.kind === 'cancelled') {
-      this.suspendTask(input.sessionId, state)
-      return
-    }
-    if (result.kind === 'error') {
-      this.finishError(input.sessionId, state, result.code, snapshot.language)
-      return
-    }
-
-    const verdict = result.verdict
-    if (verdict.verdict === 'PASS') {
-      this.completeClarifications(input.sessionId, true)
-      state.awaitingNextReview = false
-      state.awaitingUser = false
-      this.publishStatus(input.sessionId, 'passed', state.turn, {
-        detail: publicDetailForResult(verdict, snapshot.language),
-      })
-      return
-    }
-    if (verdict.verdict === 'BLOCKED') {
-      this.completeClarifications(input.sessionId, true)
-      state.awaitingNextReview = false
-      state.awaitingUser = false
-      this.publishStatus(input.sessionId, 'blocked', state.turn, {
-        detail: publicDetailForResult(verdict, snapshot.language),
-      })
-      return
-    }
-    if (verdict.verdict === 'NEEDS_CLARIFICATION') {
-      this.handleClarificationResult(input, state, verdict, snapshot.language, attempt)
-      return
-    }
-
-    // INCOMPLETE or UNVERIFIED: clear any prior pending questions; a fresh
-    // non-clarification verdict supersedes them. Resolved answers are remembered
-    // only for this session's dedupe memory.
-    this.completeClarifications(input.sessionId, false)
-    state.awaitingUser = false
-    const verdictState: ReviewPhase = verdict.verdict === 'INCOMPLETE' ? 'incomplete' : 'unverified'
-    const detail = publicDetailForResult(verdict, snapshot.language)
-    const canFeedback = state.reviewCount < MAX_REVIEWS_PER_TASK && state.steerCount < MAX_STEERS_PER_TASK
-    if (canFeedback && isFeedbackVerdict(verdict.verdict)) {
-      let feedback: string
-      try {
-        feedback = formatVerificationFeedback(verdict, attempt, MAX_REVIEWS_PER_TASK, snapshot.language) ?? ''
-      } catch {
-        this.finishError(input.sessionId, state, 'steer-failed', snapshot.language)
-        return
-      }
-      try {
-        input.steer(feedback)
-      } catch {
-        this.finishError(input.sessionId, state, 'steer-failed', snapshot.language)
-        return
-      }
-      state.steerCount += 1
-      state.awaitingNextReview = true
-    } else {
-      state.awaitingNextReview = false
-    }
-    this.publishStatus(input.sessionId, verdictState, state.turn, { detail })
-    return
+    await this.requestReview(input, 'completion')
   }
 
-  /** Handle a validated NEEDS_CLARIFICATION result: ask at most once, then yield. */
-  private handleClarificationResult(
-    input: TurnStoppingInput,
-    state: TaskState,
+  /**
+   * Active `verify_task` entry point. It calls the same request pipeline and
+   * returns the tool-facing union; the Host renders only the five-field
+   * VerificationResult. No parameterized candidate is required.
+   */
+  async handleVerifyTask(input: VerifyTaskInput): Promise<VerifyTaskResult> {
+    return await this.requestReview(input, 'action')
+  }
+
+  /** Backwards-compatible name for the active entry point; no second logic path. */
+  async handleActionReview(input: ActionReviewInput): Promise<ActionReviewResult> {
+    return await this.handleVerifyTask(input)
+  }
+
+  private createTaskState(turn: number, boundarySeq: number): TaskState {
+    return {
+      turn,
+      reviewCount: 0,
+      steerCount: 0,
+      lastBoundarySeq: boundarySeq,
+      awaitingNextReview: true,
+      awaitingUser: false,
+    }
+  }
+
+  private skipped(reason: ActionReviewNotStartedReason): ActionReviewResult {
+    return { kind: 'not-started', reason }
+  }
+
+  /** Status/log source metadata: only the entry point that actually started the attempt. */
+  private sourceExtras(flight: ReviewFlight): { trigger?: 'action' | 'completion'; callId?: string } {
+    if (flight.initiator !== 'action') return {}
+    // Active flights always carry the calling tool id; passive flights return above.
+    return { trigger: 'action', callId: flight.callId as string }
+  }
+
+  private scopeKeyFor(snapshot: EvidenceSnapshot): string {
+    // The unified builder always fills scope and fingerprint. Including the
+    // whole fingerprint key keeps same-seq snapshots with different evidence,
+    // workspace or focus apart instead of silently coalescing them.
+    const scopeKey = ReviewCoordinator.scopeKey(snapshot.scope as ReviewScope)
+    // Scope fields alone cannot distinguish two same-seq snapshots whose
+    // evidence/workspace actually differ. The fingerprint key covers those
+    // reliable factors; without one, fail closed and do not coalesce.
+    return `${scopeKey}|fp:${(snapshot.fingerprint as EvidenceFingerprint).key}`
+  }
+
+  /**
+   * True only when the prior PASS may be reused without running a verifier.
+   * A missing/unreliable fingerprint, changed scope/fingerprint factors, or a
+   * verifier error all fail closed into a fresh verification.
+   */
+  private passIsReusable(entry: RecentPassEntry, snapshot: EvidenceSnapshot): boolean {
+    return (
+      (snapshot.fingerprint as EvidenceFingerprint).cacheable === true &&
+      canReusePass(entry.baseline, snapshot).reusable
+    )
+  }
+
+  /** Await the adapter freshness predicate without letting cancellation hang behind it. */
+  private async fresh(input: ActionReviewInput | TurnStoppingInput, signal: AbortSignal): Promise<boolean> {
+    const predicate = input.isCurrent
+    if (predicate === undefined) return !signal.aborted
+    const check = Promise.resolve()
+      .then(() => predicate())
+      .then(
+        (value) => value === true,
+        () => false,
+      )
+    const raced = await raceWithSignal(check, signal)
+    return raced !== ABORTED && raced === true
+  }
+
+  private unresolvedRequirementIds(
+    snapshot: EvidenceSnapshot,
     verdict: VerificationResult,
-    language: Language,
-    attempt: number,
-  ): void {
-    const ledger = this.ensureClarification(input.sessionId)
-    const incoming = dedupeClarifications(verdict.clarifications)
+  ): readonly string[] | undefined {
+    const scopeIds = (snapshot.scope as ReviewScope).requirementIds
+    if (verdict.issues.length === 0) return undefined
+    const unresolved = new Set<string>()
+    for (const issue of verdict.issues) {
+      if (scopeIds.includes(issue.requirement)) {
+        unresolved.add(issue.requirement)
+        continue
+      }
+      const matched = snapshot.requirements?.find(
+        (record) =>
+          record.id !== undefined &&
+          (record.id === issue.requirement || record.text.trim() === issue.requirement.trim()),
+      )
+      if (matched?.id !== undefined && scopeIds.includes(matched.id)) unresolved.add(matched.id)
+    }
+    // If the verifier phrased an issue outside the stable ids, fail conservatively
+    // and let the recheck focus cover the complete requirement set.
+    if (unresolved.size === 0) return [...scopeIds]
+    return [...unresolved]
+  }
+
+  /**
+   * Keep the concrete, already-bounded finding/suggestion text from the last
+   * non-PASS verdict so a recheck can lead with unresolved work without
+   * turning those findings into new requirements.
+   */
+  private previousFindingsFor(
+    snapshot: EvidenceSnapshot,
+    verdict: VerificationResult,
+  ): readonly PriorFinding[] | undefined {
+    const scopeIds = (snapshot.scope as ReviewScope).requirementIds
+    const findings: PriorFinding[] = []
+    const seen = new Set<string>()
+    for (const issue of verdict.issues) {
+      const requirement = issue.requirement.trim()
+      const finding = issue.finding.trim()
+      const suggestion = issue.suggestion.trim()
+      if (requirement.length === 0 || (finding.length === 0 && suggestion.length === 0)) continue
+      let requirementId: string | undefined
+      if (scopeIds.includes(requirement)) {
+        requirementId = requirement
+      } else {
+        const matched = snapshot.requirements?.find(
+          (record) =>
+            record.id !== undefined && (record.id === requirement || record.text.trim() === requirement),
+        )
+        if (matched?.id !== undefined && scopeIds.includes(matched.id)) requirementId = matched.id
+      }
+      const key = `${requirementId ?? ''}|${requirement}|${issue.type}|${finding}|${suggestion}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      findings.push({
+        ...(requirementId === undefined ? {} : { requirementId }),
+        requirement,
+        finding,
+        suggestion,
+        type: issue.type,
+      })
+    }
+    return findings.length === 0 ? undefined : findings
+  }
+
+  /**
+   * One shared request pipeline. `source` only selects delivery and diagnostic
+   * metadata; evidence, budget accounting, PASS reuse, coalescing, freshness,
+   * invalidation and terminal state are identical for both entry points.
+   */
+  private async requestReview(
+    input: ActionReviewInput | TurnStoppingInput,
+    source: ReviewInitiator,
+  ): Promise<ActionReviewResult> {
+    const passive = source === 'completion'
+    if (this.disposed || !this.deps.config.enabled) return this.skipped('disabled')
+    if (input.signal.aborted) return this.skipped('aborted')
+    if (input.eligible === false) return this.skipped('defer')
+    if (isTruncatedTurn(input.events, input.turn)) return this.skipped('gate')
+    if ((input.waitingQuestions?.length ?? 0) > 0) return this.skipped('gate')
+
+    let ledger = this.ensureClarification(input.sessionId)
+    // Clarification is a real user decision, not an entry-point strategy.
+    // Until the user actually answers, neither the passive stop hook nor an
+    // explicit verify_task call may start another attempt.
+    if (ledger.pending.length > 0 && !ledger.userResponded && ledger.awaitingUser) {
+      return this.skipped('gate')
+    }
+
+    // A cache/freshness check or a coalesced flight can change the right move
+    // while it is awaited; retry re-evaluates the current facts.
+    for (;;) {
+      ledger = this.ensureClarification(input.sessionId)
+
+      const existingTask = this.tasks.get(input.sessionId)?.get(input.turn)
+      const recentPass = this.coordinator.recentPass(input.sessionId, input.turn)
+      const answeredPending = ledger.pending.length > 0 && ledger.userResponded
+      if (answeredPending) ledger.answerTurns.add(input.turn)
+
+      let snapshot: EvidenceSnapshot | null
+      try {
+        snapshot = buildVerificationSnapshot({
+          events: input.events,
+          turn: input.turn,
+          boundarySeq: input.boundarySeq,
+          ...(input.outcomes === undefined ? {} : { finalOutcomes: input.outcomes }),
+          sessionId: input.sessionId,
+          ...(input.projectRoot === undefined ? {} : { projectRoot: input.projectRoot }),
+          ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+          ...(recentPass === undefined ? {} : { previousPass: recentPass.baseline }),
+          ...(existingTask?.unresolved === undefined ? {} : { unresolved: existingTask.unresolved }),
+          ...(existingTask?.previousFindings === undefined
+            ? {}
+            : { previousFindings: existingTask.previousFindings }),
+          ...(input.readArtifact === undefined ? {} : { readArtifact: input.readArtifact }),
+          trigger: source,
+          ...(answeredPending ? { continuationTurns: [...ledger.answerTurns] } : {}),
+        })
+        if (snapshot !== null && input.pendingAction !== undefined) {
+          const normalized = normalizePendingAction(input.pendingAction)
+          if (normalized === null) snapshot = null
+          else {
+            const withPendingAction: EvidenceSnapshot = { ...snapshot, pendingAction: normalized }
+            delete withPendingAction.deliverable
+            snapshot = withPendingAction
+          }
+        }
+      } catch {
+        snapshot = null
+      }
+      if (snapshot === null) return this.skipped('no-snapshot')
+
+      const scopeKey = this.scopeKeyFor(snapshot)
+      const priorClarifications = ledger.pending.length > 0 ? ledger.pending : undefined
+      const verifierSnapshot: EvidenceSnapshot =
+        priorClarifications === undefined ? snapshot : { ...snapshot, priorClarifications }
+
+      const flight = this.coordinator.findFlight(input.sessionId, input.turn, scopeKey)
+      if (flight !== undefined) {
+        if (flight.sealed || flight.finalized || flight.invalidated) {
+          return this.skipped('busy')
+        }
+        if (passive) {
+          // Two passive stops are the same delivery channel; the later one yields
+          // immediately instead of waiting/duplicating feedback. A passive stop
+          // does wait when an active tool attempt is already in flight.
+          if (flight.initiator === 'completion') return this.skipped('busy')
+          await this.joinPassiveFlight(flight, input as TurnStoppingInput)
+          return this.skipped('busy')
+        }
+        return await this.joinActiveFlight(flight, input as ActionReviewInput)
+      }
+
+      // One attempt per session at a time (same-scope attempts were merged above).
+      if (this.coordinator.hasFlight(input.sessionId)) return this.skipped('busy')
+
+      if (passive) {
+        if (existingTask !== undefined) {
+          // Duplicate/stale stop boundaries and terminal non-recheckable states.
+          if (input.boundarySeq <= existingTask.lastBoundarySeq) return this.skipped('busy')
+          if (existingTask.awaitingUser) {
+            // The entry gate above already confirmed that a real user reply
+            // exists whenever a pending clarification is still awaited.
+            existingTask.awaitingUser = false
+          } else if (!existingTask.awaitingNextReview) {
+            return this.skipped('busy')
+          }
+        }
+      }
+
+      const reviewCount = existingTask?.reviewCount ?? 0
+      if (reviewCount >= MAX_REVIEWS_PER_TASK) return this.skipped('budget')
+
+      // Recent PASS reuse is budget-free, but never bypasses an exhausted
+      // verification budget. The feedback budget is intentionally irrelevant.
+      if (recentPass !== undefined && this.passIsReusable(recentPass, snapshot)) {
+        const current = await this.fresh(input, input.signal)
+        if (this.disposed || !this.deps.config.enabled) return this.skipped('disabled')
+        if (input.signal.aborted) return this.skipped('aborted')
+        // After the async freshness check, the cache/task/flight facts may have
+        // moved. Re-check them before delivery; otherwise retry the pipeline.
+        const stateNow = this.tasks.get(input.sessionId)?.get(input.turn)
+        const stillSameTask = existingTask !== undefined && stateNow === existingTask
+        if (!stillSameTask) {
+          // A removed task means the turn/task ended while the freshness check
+          // ran; never start a fresh attempt under that stale request.
+          return this.skipped('aborted')
+        }
+        if (this.coordinator.recentPass(input.sessionId, input.turn) !== recentPass) continue
+        if (this.coordinator.hasFlight(input.sessionId)) continue
+        if (!current) return this.skipped('gate')
+        ;(existingTask as TaskState).lastBoundarySeq = Math.max(
+          (existingTask as TaskState).lastBoundarySeq,
+          input.boundarySeq,
+        )
+        return {
+          kind: 'verdict',
+          verdict: recentPass.resolution.verdict,
+          attempt: recentPass.resolution.attempt,
+        }
+      }
+
+      // Start one real attempt. Budget is charged only here: after gates,
+      // cache and coalescing checks, immediately before the verifier is started.
+      let sessionTasks = this.tasks.get(input.sessionId)
+      if (sessionTasks === undefined) {
+        sessionTasks = new Map()
+        this.tasks.set(input.sessionId, sessionTasks)
+      }
+      let state = existingTask
+      if (state === undefined) {
+        state = this.createTaskState(input.turn, input.boundarySeq)
+        sessionTasks.set(input.turn, state)
+      }
+      state.reviewCount += 1
+      state.lastBoundarySeq = Math.max(state.lastBoundarySeq, input.boundarySeq)
+      if (passive) state.awaitingUser = false
+      const attempt = state.reviewCount
+      // Keep a prior PASS baseline cached while the attempt is in flight so a
+      // concurrent request builds the same scope/fingerprint and coalesces;
+      // every terminal outcome below clears or replaces it before release.
+
+      const activities: StatusActivity[] = []
+      const report = (activity: StatusActivity): void => recordActivity(activities, activity)
+      const newFlight = new ReviewFlight({
+        sessionId: input.sessionId,
+        turn: input.turn,
+        scopeKey,
+        initiator: source,
+        ...(source === 'action' ? { callId: (input as ActionReviewInput).callId } : {}),
+        attempt,
+        language: snapshot.language,
+      })
+      this.coordinator.registerFlight(newFlight)
+      this.flightTasks.set(newFlight, state)
+      this.publishStatus(input.sessionId, 'reviewing', input.turn, this.sourceExtras(newFlight), activities)
+      return await this.runFlight({
+        flight: newFlight,
+        input,
+        source,
+        snapshot,
+        verifierSnapshot,
+        report,
+        state,
+      })
+    }
+  }
+
+  /**
+   * Passive stop hook joining an active-started attempt. It waits for the
+   * shared outcome (never launching a second verifier) and never delivers a
+   * steer for a result another channel owns.
+   */
+  private async joinPassiveFlight(flight: ReviewFlight, input: TurnStoppingInput): Promise<void> {
+    const pre = await this.fresh(input, input.signal)
+    if (!pre) return
+    const raced = await raceWithSignal(flight.done, input.signal)
+    if (raced === ABORTED) return
+    // Re-check freshness after the shared result arrives; the passive joiner
+    // has no delivery of its own, so a stale result is simply not consumed.
+    await this.fresh(input, input.signal)
+  }
+
+  /**
+   * Active tool call joining any same-scope in-flight attempt. The waiter is
+   * attached before the async freshness checks so an attempt made in flight
+   * remains mergeable even if the verifier finishes during the check. The
+   * confirmation tells a passive initiator whether the tool actually received
+   * the shared outcome before that initiator decides to steer.
+   */
+  private async joinActiveFlight(
+    flight: ReviewFlight,
+    input: ActionReviewInput,
+  ): Promise<ActionReviewResult> {
+    const waiter = flight.attachActiveWaiter()
+    if (waiter === undefined) return this.skipped('busy')
+    const attempt = flight.attempt
+    const pre = await this.fresh(input, input.signal)
+    if (input.signal.aborted || !pre) {
+      waiter.confirm(false)
+      return { kind: 'cancelled', attempt }
+    }
+    const raced = await raceWithSignal(flight.done, input.signal)
+    if (raced === ABORTED || raced.kind === 'cancelled') {
+      waiter.confirm(false)
+      return { kind: 'cancelled', attempt }
+    }
+    const post = await this.fresh(input, input.signal)
+    if (
+      input.signal.aborted ||
+      !post ||
+      flight.invalidated ||
+      this.flightTasks.get(flight) !== this.tasks.get(flight.sessionId)?.get(flight.turn)
+    ) {
+      waiter.confirm(false)
+      return { kind: 'cancelled', attempt }
+    }
+    waiter.confirm(true)
+    if (raced.kind === 'error') {
+      return { kind: 'error', code: raced.code, attempt }
+    }
+    return { kind: 'verdict', verdict: raced.verdict, attempt }
+  }
+
+  /**
+   * Ask attached active callers whether they actually received the shared
+   * outcome. Only an explicit confirmation suppresses the passive steer; a
+   * stale, aborted or cancelled tool caller does not consume the feedback.
+   */
+  private async activeDeliveryOutcome(
+    waiters: readonly ReviewActiveWaiter[],
+    input: ActionReviewInput | TurnStoppingInput,
+  ): Promise<ReviewWaiterOutcome> {
+    if (waiters.length === 0) return 'none'
+    const confirmed = Promise.all(waiters.map((waiter) => waiter.confirmed))
+    const raced = await raceWithSignal(confirmed, input.signal)
+    if (raced === ABORTED) return 'aborted'
+    return raced.some(Boolean) ? 'received' : 'none'
+  }
+
+  /** Run the actual verifier and apply the shared outcome exactly once. */
+  private async runFlight(args: FlightArgs): Promise<ActionReviewResult> {
+    const { flight, input, snapshot, verifierSnapshot, report, state } = args
+    const attempt = flight.attempt
+    try {
+      const executionSignal = AbortSignal.any([input.signal, flight.abort.signal])
+      let result: VerifyResult
+      try {
+        const verifyTask = Promise.resolve().then(() =>
+          input.verify(verifierSnapshot, executionSignal, report),
+        )
+        const raced = await raceWithSignal(verifyTask, executionSignal)
+        result = raced === ABORTED ? { kind: 'cancelled' } : raced
+      } catch {
+        result =
+          executionSignal.aborted || flight.invalidated
+            ? { kind: 'cancelled' }
+            : { kind: 'error', code: 'request-failed' }
+      }
+
+      if (flight.invalidated) return { kind: 'cancelled', attempt }
+
+      // Freshness stays in flight while awaited, so input/invalidation arriving
+      // meanwhile discards the candidate result rather than publishing it.
+      const current = await this.fresh(input, executionSignal)
+      if (flight.invalidated) return { kind: 'cancelled', attempt }
+      if (!current || input.signal.aborted || flight.abort.signal.aborted) {
+        return this.finishWithoutVerdict(args)
+      }
+      if (result.kind === 'cancelled') return this.finishWithoutVerdict(args)
+      if (result.kind === 'error') {
+        flight.seal()
+        state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+        state.awaitingUser = false
+        this.publishStatus(flight.sessionId, 'error', flight.turn, {
+          code: result.code,
+          detail: publicDetailForError(result.code, snapshot.language),
+          ...this.sourceExtras(flight),
+        })
+        flight.complete({ kind: 'error', code: result.code, attempt })
+        return { kind: 'error', code: result.code, attempt }
+      }
+      return await this.processVerdict(args, result.verdict)
+    } catch {
+      if (flight.finalized || flight.invalidated) return { kind: 'cancelled', attempt }
+      return await this.processInternalError(args)
+    } finally {
+      this.coordinator.releaseFlight(flight)
+    }
+  }
+
+  private async processInternalError(args: FlightArgs): Promise<ActionReviewResult> {
+    const { flight, snapshot, state } = args
+    const attempt = flight.attempt
+    const code: ReviewErrorCode = 'request-failed'
+    flight.seal()
+    this.coordinator.forgetPass(flight.sessionId, flight.turn)
+    state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+    state.awaitingUser = false
+    this.publishStatus(flight.sessionId, 'error', flight.turn, {
+      code,
+      detail: publicDetailForError(code, snapshot.language),
+      ...this.sourceExtras(flight),
+    })
+    flight.complete({ kind: 'error', code, attempt })
+    return { kind: 'error', code, attempt }
+  }
+
+  /**
+   * Shared terminal handling for cancellation, invalidation and failed
+   * freshness. Active participants always receive a terminal error row; a
+   * passive-only attempt simply drops its in-progress row and retains budget.
+   */
+  private finishWithoutVerdict(args: FlightArgs): ActionReviewResult {
+    const { flight, snapshot, state } = args
+    const attempt = flight.attempt
+    flight.seal()
+    this.coordinator.forgetPass(flight.sessionId, flight.turn)
+    state.awaitingUser = false
+    state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+    if (this.hasActiveParticipant(flight)) {
+      this.publishStatus(flight.sessionId, 'error', flight.turn, {
+        detail: publicDetailForActiveReviewEnded(snapshot.language),
+        ...this.sourceExtras(flight),
+      })
+    } else {
+      this.clearInProgressStatus(flight.sessionId, flight.turn)
+    }
+    flight.complete({ kind: 'cancelled', attempt })
+    return { kind: 'cancelled', attempt }
+  }
+
+  private hasActiveParticipant(flight: ReviewFlight): boolean {
+    return flight.initiator === 'action' || flight.pendingActiveWaiterCount > 0
+  }
+
+  private async processVerdict(args: FlightArgs, verdict: VerificationResult): Promise<ActionReviewResult> {
+    const { flight, input, source, snapshot, state } = args
+    const attempt = flight.attempt
+    const language = snapshot.language
+    const sessionId = flight.sessionId
+    // This verdict is now the most recent review outcome; a stale prior PASS
+    // must never be revived by a later cache check.
+    this.coordinator.forgetPass(sessionId, flight.turn)
+
+    if (verdict.verdict === 'PASS') {
+      this.completeClarifications(sessionId, true)
+      state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+      state.awaitingUser = false
+      state.unresolved = undefined
+      state.previousFindings = undefined
+      this.publishStatus(sessionId, 'passed', flight.turn, {
+        detail: publicDetailForResult(verdict, language),
+        ...this.sourceExtras(flight),
+      })
+      const baseline: EvidencePassBaseline = {
+        scope: snapshot.scope as ReviewScope,
+        fingerprint: snapshot.fingerprint as EvidenceFingerprint,
+      }
+      // Remember every PASS baseline, even when it cannot safely be reused
+      // (for example without a reliable workspace read), so the next review
+      // can still be incremental. Safe reuse is enforced separately above.
+      this.coordinator.rememberPass(sessionId, flight.turn, {
+        baseline,
+        resolution: { kind: 'verdict', verdict, attempt },
+      })
+      flight.seal()
+      flight.complete({ kind: 'verdict', verdict, attempt })
+      return { kind: 'verdict', verdict, attempt }
+    }
+
+    if (verdict.verdict === 'BLOCKED') {
+      this.completeClarifications(sessionId, true)
+      state.awaitingNextReview = false
+      state.awaitingUser = false
+      state.unresolved = this.unresolvedRequirementIds(snapshot, verdict)
+      state.previousFindings = this.previousFindingsFor(snapshot, verdict)
+      flight.seal()
+      this.publishStatus(sessionId, 'blocked', flight.turn, {
+        detail: publicDetailForResult(verdict, language),
+        ...this.sourceExtras(flight),
+      })
+      flight.complete({ kind: 'verdict', verdict, attempt })
+      return { kind: 'verdict', verdict, attempt }
+    }
+
+    if (verdict.verdict === 'NEEDS_CLARIFICATION') {
+      const clarifications = this.filterClarifications(sessionId, verdict.clarifications)
+      if (clarifications.length === 0) {
+        // A strict NEEDS_CLARIFICATION verdict must carry 1-3 actionable
+        // questions. Once every returned question has already been answered,
+        // delivering an empty clarification verdict would either violate the
+        // five-field protocol or re-ask the user. Treat that as a verifier
+        // protocol anomaly: never a PASS and never a steer.
+        this.ensureClarification(sessionId).answerTurns.clear()
+        flight.seal()
+        state.awaitingUser = false
+        state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+        this.publishStatus(sessionId, 'error', flight.turn, {
+          code: 'invalid-verdict',
+          detail: publicDetailForError('invalid-verdict', language),
+          ...this.sourceExtras(flight),
+        })
+        flight.complete({ kind: 'error', code: 'invalid-verdict', attempt })
+        return { kind: 'error', code: 'invalid-verdict', attempt }
+      }
+      state.awaitingUser = clarifications.length > 0
+      state.awaitingNextReview = false
+      state.unresolved = this.unresolvedRequirementIds(snapshot, verdict)
+      state.previousFindings = this.previousFindingsFor(snapshot, verdict)
+      const filtered: VerificationResult = { ...verdict, clarifications }
+      this.publishStatus(sessionId, 'needs-clarification', flight.turn, {
+        detail: publicDetailForResult(filtered, language),
+        ...this.sourceExtras(flight),
+      })
+      const waiters = flight.seal()
+      flight.complete({ kind: 'verdict', verdict: filtered, attempt })
+      const wantsClarificationSteer =
+        source === 'completion' && clarifications.length > 0 && (input.waitingQuestions?.length ?? 0) === 0
+      if (wantsClarificationSteer) {
+        const delivery = await this.activeDeliveryOutcome(waiters, input)
+        if (
+          delivery !== 'received' &&
+          delivery !== 'aborted' &&
+          !this.disposed &&
+          !input.signal.aborted &&
+          this.tasks.get(sessionId)?.get(flight.turn) === state &&
+          !flight.invalidated
+        ) {
+          const feedback = formatVerificationFeedback(
+            filtered,
+            attempt,
+            MAX_REVIEWS_PER_TASK,
+            language,
+          ) as string
+          try {
+            ;(input as TurnStoppingInput).steer(feedback)
+          } catch {
+            this.finishError(sessionId, state, 'steer-failed', language)
+          }
+        }
+      }
+      return { kind: 'verdict', verdict: filtered, attempt }
+    }
+
+    // INCOMPLETE / UNVERIFIED: clear prior pending questions and describe the
+    // gaps. Both entry points use the same state transition; only the passive
+    // channel may deliver the bounded remediation steer.
+    this.completeClarifications(sessionId, false)
+    state.awaitingUser = false
+    state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+    state.unresolved = this.unresolvedRequirementIds(snapshot, verdict)
+    state.previousFindings = this.previousFindingsFor(snapshot, verdict)
+    const phase: ReviewPhase = verdict.verdict === 'INCOMPLETE' ? 'incomplete' : 'unverified'
+    this.publishStatus(sessionId, phase, flight.turn, {
+      detail: publicDetailForResult(verdict, language),
+      ...this.sourceExtras(flight),
+    })
+    const waiters = flight.seal()
+    flight.complete({ kind: 'verdict', verdict, attempt })
+
+    const canFeedback =
+      source === 'completion' &&
+      isFeedbackVerdict(verdict.verdict) &&
+      state.reviewCount < MAX_REVIEWS_PER_TASK &&
+      state.steerCount < MAX_STEERS_PER_TASK
+    if (canFeedback) {
+      const delivery = await this.activeDeliveryOutcome(waiters, input)
+      if (delivery === 'none' && !this.disposed && !input.signal.aborted) {
+        // The initiator may have been invalidated/turned over while it waited
+        // for attached active callers to confirm; never steer a stale task.
+        if (this.tasks.get(sessionId)?.get(flight.turn) === state && !flight.invalidated) {
+          const feedback = formatVerificationFeedback(
+            verdict,
+            attempt,
+            MAX_REVIEWS_PER_TASK,
+            language,
+          ) as string
+          try {
+            ;(input as TurnStoppingInput).steer(feedback)
+          } catch {
+            this.finishError(sessionId, state, 'steer-failed', language)
+            return { kind: 'verdict', verdict, attempt }
+          }
+          state.steerCount += 1
+        }
+      }
+    }
+    return { kind: 'verdict', verdict, attempt }
+  }
+
+  /**
+   * Apply the session's clarification memory to one validated batch. It marks
+   * questions answered by a real user reply, filters already-answered items and
+   * records the new pending/awaiting state. Both entry points share this
+   * dedupe ledger; only the passive path steers.
+   */
+  private filterClarifications(
+    sessionId: string,
+    incomingClarifications: readonly Clarification[],
+  ): Clarification[] {
+    const ledger = this.ensureClarification(sessionId)
+    const incoming = dedupeClarifications(incomingClarifications)
     const newKeys = new Set(incoming.map((item) => clarificationKey(item)))
     if (ledger.userResponded) {
       const previousKeys = new Set(ledger.pending.map((item) => clarificationKey(item)))
@@ -363,7 +942,9 @@ export class FortisLoopController {
         for (const key of previousKeys) ledger.answered.add(key)
       } else {
         for (const previous of ledger.pending) {
-          if (!newKeys.has(clarificationKey(previous))) ledger.answered.add(clarificationKey(previous))
+          if (!newKeys.has(clarificationKey(previous))) {
+            ledger.answered.add(clarificationKey(previous))
+          }
         }
       }
     }
@@ -371,35 +952,7 @@ export class FortisLoopController {
     ledger.pending = clarifications
     ledger.awaitingUser = clarifications.length > 0
     ledger.userResponded = false
-    state.awaitingUser = clarifications.length > 0
-    state.awaitingNextReview = false
-
-    // Publish the user-facing state before any injection so the question is
-    // visible through the existing channel even if the main Agent never asks.
-    const filtered: VerificationResult = { ...verdict, clarifications }
-    this.publishStatus(input.sessionId, 'needs-clarification', state.turn, {
-      detail: publicDetailForResult(filtered, language),
-    })
-
-    if (clarifications.length === 0) {
-      ledger.answerTurns.clear()
-      return
-    }
-    // The host may already be waiting on a user question. Never inject a
-    // duplicate; the pending ledger remains for a later answer or recheck.
-    if ((input.waitingQuestions?.length ?? 0) > 0) return
-    let feedback: string
-    try {
-      feedback = formatVerificationFeedback(filtered, attempt, MAX_REVIEWS_PER_TASK, language) ?? ''
-    } catch {
-      this.finishError(input.sessionId, state, 'steer-failed', language)
-      return
-    }
-    try {
-      input.steer(feedback)
-    } catch {
-      this.finishError(input.sessionId, state, 'steer-failed', language)
-    }
+    return clarifications
   }
 
   private finishError(sessionId: string, state: TaskState, code: ReviewErrorCode, language: Language): void {
@@ -440,24 +993,58 @@ export class FortisLoopController {
   }
 
   /**
-   * A stale or invalidated review drops its result and in-progress status but
-   * keeps the task's consumed budget counters. A later stop boundary in the
-   * same task may continue with the remaining budget.
+   * Cancel every non-finalized flight in scope. The flight resolves
+   * cancellation to its waiters immediately; its own async attempt releases
+   * the registry entry afterwards. PASS caches are evidence-checked, not
+   * cleared here (a verifier's own settling events must not erase a PASS).
    */
-  private suspendTask(sessionId: string, state: TaskState): void {
-    state.inFlight = false
-    state.invalidated = false
-    state.awaitingUser = false
-    state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
-    state.abort = new AbortController()
-    this.clearInProgressStatus(sessionId, state.turn)
+  private invalidateFlight(flight: ReviewFlight, message: string, publish: boolean): void {
+    const state = this.flightTasks.get(flight)
+    const terminal = this.hasActiveParticipant(flight)
+    flight.cancel(message)
+    this.coordinator.forgetPass(flight.sessionId, flight.turn)
+    if (state !== undefined) {
+      state.awaitingUser = false
+      state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+    }
+    if (!publish || this.disposed) return
+    if (terminal) {
+      this.publishStatus(flight.sessionId, 'error', flight.turn, {
+        detail: publicDetailForActiveReviewEnded(flight.language),
+        ...this.sourceExtras(flight),
+      })
+    } else {
+      this.clearInProgressStatus(flight.sessionId, flight.turn)
+    }
+  }
+
+  private invalidateFlights(
+    sessionId: string,
+    options: {
+      message: string
+      turn?: number | undefined
+      beforeTurn?: number | undefined
+      publish: boolean
+    },
+  ): void {
+    for (const flight of this.coordinator.flightsInSession(sessionId)) {
+      if (flight.invalidated || flight.finalized) continue
+      if (options.turn !== undefined && flight.turn !== options.turn) continue
+      if (options.beforeTurn !== undefined && flight.turn >= options.beforeTurn) continue
+      this.invalidateFlight(flight, options.message, options.publish)
+    }
   }
 
   private publishStatus(
     sessionId: string,
     state: ReviewPhase,
     turn: number,
-    extras: { code?: ReviewErrorCode; detail?: string } = {},
+    extras: {
+      code?: ReviewErrorCode
+      detail?: string
+      trigger?: 'action' | 'completion'
+      callId?: string
+    } = {},
     activities?: readonly StatusActivity[],
   ): void {
     const status: PublicStatus = {
@@ -466,6 +1053,8 @@ export class FortisLoopController {
       ...(extras.detail === undefined ? {} : { detail: extras.detail }),
       ...(extras.code === undefined ? {} : { code: extras.code }),
       ...(activities === undefined ? {} : { activities }),
+      ...(extras.trigger === undefined ? {} : { trigger: extras.trigger }),
+      ...(extras.callId === undefined ? {} : { callId: extras.callId }),
     }
     let sessionStatuses = this.statuses.get(sessionId)
     if (sessionStatuses === undefined) {
@@ -494,6 +1083,8 @@ export class FortisLoopController {
       turn,
       state,
       ...(extras.code === undefined ? {} : { code: extras.code }),
+      ...(extras.trigger === undefined ? {} : { trigger: extras.trigger }),
+      ...(extras.callId === undefined ? {} : { callId: extras.callId }),
     })
   }
 
@@ -501,23 +1092,33 @@ export class FortisLoopController {
     const sessionStatuses = this.statuses.get(sessionId)
     if (sessionStatuses === undefined) return
     const status = sessionStatuses.get(turn)
-    if (status !== undefined && status.state === 'reviewing') sessionStatuses.delete(turn)
+    // Clear only a passive reviewing row that ended without a verdict. An
+    // active participant always receives its own terminal error/verdict row.
+    if (status !== undefined && status.state === 'reviewing') {
+      sessionStatuses.delete(turn)
+    }
     if (sessionStatuses.size === 0) this.statuses.delete(sessionId)
   }
 
   /** Abort and drop stale tasks from older turns; keep their terminal status rows. */
   handleTurnStart(sessionId: string, turn: number): void {
     if (this.disposed) return
+    this.invalidateFlights(sessionId, {
+      message: 'fortisloop: turn ended',
+      beforeTurn: turn,
+      publish: true,
+    })
     const sessionTasks = this.tasks.get(sessionId)
-    if (sessionTasks === undefined) return
-    for (const [taskTurn, task] of sessionTasks) {
-      if (taskTurn >= turn) continue
-      task.invalidated = true
-      task.abort.abort(new Error('fortisloop: turn ended'))
-      this.clearInProgressStatus(sessionId, taskTurn)
-      sessionTasks.delete(taskTurn)
+    if (sessionTasks !== undefined) {
+      for (const [taskTurn, task] of sessionTasks) {
+        if (taskTurn >= turn) continue
+        this.clearInProgressStatus(sessionId, taskTurn)
+        sessionTasks.delete(taskTurn)
+        void task
+      }
+      if (sessionTasks.size === 0) this.tasks.delete(sessionId)
     }
-    if (sessionTasks.size === 0) this.tasks.delete(sessionId)
+    this.coordinator.forgetPassesBefore(sessionId, turn)
   }
 
   /**
@@ -536,7 +1137,6 @@ export class FortisLoopController {
       .filter((clause) => clause.length > 0)
     const requestVerb =
       /(修复|修好|实现|重构|调试|添加|删除|移除|创建|编写|生成|分析|解释|翻译|导出|部署|安装|修改|更新|排查|整理|设计|撰写|改写|写|创作|总结|回答|查询|运行|执行|测试|\bfix\b|\bimplement\b|\bcreate\b|\bwrite\b|\banaly[sz]e\b|\bexplain\b|\btranslate\b|\bexport\b|\bdeploy\b|\bmodify\b|\bupdate\b|\badd\b|\bremove\b|\brun\b|\btest\b)/i
-    const requestPrefix = /^(?:请|麻烦|帮我|帮忙|给我|please\b|can you\b|could you\b|i (?:need|want)\b)/i
     const firstClause = clauses[0] ?? trimmed
     // A short leading answer followed by a refinement ("JSON，只导出本月")
     // is still an answer to the pending question, not a new task.
@@ -561,12 +1161,6 @@ export class FortisLoopController {
     // substantive request action is required.
     if (!requestVerb.test(trimmed)) return false
     const lower = trimmed.toLowerCase()
-    const startsWithPendingOption = ledger.pending.some((question) =>
-      question.options.some((option) => {
-        const label = option.trim().toLowerCase()
-        return label.length > 1 && lower.startsWith(label)
-      }),
-    )
     const containsPendingOption = ledger.pending.some((question) =>
       question.options.some((option) => {
         const label = option.trim().toLowerCase()
@@ -574,19 +1168,17 @@ export class FortisLoopController {
       }),
     )
     if (containsPendingOption && trimmed.length <= 24) return false
-    if (startsWithPendingOption && !requestPrefix.test(trimmed) && trimmed.length <= 24) return false
     return true
   }
 
   private abortAndDropTasks(sessionId: string, message: string): void {
+    this.invalidateFlights(sessionId, { message, publish: true })
     const sessionTasks = this.tasks.get(sessionId)
-    if (sessionTasks === undefined) return
-    for (const [turn, task] of sessionTasks) {
-      task.invalidated = true
-      task.abort.abort(new Error(message))
-      this.clearInProgressStatus(sessionId, turn)
+    if (sessionTasks !== undefined) {
+      for (const turn of sessionTasks.keys()) this.clearInProgressStatus(sessionId, turn)
+      this.tasks.delete(sessionId)
     }
-    this.tasks.delete(sessionId)
+    this.coordinator.forgetSessionPasses(sessionId)
   }
 
   /** Clear old pending/answered/waiting clarification state on task switch or cancellation. */
@@ -612,23 +1204,32 @@ export class FortisLoopController {
       this.clearInProgressStatus(sessionId, turn)
       return
     }
+    this.invalidateFlights(sessionId, {
+      message: 'fortisloop: turn ended',
+      turn,
+      publish: true,
+    })
     const sessionTasks = this.tasks.get(sessionId)
     const task = sessionTasks?.get(turn)
     if (task !== undefined) {
-      if (task.inFlight) {
-        task.invalidated = true
-        task.abort.abort(new Error('fortisloop: turn ended'))
-      }
-      // A pending clarification survives into the next turn so the user's
-      // answer can be merged with the original requirement. Non-clarification
-      // tasks simply drop their per-turn state.
-      if (task.inFlight) {
-        this.suspendTask(sessionId, task)
-      }
       sessionTasks?.delete(turn)
       if (sessionTasks?.size === 0) this.tasks.delete(sessionId)
+      void task
     }
+    this.coordinator.forgetPass(sessionId, turn)
     this.clearInProgressStatus(sessionId, turn)
+  }
+
+  /**
+   * Only a genuine user reply may release a clarification wait. Hosts also
+   * route user-question and ask-answer replies here; subagent messages arrive
+   * through invalidateInFlight/subagent paths and must never count as answers.
+   * An omitted source keeps compatibility with the in-process tests and older
+   * callers that used this method without metadata.
+   */
+  private isGenuineUserReply(input?: UserInputHint): boolean {
+    if (input === undefined || input.source === undefined) return true
+    return input.source === 'user' || input.source === 'user-question-reply' || input.source === 'ask-answer'
   }
 
   /** A real user message (or a host user-question reply) invalidates in-flight work and answers pending questions. */
@@ -647,29 +1248,24 @@ export class FortisLoopController {
       }
     }
     const ledger = this.clarifications.get(sessionId)
-    if (ledger !== undefined && ledger.pending.length > 0) {
+    if (this.isGenuineUserReply(input) && ledger !== undefined && ledger.pending.length > 0) {
       ledger.userResponded = true
       ledger.awaitingUser = false
     }
-    const sessionTasks = this.tasks.get(sessionId)
-    if (sessionTasks === undefined) return
-    for (const task of sessionTasks.values()) {
-      if (!task.inFlight || task.invalidated) continue
-      task.invalidated = true
-      task.abort.abort(new Error('fortisloop: user input changed'))
-    }
+    this.invalidateFlights(sessionId, {
+      message: 'fortisloop: user input changed',
+      publish: true,
+    })
   }
 
   /** The agent/session was disposed; nothing from its in-flight work may apply. */
   handleSessionDisposed(sessionId: string): void {
-    const sessionTasks = this.tasks.get(sessionId)
-    if (sessionTasks !== undefined) {
-      for (const task of sessionTasks.values()) {
-        task.invalidated = true
-        task.abort.abort(new Error('fortisloop: session disposed'))
-      }
-      this.tasks.delete(sessionId)
-    }
+    this.invalidateFlights(sessionId, {
+      message: 'fortisloop: session disposed',
+      publish: false,
+    })
+    this.tasks.delete(sessionId)
+    this.coordinator.clearSession(sessionId)
     this.statuses.delete(sessionId)
     this.histories.delete(sessionId)
     this.clarifications.delete(sessionId)
@@ -678,24 +1274,27 @@ export class FortisLoopController {
   /** Plugin unload: cancel every in-flight request, clear all task and status state. */
   dispose(): void {
     this.disposed = true
-    for (const sessionId of [...this.tasks.keys()]) this.handleSessionDisposed(sessionId)
+    const sessionIds = new Set<string>([
+      ...this.tasks.keys(),
+      ...this.clarifications.keys(),
+      ...this.coordinator.sessionIds(),
+    ])
+    for (const sessionId of sessionIds) this.handleSessionDisposed(sessionId)
+    this.coordinator.clearAll()
     this.statuses.clear()
     this.histories.clear()
     this.clarifications.clear()
+    this.tasks.clear()
   }
 
   /**
-   * Discard an in-flight review because new main-Agent activity changed its
-   * evidence. The review's consumed budget is deliberately retained.
+   * Discard an in-flight review because new evidence changed. The attempt's
+   * consumed budget is deliberately retained. Cached PASS results are left to
+   * the evidence fingerprint; verifier-internal settling events must not erase
+   * an otherwise reliable recent PASS.
    */
   invalidateInFlight(sessionId: string, reason = 'fortisloop: evidence changed'): void {
     if (this.disposed) return
-    const sessionTasks = this.tasks.get(sessionId)
-    if (sessionTasks === undefined) return
-    for (const task of sessionTasks.values()) {
-      if (!task.inFlight || task.invalidated) continue
-      task.invalidated = true
-      task.abort.abort(new Error(reason))
-    }
+    this.invalidateFlights(sessionId, { message: reason, publish: true })
   }
 }

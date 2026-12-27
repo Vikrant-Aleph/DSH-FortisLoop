@@ -136,6 +136,32 @@ describe('package.json checks', () => {
 
     await expect(readPackageJson(path.join(dir, 'missing'))).rejects.toThrow(/Cannot read package\.json/)
   })
+
+  it('keeps the stable release identity, compatibility range, and compiled core selection', async () => {
+    const pkg = await readPackageJson(REPO_ROOT)
+    expect(pkg).toMatchObject({
+      name: 'dsh-fortisloop',
+      version: '0.1.0',
+      type: 'module',
+      license: 'MIT',
+      engines: {
+        node: '^24.22.3 || >=26.13.1',
+        dsh: '^0.3.0-alpha.1 || >=0.4.0-alpha.1',
+      },
+    })
+    expect(pkg.files).toEqual(
+      expect.arrayContaining([
+        'dist/index.js',
+        'dist/core/**',
+        'client/client.js',
+        'README.md',
+        'README.en.md',
+        'CHANGELOG.md',
+        'CHANGELOG.en.md',
+        'LICENSE',
+      ]),
+    )
+  })
 })
 
 describe('checksum helpers', () => {
@@ -244,7 +270,7 @@ describe('release plan and offline preview', () => {
       package: 'dsh-fortisloop',
       version: CURRENT_VERSION,
       tag: CURRENT_TAG,
-      prerelease: true,
+      prerelease: false,
       title: `DSH-FortisLoop ${CURRENT_TAG}`,
       notesFile: 'release-notes.md',
       assets: [`dsh-fortisloop-${CURRENT_VERSION}.tgz`, `dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`],
@@ -253,7 +279,7 @@ describe('release plan and offline preview', () => {
     const preview = formatReleasePreview(result)
     expect(preview).toContain(`tag: ${CURRENT_TAG}`)
     expect(preview).toContain(`package version: ${CURRENT_VERSION}`)
-    expect(preview).toContain('prerelease: true')
+    expect(preview).toContain('prerelease: false')
     expect(preview).toContain(`title: DSH-FortisLoop ${CURRENT_TAG}`)
     expect(preview).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz`)
     expect(preview).toContain(`- dsh-fortisloop-${CURRENT_VERSION}.tgz.sha256`)

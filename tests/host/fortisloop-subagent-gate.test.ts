@@ -38,6 +38,15 @@ const PASS_RESULT: VerificationResult = {
   clarifications: [],
 }
 
+function requirementView(
+  requirements: readonly { text: string; context?: string }[] | undefined,
+): { text: string; context?: string }[] {
+  return (requirements ?? []).map(({ text, context }) => ({
+    text,
+    ...(context === undefined ? {} : { context }),
+  }))
+}
+
 const textStream = (value: string): AsyncIterable<StreamChunk> =>
   (async function* () {
     for (let index = 0; index < value.length; index += 19) {
@@ -556,7 +565,7 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       const reviewInput = reviewInputFromCall(reviewCall)
       // The settlement notice is not a new user requirement; the snapshot is still
       // anchored on the original user task.
-      expect(reviewInput.requirements).toEqual([{ text: originalTask }])
+      expect(requirementView(reviewInput.requirements)).toEqual([{ text: originalTask }])
       expect(reviewInput.deliverable).toBe('已处理子任务通知并整合：子任务结果是 42。')
       expect(reviewInput.objectiveEvidence).toEqual([])
       expect(JSON.stringify(reviewInput)).not.toContain('subagent-settled')
@@ -716,7 +725,7 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(String(reviewCall.sessionId)).not.toBe(childA)
       expect(String(reviewCall.sessionId)).not.toBe(childB)
       const input = reviewInputFromCall(reviewCall)
-      expect(input.requirements).toEqual([{ text: task }])
+      expect(requirementView(input.requirements)).toEqual([{ text: task }])
       expect(input.deliverable).toBe('已整合两个子任务的结果：A-OK，B-OK。')
       expect(assistantTexts(root).at(-1)).toBe('已整合两个子任务的结果：A-OK，B-OK。')
       expect((await fetchStatus(runtime.connection, rootId, 2)).status?.state).toBe('passed')
@@ -845,7 +854,7 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(String(secondReview.sessionId)).not.toBe(String(firstReview.sessionId))
       expect(secondReview.signal?.aborted).toBe(false)
       const input = reviewInputFromCall(secondReview)
-      expect(input.requirements).toEqual([{ text: task }])
+      expect(requirementView(input.requirements)).toEqual([{ text: task }])
       expect(input.deliverable).toBe('已整合新子任务结果：LATE-OK。')
       expect(assistantTexts(root).at(-1)).toBe('已整合新子任务结果：LATE-OK。')
       expect(turnEnds(root)).toEqual([
@@ -971,7 +980,7 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       const reviewCall = adapter.reviewCalls[0]!
       expect(String(reviewCall.sessionId)).not.toBe(idleChildId)
       const input = reviewInputFromCall(reviewCall)
-      expect(input.requirements).toEqual([{ text: task }])
+      expect(requirementView(input.requirements)).toEqual([{ text: task }])
       expect(input.deliverable).toBe('已确认后台驻留任务只是驻留等待输入，现在给出最终答复。')
       expect(statusLogLines(runtime)).toEqual([
         `FortisLoop turn=1 state=reviewing session=${rootId}`,
@@ -1155,7 +1164,7 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(metricLogLines(runtime)[0]).toContain('attempt=1')
       const reviewCall = adapter.reviewCalls[0]!
       const input = reviewInputFromCall(reviewCall)
-      expect(input.requirements).toEqual([{ text: task }])
+      expect(requirementView(input.requirements)).toEqual([{ text: task }])
       expect(input.deliverable).toBe('已整合两个先后完成的结果：SEQ-A-OK，SEQ-B-OK。')
       expect((await fetchStatus(runtime.connection, rootId, 2)).status).toBeNull()
       expect((await fetchStatus(runtime.connection, rootId, 3)).status?.state).toBe('passed')

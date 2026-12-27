@@ -9,3 +9,7 @@
 | T-0005 | [修正版本归因文档并发布 0.1.0-beta.5](T-0005-release-0.1.0-beta.5/TASK.md) |
 | T-0006 | [不可逆操作前送审与操作后修改先确认](T-0006-action-review/TASK.md) |
 | T-0007 | [多 Agent 被动验收门控与发布 0.1.0-beta.6](T-0007-release-0.1.0-beta.6/TASK.md) |
+| T-0008 | [主动送审说明与 README 四图对齐](T-0008-active-review-readme/TASK.md) |
+| T-0009 | [托管主动验收：双语文档、校验与未发布记录](T-0009-managed-action-review/TASK.md) |
+| T-0010 | [DSH 插件默认向后兼容的版本范围与本机安装](T-0010-forward-compatible-dsh-range/TASK.md) |
+| T-0011 | [正式发布 0.1.0：无参 verify_task 与统一验收服务](T-0011-verify-task/TASK.md) |

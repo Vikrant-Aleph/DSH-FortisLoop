@@ -4,7 +4,7 @@ English | [Chinese](RESULTS.md)
 
 This run compares a simulation of the old policy with the current core on 11 synthetic tasks. Both use scripted decisions and a simulated delay of 5 ms per request. The counts do not estimate production accuracy or cost.
 
-[Method and metrics](README.en.md) · [Raw data](results.json) · Sample time: 2026-12-26T20:10:19.705Z
+[Method and metrics](README.en.md) · [Raw data](results.json) · Sample time: 2026-12-27T20:07:18.824Z
 
 ## Summary
 
@@ -16,12 +16,12 @@ This run compares a simulation of the old policy with the current core on 11 syn
 | missingClarification | 1 | 0 |
 | requests | 26 | 33 |
 | steers | 15 | 23 |
-| fixedPromptCharsPerRequest | 3851 | 9772 |
-| userPayloadCharsTotal | 11310 | 13142 |
-| totalInputCharsWithFixed | 111436 | 335684 |
-| elapsedMs | 396.6 | 515.4 |
+| fixedPromptCharsPerRequest | 3851 | 5332 |
+| userPayloadCharsTotal | 11310 | 28928 |
+| totalInputCharsWithFixed | 111436 | 204950 |
+| elapsedMs | 389.4 | 507.9 |
 
-Requests went from 26 to 33 and feedback messages from 15 to 23. Counting the fixed prompt on every request, total input length went from 111436 to 335684. Characters are not tokens. Elapsed time includes simulated delays.
+Requests went from 26 to 33 and feedback messages from 15 to 23. Counting the fixed prompt on every request, total input length went from 111436 to 204950. Characters are not tokens. Elapsed time includes simulated delays.
 
 ## Per-task results
 
@@ -43,7 +43,7 @@ Each pair counts review requests and feedback messages. Current feedback include
 
 ## Shared prefixes and cache hits
 
-Across 22 request pairs, rechecks contained 224401 characters in total. Shared prefixes accounted for 224193 of them. This compares strings only.
+Across 22 request pairs, rechecks contained 138678 characters in total. Shared prefixes accounted for 135823 of them. This compares strings only.
 
 The real cache hit rate is `unknown`. The calculation 40/60 = 66.7% uses synthetic counts. Model judgment, provider costs, and latency were not measured.
 

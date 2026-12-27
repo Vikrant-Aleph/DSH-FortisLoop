@@ -5,6 +5,8 @@ import {
   dedupeIssues,
   formatVerificationFeedback,
   MAX_FEEDBACK_MESSAGE_CHARS,
+  publicDetailForActionReviewEnded,
+  publicDetailForActiveReviewEnded,
   publicDetailForError,
   publicDetailForResult,
   sanitizeDynamicText,
@@ -264,6 +266,21 @@ describe('sanitizeDynamicText / public user detail', () => {
     expect(blockedDetailEn).toContain('unblock condition')
     expect(blockedDetailEn).toContain('请管理员为当前身份开通生产环境读取权限')
     expect(blockedDetailEn.length).toBeLessThanOrEqual(600)
+  })
+
+  it('describes an ended active verification as unapproved without calling it a pending action', () => {
+    for (const language of ['en', 'zh'] as const) {
+      const detail = publicDetailForActiveReviewEnded(language)
+      expect(detail.length).toBeGreaterThan(0)
+      expect(detail).toBe(publicDetailForActionReviewEnded(language))
+      expect(detail).not.toContain('fortisloop_action_review')
+      expect(detail).not.toContain('pending action')
+      expect(detail).not.toContain('待执行操作')
+    }
+    expect(publicDetailForActiveReviewEnded('en')).toContain('not approved')
+    expect(publicDetailForActiveReviewEnded('en')).toContain('fresh verification')
+    expect(publicDetailForActiveReviewEnded('zh')).toContain('未获通过')
+    expect(publicDetailForActiveReviewEnded('zh')).toContain('重新发起验收')
   })
 
   it('provides fixed non-sensitive ERROR details in both languages', () => {

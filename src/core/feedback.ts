@@ -203,3 +203,22 @@ const ERROR_DETAILS: Record<Language, Record<ReviewErrorCode, string>> = {
 export function publicDetailForError(code: ReviewErrorCode, language: FeedbackLanguage): string {
   return ERROR_DETAILS[language][code]
 }
+
+const ACTIVE_REVIEW_ENDED_DETAILS: Record<Language, string> = {
+  en: 'The verification ended before a verdict; the reviewed work is not approved. Submit it again for a fresh verification.',
+  zh: '本次主动验收在给出结论前结束，已核查的内容未获通过。请重新发起验收以取得新的结论。',
+}
+
+/**
+ * Fixed detail for an active verify_task review that was cancelled, invalidated
+ * or ended without a usable verdict. It never contains model output, tool
+ * arguments or task content, and it never reads as an approval.
+ */
+export function publicDetailForActiveReviewEnded(language: FeedbackLanguage): string {
+  return ACTIVE_REVIEW_ENDED_DETAILS[language]
+}
+
+/** @deprecated Use publicDetailForActiveReviewEnded; kept for older call sites. */
+export function publicDetailForActionReviewEnded(language: FeedbackLanguage): string {
+  return publicDetailForActiveReviewEnded(language)
+}

@@ -171,6 +171,8 @@ function loadClientModule(fetchImpl?: FetchImpl): {
 }
 
 const SLOT_KINDS = Array.from({ length: 8 }, (_, index) => `fortisloop-status-${index + 1}`)
+const ACTION_NODE_KIND = 'fortisloop-action-status'
+const VERIFY_TOOL_NAME = 'verify_task'
 
 function mountClient(
   harness: HooksHarness,
@@ -330,23 +332,47 @@ function turnTailProps(turn: number, t: (key: string) => string, sessionId = 'ca
   return { sessionId, turn: { turn }, t }
 }
 
-function responseWith(history: unknown, defaultTurn = 1): FetchImpl {
+function activeProps(callId: string, turn: number, t: (key: string) => string, settled = false): StatusProps {
+  return {
+    sessionId: 'cart-session',
+    node: { kind: ACTION_NODE_KIND, data: { turn, callId, action: true, settled } },
+    t,
+  }
+}
+
+function normalisedEntries(history: unknown, defaultTurn: number): unknown {
+  return Array.isArray(history)
+    ? history.map((entry) =>
+        entry !== null && typeof entry === 'object'
+          ? { turn: defaultTurn, ...(entry as Record<string, unknown>) }
+          : entry,
+      )
+    : history
+}
+
+function snapshotWith(history: unknown, status?: unknown, defaultTurn = 1): FetchImpl {
   return async () => ({
     ok: true,
     json: async () => {
-      const entries = Array.isArray(history)
-        ? history.map((entry) =>
-            entry !== null && typeof entry === 'object'
-              ? { turn: defaultTurn, ...(entry as Record<string, unknown>) }
-              : entry,
-          )
-        : history
+      const entries = normalisedEntries(history, defaultTurn)
+      const current =
+        status === undefined
+          ? Array.isArray(entries)
+            ? (entries.at(-1) ?? null)
+            : null
+          : status !== null && typeof status === 'object'
+            ? { turn: defaultTurn, ...(status as Record<string, unknown>) }
+            : status
       return {
-        status: Array.isArray(entries) ? (entries.at(-1) ?? null) : null,
+        status: current,
         history: entries,
       }
     },
   })
+}
+
+function responseWith(history: unknown, defaultTurn = 1): FetchImpl {
+  return snapshotWith(history, undefined, defaultTurn)
 }
 
 const reviewingRow = (text: string) => ({ kind: 'thinking', text })
@@ -355,6 +381,12 @@ function definitionFor(mounted: ReturnType<typeof mountClient>, slot = 1): NodeD
   const kind = SLOT_KINDS[slot - 1] as string
   const definition = mounted.nodeDefinitions.find((candidate) => candidate.kind === kind)
   if (definition === undefined) throw new Error(`no definition for ${kind}`)
+  return definition
+}
+
+function actionDefinitionFor(mounted: ReturnType<typeof mountClient>): NodeDefinition {
+  const definition = mounted.nodeDefinitions.find((candidate) => candidate.kind === ACTION_NODE_KIND)
+  if (definition === undefined) throw new Error(`no definition for ${ACTION_NODE_KIND}`)
   return definition
 }
 
@@ -387,7 +419,10 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     const mounted = mountClient(harness)
     expect(mounted.plugin.inject).toEqual(['slots', 'locale', 'uiConversation'])
     expect(mounted.injections).toEqual(['conversation.chat.node', 'conversation.chat.turnTail'])
-    expect(mounted.nodeDefinitions.map((definition) => definition.kind)).toEqual(SLOT_KINDS)
+    expect(mounted.nodeDefinitions.map((definition) => definition.kind)).toEqual([
+      ...SLOT_KINDS,
+      ACTION_NODE_KIND,
+    ])
     for (const definition of mounted.nodeDefinitions) {
       expect(definition.target).toBe('chat')
       expect(typeof definition.match).toBe('function')
@@ -395,7 +430,7 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
       expect(typeof definition.update).toBe('function')
       expect(typeof definition.buildViewNode).toBe('function')
     }
-    expect(mounted.slotDefinitions).toHaveLength(9)
+    expect(mounted.slotDefinitions).toHaveLength(10)
     for (let slot = 1; slot <= 8; slot += 1) {
       expect(mounted.slotDefinitions[slot - 1]).toEqual({
         name: 'conversation.chat.node',
@@ -404,12 +439,17 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
       })
     }
     expect(mounted.slotDefinitions[8]).toEqual({
+      name: 'conversation.chat.node',
+      key: ACTION_NODE_KIND,
+      locale: 'fortisloop',
+    })
+    expect(mounted.slotDefinitions[9]).toEqual({
       name: 'conversation.chat.turnTail',
       id: 'fortisloop-status',
       order: 90,
       locale: 'fortisloop',
     })
-    expect(mounted.nodeDefinitions).toHaveLength(8)
+    expect(mounted.nodeDefinitions).toHaveLength(9)
 
     const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
       dsh: { client: { inject: string[]; external: string[] } }
@@ -1153,5 +1193,875 @@ describe('per-attempt in-reply FortisLoop chat client plugin', () => {
     ).toBeNull()
     failure.unmount()
     badResponse.unmount()
+  })
+
+  it('defines one inline action-review node per callId and preserves its anchor across updates', () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness)
+    const definition = actionDefinitionFor(mounted)
+    expect(definition.kind).toBe(ACTION_NODE_KIND)
+    expect(definition.target).toBe('chat')
+    expect(typeof definition.match).toBe('function')
+    expect(typeof definition.start).toBe('function')
+    expect(typeof definition.update).toBe('function')
+    expect(typeof definition.buildViewNode).toBe('function')
+
+    const callEvent = ev('tool/call', 31, {
+      turn: 2,
+      step: 1,
+      callId: 'call-a',
+      name: VERIFY_TOOL_NAME,
+      arguments: '{}',
+    })
+    const otherCall = ev('tool/call', 37, {
+      turn: 2,
+      step: 1,
+      callId: 'call-b',
+      name: VERIFY_TOOL_NAME,
+      arguments: '{}',
+    })
+    const resultEvent = ev('tool/result', 32, {
+      turn: 2,
+      step: 1,
+      message: {
+        id: 't-32',
+        role: 'tool',
+        toolCallId: 'call-a',
+        content: [],
+        isError: false,
+      },
+    })
+    const callData = callEvent['data'] as AnyRecord
+    expect(definition.match(null)).toBeNull()
+    expect(definition.match(ev('user/message', 30, { turn: 2 }))).toBeNull()
+    expect(definition.match(ev('tool/result', 32, callData))).toBeNull()
+    expect(definition.match(ev('tool/result', 32, { message: { content: [] } }))).toBeNull()
+    expect(definition.match(ev('tool/result', 32, { message: { toolCallId: '' } }))).toBeNull()
+    expect(definition.match(ev('tool/result', 32, { message: { toolCallId: 42 } }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, name: 'subagent' }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, name: undefined }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, callId: undefined }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, callId: 42 }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, callId: '' }))).toBeNull()
+    expect(definition.match(ev('tool/call', 31, { ...callData, turn: 'bad' }))).toBeNull()
+    expect(definition.match(callEvent)).toEqual({ id: 'call-a', role: 'start' })
+    expect(definition.match(otherCall)).toEqual({ id: 'call-b', role: 'start' })
+    expect(definition.match(resultEvent)).toEqual({ id: 'call-a', role: 'update' })
+    expect(definition.match(ev('tool/result', 38, { message: { toolCallId: 'call-b' } }))).toEqual({
+      id: 'call-b',
+      role: 'update',
+    })
+
+    const location = { kind: 'step', turn: { turn: 2 }, step: { step: 1 } }
+    const contextFor = (id: string, state?: AnyRecord) => ({
+      key: `key-${id}`,
+      id,
+      start: { location },
+      state,
+    })
+    expect(definition.buildViewNode(contextFor('call-a'))).toBeNull()
+    expect(
+      definition.buildViewNode({ key: 'key-call-a', id: 'call-a', start: undefined, state: undefined }),
+    ).toBeNull()
+
+    const stateA = definition.start(contextFor('call-a'), { event: callEvent })
+    const stateB = definition.start(contextFor('call-b'), { event: otherCall })
+    expect(stateA).toEqual({ turn: 2, callId: 'call-a', anchorSeq: 31.06, settled: false })
+    expect(stateB).toEqual({ turn: 2, callId: 'call-b', anchorSeq: 37.06, settled: false })
+
+    const nodeA = definition.buildViewNode(contextFor('call-a', stateA))
+    expect(nodeA).toEqual({
+      key: 'key-call-a',
+      kind: ACTION_NODE_KIND,
+      id: 'call-a',
+      target: 'chat',
+      anchorSeq: 31.06,
+      location,
+      visibility: 'visible',
+      groupTree: 'turn',
+      data: { turn: 2, callId: 'call-a', action: true, settled: false },
+    })
+    expect(Object.hasOwn((nodeA?.['data'] as AnyRecord) ?? {}, 'closed')).toBe(false)
+    expect(Object.hasOwn(nodeA ?? {}, 'slot')).toBe(false)
+    expect(definition.buildViewNode(contextFor('call-b', stateB))).toMatchObject({
+      key: 'key-call-b',
+      id: 'call-b',
+      anchorSeq: 37.06,
+      visibility: 'visible',
+      data: { turn: 2, callId: 'call-b', action: true, settled: false },
+    })
+
+    // A repeated match for the same call keeps the original row identity and
+    // anchor instead of restarting the context or moving the row.
+    const updatedStateA = definition.update({ state: stateA }, { event: ev('tool/call', 45, callData) })
+    expect(updatedStateA).toEqual(stateA)
+    expect(definition.buildViewNode(contextFor('call-a', updatedStateA))).toEqual(nodeA)
+    expect(definition.buildViewNode(contextFor('call-b', stateB))).toMatchObject({ anchorSeq: 37.06 })
+
+    // A matching tool/result only settles the row: the anchor, turn, callId
+    // and visibility stay unchanged. A later duplicate call match must not
+    // reset settled back to false.
+    const settledStateA = definition.update({ state: stateA }, { event: resultEvent })
+    expect(settledStateA).toEqual({
+      turn: 2,
+      callId: 'call-a',
+      anchorSeq: 31.06,
+      settled: true,
+    })
+    expect(stateA['settled']).toBe(false)
+    expect(definition.buildViewNode(contextFor('call-a', settledStateA))).toEqual({
+      key: 'key-call-a',
+      kind: ACTION_NODE_KIND,
+      id: 'call-a',
+      target: 'chat',
+      anchorSeq: 31.06,
+      location,
+      visibility: 'visible',
+      groupTree: 'turn',
+      data: { turn: 2, callId: 'call-a', action: true, settled: true },
+    })
+    expect(definition.update({ state: settledStateA }, { event: ev('tool/call', 49, callData) })).toEqual(
+      settledStateA,
+    )
+    expect(definition.buildViewNode(contextFor('call-b', stateB))).toMatchObject({
+      anchorSeq: 37.06,
+      data: { settled: false },
+    })
+  })
+
+  it('renders PTC verify_task subcalls by subCallId after the root call in dispatch order', () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(harness)
+    const definition = actionDefinitionFor(mounted)
+    const rootCall = ev('tool/call', 30, {
+      turn: 2,
+      step: 1,
+      callId: 'root-1',
+      name: 'run_code',
+      arguments: '{}',
+    })
+    // The root run_code call is remembered but creates no FortisLoop row.
+    expect(definition.match(rootCall)).toBeNull()
+    const rootData = {
+      rootCallId: 'root-1',
+      parentCallId: 'root-1',
+    }
+    const startOne = ev('tool/ptc-dispatch-start', 33, {
+      ...rootData,
+      subCallId: 'root-1:ptc:1',
+      name: VERIFY_TOOL_NAME,
+      arguments: {},
+    })
+    const startThree = ev('tool/ptc-dispatch-start', 35, {
+      ...rootData,
+      subCallId: 'root-1:ptc:3',
+      name: VERIFY_TOOL_NAME,
+      arguments: {},
+    })
+    const otherTool = ev('tool/ptc-dispatch-start', 34, {
+      ...rootData,
+      subCallId: 'root-1:ptc:2',
+      name: 'read',
+      arguments: { path: 'src/demo.ts' },
+    })
+    expect(definition.match(otherTool)).toBeNull()
+    expect(definition.match(startOne)).toEqual({ id: 'root-1:ptc:1', role: 'start' })
+    expect(definition.match(startThree)).toEqual({ id: 'root-1:ptc:3', role: 'start' })
+    expect(
+      definition.match(ev('tool/ptc-dispatch-start', 36, { ...rootData, name: VERIFY_TOOL_NAME })),
+    ).toBeNull()
+    expect(
+      definition.match(
+        ev('tool/ptc-dispatch-start', 36, {
+          ...rootData,
+          subCallId: '',
+          name: VERIFY_TOOL_NAME,
+        }),
+      ),
+    ).toBeNull()
+
+    const startDataOne = startOne['data'] as AnyRecord
+    const stateOne = definition.start({ key: 'key-root-1:ptc:1', id: 'root-1:ptc:1' }, { event: startOne })
+    const stateThree = definition.start(
+      { key: 'key-root-1:ptc:3', id: 'root-1:ptc:3' },
+      { event: startThree },
+    )
+    expect(stateOne).toMatchObject({
+      turn: 2,
+      callId: 'root-1:ptc:1',
+      settled: false,
+    })
+    expect(stateThree).toMatchObject({
+      turn: 2,
+      callId: 'root-1:ptc:3',
+      settled: false,
+    })
+    expect(stateOne['anchorSeq'] as number).toBeCloseTo(30.0601, 6)
+    expect(stateThree['anchorSeq'] as number).toBeCloseTo(30.0603, 6)
+    expect(stateOne['anchorSeq'] as number).toBeLessThan(stateThree['anchorSeq'] as number)
+
+    const location = { kind: 'turn', turn: { turn: 2 } }
+    const viewOne = definition.buildViewNode({
+      key: 'key-root-1:ptc:1',
+      id: 'root-1:ptc:1',
+      start: { location },
+      state: stateOne,
+    })
+    const viewThree = definition.buildViewNode({
+      key: 'key-root-1:ptc:3',
+      id: 'root-1:ptc:3',
+      start: { location },
+      state: stateThree,
+    })
+    expect(viewOne).toMatchObject({
+      key: 'key-root-1:ptc:1',
+      id: 'root-1:ptc:1',
+      kind: ACTION_NODE_KIND,
+      target: 'chat',
+      location,
+      visibility: 'visible',
+      groupTree: 'turn',
+      data: { turn: 2, callId: 'root-1:ptc:1', action: true, settled: false },
+    })
+    expect(viewThree).toMatchObject({
+      id: 'root-1:ptc:3',
+      data: { turn: 2, callId: 'root-1:ptc:3', action: true, settled: false },
+    })
+
+    const settleOne = ev('tool/ptc-dispatch', 37, {
+      ...startDataOne,
+      content: [],
+      isError: false,
+    })
+    const settleOther = ev('tool/ptc-dispatch', 38, {
+      rootCallId: 'root-1',
+      parentCallId: 'root-1',
+      subCallId: 'root-1:ptc:2',
+      name: 'read',
+      content: [],
+      isError: false,
+    })
+    expect(definition.match(settleOne)).toEqual({ id: 'root-1:ptc:1', role: 'update' })
+    expect(definition.match(settleOther)).toBeNull()
+    const settledOne = definition.update({ state: stateOne }, { event: settleOne })
+    expect(settledOne).toEqual({ ...stateOne, settled: true })
+    expect(definition.update({ state: settledOne }, { event: settleOne })).toEqual(settledOne)
+    expect(definition.update({ state: settledOne }, { event: startOne })).toEqual(settledOne)
+    expect(viewThree).toMatchObject({ data: { settled: false } })
+
+    // If the enclosing run_code call is outside the loaded window, the row
+    // still starts at the dispatch position and keeps the same subCallId.
+    const orphanStart = ev('tool/ptc-dispatch-start', 42, {
+      rootCallId: 'missing-root',
+      parentCallId: 'missing-root',
+      subCallId: 'missing-root:ptc:4',
+      name: VERIFY_TOOL_NAME,
+      arguments: {},
+    })
+    const orphanState = definition.start(
+      { key: 'key-missing-root:ptc:4', id: 'missing-root:ptc:4' },
+      { event: orphanStart },
+    )
+    expect(orphanState).toMatchObject({
+      callId: 'missing-root:ptc:4',
+      anchorSeq: 42.06,
+      settled: false,
+    })
+    expect(Object.hasOwn(orphanState, 'turn')).toBe(false)
+    const orphanView = definition.buildViewNode({
+      key: 'key-missing-root:ptc:4',
+      id: 'missing-root:ptc:4',
+      start: { location },
+      state: orphanState,
+    })
+    expect(orphanView).toMatchObject({ data: { turn: 2, settled: false } })
+
+    // A later direct call still anchors at its own tool/call and sorts after
+    // the earlier PTC dispatches by anchorSeq.
+    const directCall = ev('tool/call', 50, {
+      turn: 2,
+      step: 2,
+      callId: 'call-direct',
+      name: VERIFY_TOOL_NAME,
+      arguments: '{}',
+    })
+    const directState = definition.start({ key: 'key-call-direct', id: 'call-direct' }, { event: directCall })
+    expect(directState['anchorSeq'] as number).toBeGreaterThan(stateThree['anchorSeq'] as number)
+  })
+
+  it('shows a reviewing action review inline by callId, updates it to terminal, and stops polling', async () => {
+    const harness = new HooksHarness()
+    const reviewingEntry = {
+      state: 'reviewing',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      activities: [{ kind: 'thinking', text: '检查发布证据' }],
+    }
+    const terminalEntry = {
+      state: 'passed',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      detail: '证据已核对',
+    }
+    let snapshot: { status: unknown; history: unknown[] } = {
+      status: reviewingEntry,
+      history: [reviewingEntry],
+    }
+    const mounted = mountClient(harness, async () => ({ ok: true, json: async () => snapshot }))
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = activeProps('call-a', 2, t)
+
+    expect(harness.render(component, props)).toBeNull()
+    harness.runEffects()
+    expect(mounted.requests).toHaveLength(1)
+    expect(at(mounted.requests, 0).url).toBe('api/fortisloop.status?sessionId=cart-session&turn=2')
+    expect(at(mounted.requests, 0).init.headers).toEqual({ accept: 'application/json' })
+    expect(mounted.intervals).toHaveLength(1)
+    expect(at(mounted.intervals, 0).delay).toBe(800)
+    await flush()
+
+    let tree = harness.render(component, props)
+    let rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 正在验收…')
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(tree?.props['data-fortisloop-turn']).toBe(2)
+    expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+    expect(tree?.props.role).toBeUndefined()
+    expect(tree?.props['aria-live']).toBeUndefined()
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('reviewing')
+    expect(at(rows, 0).props['data-fortisloop-group']).toBe('true')
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+
+    snapshot = { status: terminalEntry, history: [reviewingEntry, terminalEntry] }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    tree = harness.render(component, props)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 证据已核对')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('passed')
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    expect(mounted.intervals).toHaveLength(1)
+
+    // The terminal row keeps the activities reported during its reviewing phase.
+    const groupButton = at(rows, 0).children[0] as TreeNode
+    ;(groupButton.props.onClick as () => void)()
+    tree = harness.render(component, props)
+    rows = rootRows(tree)
+    const children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 检查发布证据')
+    expect(mounted.requests).toHaveLength(2)
+    harness.unmount()
+    expect(at(mounted.requests, 1).init.signal?.aborted).toBe(true)
+  })
+
+  it('renders every active terminal state with the shared FortisLoop label and no code requirement', async () => {
+    const cases: [string, string | undefined, 'en' | 'zh', string][] = [
+      ['passed', '证据已核对', 'zh', 'FortisLoop · 验收通过 · 证据已核对'],
+      ['incomplete', undefined, 'en', 'FortisLoop · Incomplete · gaps remain'],
+      ['unverified', undefined, 'en', 'FortisLoop · Unverified · evidence is insufficient'],
+      ['needs-clarification', '需要确认范围', 'zh', 'FortisLoop · 需要澄清 · 等待你的回答 · 需要确认范围'],
+      ['blocked', undefined, 'en', 'FortisLoop · Blocked · needs your input or permission'],
+      ['error', '已取消', 'zh', 'FortisLoop · 独立验收未完成 · 已取消'],
+    ]
+    for (const [state, detail, language, expected] of cases) {
+      const harness = new HooksHarness()
+      const reviewingEntry = {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-a',
+        activities: [reviewingRow('操作送审')],
+      }
+      const terminalEntry = {
+        state,
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-a',
+        ...(detail === undefined ? {} : { detail }),
+      }
+      const mounted = mountClient(harness, snapshotWith([reviewingEntry, terminalEntry], terminalEntry, 2))
+      const component = componentFor(mounted, ACTION_NODE_KIND)
+      const t = (key: string): string => mounted.locales[0]?.dicts[language][key] ?? key
+      const props = activeProps('call-a', 2, t)
+      harness.render(component, props)
+      harness.runEffects()
+      await flush()
+      const tree = harness.render(component, props)
+      const rows = rootRows(tree)
+      expect(rows).toHaveLength(1)
+      expect(rowLabel(at(rows, 0))).toBe(expected)
+      expect(tree?.props['data-fortisloop-status']).toBe(state)
+      expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+      expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+      expect(at(rows, 0).props['data-fortisloop-row']).toBe(state)
+      expect(at(mounted.intervals, 0).cleared).toBe(true)
+      harness.unmount()
+    }
+  })
+
+  it('hides an action review without a terminal when its callId is no longer current, but keeps polling until settled', async () => {
+    const history = [
+      {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-a',
+        activities: [reviewingRow('检查发布证据')],
+      },
+    ]
+    const statuses: unknown[] = [
+      null,
+      { state: 'passed', turn: 2, tests: 'verified' },
+      { state: 'reviewing', turn: 2, trigger: 'action', callId: 'call-b' },
+    ]
+    for (const status of statuses) {
+      for (const settled of [false, true]) {
+        const harness = new HooksHarness()
+        const mounted = mountClient(harness, snapshotWith(history, status, 2))
+        const component = componentFor(mounted, ACTION_NODE_KIND)
+        const props = activeProps('call-a', 2, (key) => mounted.locales[0]?.dicts.en[key] ?? key, settled)
+        harness.render(component, props)
+        harness.runEffects()
+        await flush()
+        expect(harness.render(component, props)).toBeNull()
+        // Still in progress: hide the unresolved row but keep waiting for the
+        // later reviewing/terminal publication. After the tool returned there
+        // is nothing more to wait for, so stop the timer.
+        expect(at(mounted.intervals, 0).cleared).toBe(settled)
+        expect(mounted.requests).toHaveLength(1)
+        harness.unmount()
+      }
+    }
+
+    // A row that was already reviewing disappears when the current status is
+    // cleared mid-review, but an in-progress call keeps polling and can still
+    // render the terminal status published after the cleared status.
+    const harness = new HooksHarness()
+    let snapshot: { status: unknown; history: unknown[] } = { status: history[0], history }
+    const mounted = mountClient(harness, async () => ({ ok: true, json: async () => snapshot }))
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const props = activeProps('call-a', 2, (key) => mounted.locales[0]?.dicts.zh[key] ?? key)
+    harness.render(component, props)
+    harness.runEffects()
+    await flush()
+    expect(harness.render(component, props)?.props['data-fortisloop-status']).toBe('reviewing')
+    snapshot = { status: null, history }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    expect(harness.render(component, props)).toBeNull()
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+    expect(mounted.requests).toHaveLength(2)
+    const terminalEntry = {
+      state: 'error',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      detail: '已取消',
+    }
+    snapshot = { status: null, history: [...history, terminalEntry] }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    const tree = harness.render(component, props)
+    const rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 独立验收未完成 · 已取消')
+    expect(tree?.props['data-fortisloop-status']).toBe('error')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    expect(mounted.requests).toHaveLength(3)
+    harness.unmount()
+  })
+
+  it('keeps polling an in-progress action review through an empty first read until reviewing and terminal arrive', async () => {
+    const harness = new HooksHarness()
+    let snapshot: { status: unknown; history: unknown[] } = { status: null, history: [] }
+    const mounted = mountClient(harness, async () => ({ ok: true, json: async () => snapshot }))
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = activeProps('call-a', 2, t)
+
+    expect(harness.render(component, props)).toBeNull()
+    harness.runEffects()
+    expect(mounted.requests).toHaveLength(1)
+    expect(mounted.intervals).toHaveLength(1)
+    await flush()
+    expect(harness.render(component, props)).toBeNull()
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+    expect(mounted.requests).toHaveLength(1)
+
+    // The backend still has not published the reviewing row for this call.
+    at(mounted.intervals, 0).callback()
+    await flush()
+    expect(harness.render(component, props)).toBeNull()
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+    expect(mounted.requests).toHaveLength(2)
+
+    const reviewingEntry = {
+      state: 'reviewing',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      activities: [reviewingRow('检查发布证据')],
+    }
+    snapshot = { status: reviewingEntry, history: [reviewingEntry] }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    let tree = harness.render(component, props)
+    let rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 正在验收…')
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+    expect(mounted.requests).toHaveLength(3)
+
+    const terminalEntry = {
+      state: 'passed',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      detail: '证据已核对',
+    }
+    snapshot = { status: terminalEntry, history: [reviewingEntry, terminalEntry] }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    tree = harness.render(component, props)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 证据已核对')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    expect(mounted.intervals).toHaveLength(1)
+    expect(mounted.requests).toHaveLength(4)
+    harness.unmount()
+  })
+
+  it('stops polling and stays hidden when a settled action review has no matching history', async () => {
+    const harness = new HooksHarness()
+    const mounted = mountClient(
+      harness,
+      snapshotWith([], { state: 'reviewing', turn: 2, trigger: 'action', callId: 'call-a' }, 2),
+    )
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const props = activeProps('call-a', 2, (key) => mounted.locales[0]?.dicts.zh[key] ?? key, true)
+    expect(harness.render(component, props)).toBeNull()
+    harness.runEffects()
+    expect(mounted.intervals).toHaveLength(1)
+    await flush()
+    expect(harness.render(component, props)).toBeNull()
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    expect(mounted.requests).toHaveLength(1)
+    expect(mounted.intervals).toHaveLength(1)
+    harness.unmount()
+  })
+
+  it('keeps polling a settled action call while its reviewing view is still active until terminal arrives', async () => {
+    const harness = new HooksHarness()
+    const reviewingEntry = {
+      state: 'reviewing',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      activities: [reviewingRow('检查发布证据')],
+    }
+    const terminalEntry = {
+      state: 'passed',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      detail: '证据已核对',
+    }
+    let snapshot: { status: unknown; history: unknown[] } = {
+      status: reviewingEntry,
+      history: [reviewingEntry],
+    }
+    const mounted = mountClient(harness, async () => ({ ok: true, json: async () => snapshot }))
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const props = activeProps('call-a', 2, (key) => mounted.locales[0]?.dicts.zh[key] ?? key, true)
+    harness.render(component, props)
+    harness.runEffects()
+    await flush()
+    let tree = harness.render(component, props)
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+
+    snapshot = { status: terminalEntry, history: [reviewingEntry, terminalEntry] }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    tree = harness.render(component, props)
+    const rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 证据已核对')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    expect(mounted.intervals).toHaveLength(1)
+    expect(mounted.requests).toHaveLength(2)
+    harness.unmount()
+  })
+
+  it('hides a settled action row with only other callIds reviews and terminals', async () => {
+    const otherOnly = [
+      {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-b',
+        activities: [{ kind: 'thinking', text: '不是这次' }],
+      },
+      { state: 'passed', turn: 2, trigger: 'action', callId: 'call-b', detail: '其他送审通过' },
+    ]
+    const otherHarness = new HooksHarness()
+    const otherMounted = mountClient(
+      otherHarness,
+      snapshotWith(otherOnly, { state: 'passed', turn: 2, trigger: 'action', callId: 'call-b' }, 2),
+    )
+    const otherComponent = componentFor(otherMounted, ACTION_NODE_KIND)
+    const otherProps = activeProps('call-a', 2, (key) => otherMounted.locales[0]?.dicts.zh[key] ?? key, true)
+    otherHarness.render(otherComponent, otherProps)
+    otherHarness.runEffects()
+    await flush()
+    expect(otherHarness.render(otherComponent, otherProps)).toBeNull()
+    expect(at(otherMounted.intervals, 0).cleared).toBe(true)
+    otherHarness.unmount()
+
+    // Another call's reviewing and terminal entries sit before and around this
+    // call's own entries and must never supply its outcome or activities.
+    const reviewingA = {
+      state: 'reviewing',
+      turn: 2,
+      trigger: 'action',
+      callId: 'call-a',
+      activities: [{ kind: 'read', text: 'release-notes.md' }],
+    }
+    const interleaved = [
+      { ...otherOnly[0], activities: [{ kind: 'thinking', text: '不是这次' }] },
+      otherOnly[1],
+      reviewingA,
+    ]
+    const harness = new HooksHarness()
+    let snapshot: { status: unknown; history: unknown[] } = {
+      status: reviewingA,
+      history: interleaved,
+    }
+    const mounted = mountClient(harness, async () => ({ ok: true, json: async () => snapshot }))
+    const component = componentFor(mounted, ACTION_NODE_KIND)
+    const t = (key: string): string => mounted.locales[0]?.dicts.zh[key] ?? key
+    const props = activeProps('call-a', 2, t)
+    harness.render(component, props)
+    harness.runEffects()
+    await flush()
+    let tree = harness.render(component, props)
+    let rows = rootRows(tree)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 正在验收…')
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(at(mounted.intervals, 0).cleared).toBe(false)
+    ;((at(rows, 0).children[0] as TreeNode).props.onClick as () => void)()
+    tree = harness.render(component, props)
+    rows = rootRows(tree)
+    let children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('读取 · release-notes.md')
+
+    snapshot = {
+      status: { state: 'passed', turn: 2, trigger: 'action', callId: 'call-b' },
+      history: [
+        ...interleaved,
+        { state: 'error', turn: 2, trigger: 'action', callId: 'call-a', detail: '已取消' },
+      ],
+    }
+    at(mounted.intervals, 0).callback()
+    await flush()
+    tree = harness.render(component, props)
+    rows = rootRows(tree)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 独立验收未完成 · 已取消')
+    expect(tree?.props['data-fortisloop-status']).toBe('error')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(at(rows, 0).props['data-fortisloop-row']).toBe('error')
+    expect(at(mounted.intervals, 0).cleared).toBe(true)
+    children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('读取 · release-notes.md')
+    expect(mounted.requests).toHaveLength(2)
+    harness.unmount()
+  })
+
+  it('keeps passive slots and turnTail on completion history when action reviews interleave', async () => {
+    const history = [
+      { state: 'reviewing', turn: 2, activities: [reviewingRow('先检查测试证据')] },
+      { state: 'remediating', turn: 2, detail: '补上缺失的测试' },
+      {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-a',
+        activities: [reviewingRow('操作送审')],
+      },
+      {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'completion',
+        activities: [reviewingRow('复查测试结果')],
+      },
+      { state: 'passed', turn: 2, trigger: 'action', callId: 'call-a', detail: '送审通过' },
+      { state: 'passed', turn: 2, trigger: 'completion', tests: 'verified' },
+    ]
+    // The current turn status is the later passive result, not the action review.
+    const passiveStatus = { state: 'passed', turn: 2, trigger: 'completion', tests: 'verified' }
+    const makeFetch = () => snapshotWith(history, passiveStatus, 2)
+
+    const firstHarness = new HooksHarness()
+    const firstMounted = mountClient(firstHarness, makeFetch())
+    const firstT = (key: string): string => firstMounted.locales[0]?.dicts.zh[key] ?? key
+    const firstComponent = slotComponent(firstMounted, 1)
+    const firstProps = slotProps(1, 2, true, firstT)
+    firstHarness.render(firstComponent, firstProps)
+    firstHarness.runEffects()
+    await flush()
+    let tree = firstHarness.render(firstComponent, firstProps)
+    let rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收未通过 · 已请求修复 · 补上缺失的测试')
+    expect(tree?.props['data-fortisloop-status']).toBe('revised')
+    expect(tree?.props['data-fortisloop-slot']).toBe(1)
+    firstHarness.unmount()
+
+    const secondHarness = new HooksHarness()
+    const secondMounted = mountClient(secondHarness, makeFetch())
+    const secondT = (key: string): string => secondMounted.locales[0]?.dicts.zh[key] ?? key
+    const secondComponent = slotComponent(secondMounted, 2)
+    const secondProps = slotProps(2, 2, true, secondT)
+    secondHarness.render(secondComponent, secondProps)
+    secondHarness.runEffects()
+    await flush()
+    tree = secondHarness.render(secondComponent, secondProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 最新测试通过')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-slot']).toBe(2)
+    ;((at(rows, 0).children[0] as TreeNode).props.onClick as () => void)()
+    tree = secondHarness.render(secondComponent, secondProps)
+    rows = rootRows(tree)
+    let children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 复查测试结果')
+    secondHarness.unmount()
+
+    const tailHarness = new HooksHarness()
+    const tailMounted = mountClient(tailHarness, makeFetch())
+    const tailT = (key: string): string => tailMounted.locales[0]?.dicts.zh[key] ?? key
+    const tailComponent = componentFor(tailMounted, 'turnTail')
+    const tailProps = turnTailProps(2, tailT)
+    tailHarness.render(tailComponent, tailProps)
+    tailHarness.runEffects()
+    await flush()
+    tree = tailHarness.render(tailComponent, tailProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 最新测试通过')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+    expect(tailMounted.intervals).toHaveLength(0)
+    tailHarness.unmount()
+
+    const actionHarness = new HooksHarness()
+    const actionMounted = mountClient(actionHarness, makeFetch())
+    const actionT = (key: string): string => actionMounted.locales[0]?.dicts.zh[key] ?? key
+    const actionComponent = componentFor(actionMounted, ACTION_NODE_KIND)
+    const actionRowProps = activeProps('call-a', 2, actionT)
+    actionHarness.render(actionComponent, actionRowProps)
+    actionHarness.runEffects()
+    await flush()
+    tree = actionHarness.render(actionComponent, actionRowProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 送审通过')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(tree?.props['data-fortisloop-slot']).toBeUndefined()
+    expect(at(actionMounted.intervals, 0).cleared).toBe(true)
+    ;((at(rows, 0).children[0] as TreeNode).props.onClick as () => void)()
+    tree = actionHarness.render(actionComponent, actionRowProps)
+    rows = rootRows(tree)
+    children = groupChildren(at(rows, 0)) ?? []
+    expect(children).toHaveLength(1)
+    expect(activityRowText(at(children, 0))).toBe('思考 · 操作送审')
+    actionHarness.unmount()
+  })
+
+  it('does not let an action review occupy a passive slot or become the turnTail outcome', async () => {
+    const history = [
+      { state: 'reviewing', turn: 2, activities: [reviewingRow('被动验收中')] },
+      {
+        state: 'reviewing',
+        turn: 2,
+        trigger: 'action',
+        callId: 'call-a',
+        activities: [reviewingRow('操作送审中')],
+      },
+      { state: 'passed', turn: 2, trigger: 'action', callId: 'call-a', detail: '送审通过' },
+    ]
+    const makeFetch = () => snapshotWith(history, null, 2)
+
+    const tailHarness = new HooksHarness()
+    const tailMounted = mountClient(tailHarness, makeFetch())
+    const tailComponent = componentFor(tailMounted, 'turnTail')
+    const tailProps = turnTailProps(2, (key) => tailMounted.locales[0]?.dicts.zh[key] ?? key)
+    tailHarness.render(tailComponent, tailProps)
+    tailHarness.runEffects()
+    await flush()
+    expect(tailHarness.render(tailComponent, tailProps)).toBeNull()
+    tailHarness.unmount()
+
+    const firstHarness = new HooksHarness()
+    const firstMounted = mountClient(firstHarness, makeFetch())
+    const firstT = (key: string): string => firstMounted.locales[0]?.dicts.zh[key] ?? key
+    const firstComponent = slotComponent(firstMounted, 1)
+    const firstProps = slotProps(1, 2, false, firstT)
+    firstHarness.render(firstComponent, firstProps)
+    firstHarness.runEffects()
+    await flush()
+    let tree = firstHarness.render(firstComponent, firstProps)
+    let rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 正在验收…')
+    expect(tree?.props['data-fortisloop-status']).toBe('reviewing')
+    expect(tree?.props['data-fortisloop-slot']).toBe(1)
+    firstHarness.unmount()
+
+    const secondHarness = new HooksHarness()
+    const secondMounted = mountClient(secondHarness, makeFetch())
+    const secondComponent = slotComponent(secondMounted, 2)
+    const secondProps = slotProps(2, 2, false, (key) => secondMounted.locales[0]?.dicts.zh[key] ?? key)
+    secondHarness.render(secondComponent, secondProps)
+    secondHarness.runEffects()
+    await flush()
+    expect(secondHarness.render(secondComponent, secondProps)).toBeNull()
+    secondHarness.unmount()
+
+    const actionHarness = new HooksHarness()
+    const actionMounted = mountClient(actionHarness, makeFetch())
+    const actionComponent = componentFor(actionMounted, ACTION_NODE_KIND)
+    const actionRowProps = activeProps('call-a', 2, (key) => actionMounted.locales[0]?.dicts.zh[key] ?? key)
+    actionHarness.render(actionComponent, actionRowProps)
+    actionHarness.runEffects()
+    await flush()
+    tree = actionHarness.render(actionComponent, actionRowProps)
+    rows = rootRows(tree)
+    expect(rows).toHaveLength(1)
+    expect(rowLabel(at(rows, 0))).toBe('FortisLoop · 验收通过 · 送审通过')
+    expect(tree?.props['data-fortisloop-status']).toBe('passed')
+    expect(tree?.props['data-fortisloop-action']).toBe('call-a')
+    expect(at(actionMounted.intervals, 0).cleared).toBe(true)
+    actionHarness.unmount()
   })
 })

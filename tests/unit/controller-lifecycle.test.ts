@@ -260,7 +260,7 @@ describe('FortisLoopController lifecycle and accessors', () => {
     expect(h.controller.statusFor('s')?.state).toBe('passed')
   })
 
-  it('does not repeat a clarification question that was already answered when the model returns only that question', async () => {
+  it('reports a protocol error instead of repeating an already answered clarification question', async () => {
     const h = harness()
     const q1 = {
       verdict: 'NEEDS_CLARIFICATION' as const,
@@ -286,9 +286,13 @@ describe('FortisLoopController lifecycle and accessors', () => {
     h.controller.handleTurnStart('s', 3)
     const turn3 = new Events(900).turnStart(3).user('回答 Q2。').assistant(3, 1, '继续。').build()
     await h.controller.handleTurnStopping(h.input(turn3, q1, { turn: 3, boundarySeq: 1000 }))
-    // Q1 was already answered in turn 2 and must not be asked again.
+    // Q1 was already answered in turn 2: the empty filtered batch is a
+    // verifier protocol anomaly, never a repeated question or a PASS.
     expect(h.steers).toHaveLength(2)
-    expect(h.controller.statusFor('s', 3)?.state).toBe('needs-clarification')
+    expect(h.controller.statusFor('s', 3)).toMatchObject({
+      state: 'error',
+      code: 'invalid-verdict',
+    })
   })
 
   it('keeps concurrent session tasks and statuses isolated', async () => {
@@ -348,7 +352,7 @@ describe('FortisLoopController lifecycle and accessors', () => {
     await h.controller.handleTurnStopping(h.input([...events(), ...turn2], q2, { turn: 2, boundarySeq: 700 }))
     expect(h.verifyCalls).toHaveLength(3)
     expect(h.verifyCalls[2]?.snapshot.priorClarifications).toBeUndefined()
-    expect(h.verifyCalls[2]?.snapshot.requirements).toEqual([{ text: newTaskText }])
+    expect(h.verifyCalls[2]?.snapshot.requirements?.map((record) => record.text)).toEqual([newTaskText])
     // The old pending/answered questions were cleared: asking the reused month
     // question is a fresh new-task question, not filtered as already answered.
     expect(h.steers).toHaveLength(3)
@@ -387,7 +391,7 @@ describe('FortisLoopController lifecycle and accessors', () => {
     await h.controller.handleTurnStopping(h.input([...events(), ...turn2], q2, { turn: 2, boundarySeq: 700 }))
     expect(h.verifyCalls).toHaveLength(3)
     expect(h.verifyCalls[2]?.snapshot.priorClarifications).toBeUndefined()
-    expect(h.verifyCalls[2]?.snapshot.requirements).toEqual([{ text: newTaskText }])
+    expect(h.verifyCalls[2]?.snapshot.requirements?.map((record) => record.text)).toEqual([newTaskText])
     expect(h.steers).toHaveLength(3)
     expect(h.steers[2]).toContain('Which month?')
 
@@ -478,7 +482,7 @@ describe('FortisLoopController lifecycle and accessors', () => {
     },
   )
 
-  it('does not re-ask the current pending question when the verifier repeats the same batch after a user answer', async () => {
+  it('turns the repeated already-answered clarification batch into a protocol error without a second steer', async () => {
     const h = harness()
     const q1 = {
       verdict: 'NEEDS_CLARIFICATION' as const,
@@ -496,7 +500,10 @@ describe('FortisLoopController lifecycle and accessors', () => {
     expect(h.verifyCalls).toHaveLength(2)
     expect(h.verifyCalls[1]?.snapshot.priorClarifications?.[0]?.question).toBe('Which export format?')
     expect(h.steers).toHaveLength(1)
-    expect(h.controller.statusFor('s')?.state).toBe('needs-clarification')
+    expect(h.controller.statusFor('s')).toMatchObject({
+      state: 'error',
+      code: 'invalid-verdict',
+    })
   })
 
   it('keeps the remaining pending question when a user answer resolves only part of the batch', async () => {
@@ -598,7 +605,7 @@ describe('FortisLoopController lifecycle and accessors', () => {
     )
     expect(h.verifyCalls).toHaveLength(2)
     const snapshot = h.verifyCalls[1]!.snapshot
-    expect(snapshot.requirements).toEqual([{ text: newTask }])
+    expect(snapshot.requirements?.map((record) => record.text)).toEqual([newTask])
     expect(snapshot.priorClarifications).toBeUndefined()
     expect(snapshot.deliverable).toBe('春天来了，花开满枝。')
     expect(snapshot.evidence.filter((record) => record.kind === 'tool')).toEqual([])

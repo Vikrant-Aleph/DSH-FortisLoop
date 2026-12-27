@@ -54,19 +54,27 @@ describe('Mermaid renderer helpers', () => {
     expect(extractMermaidBlocks('```mermaid\n```')).toEqual([''])
   })
 
-  it('collects exactly four jobs from the two READMEs with deterministic preview names', () => {
+  it('collects exactly eight jobs from the two READMEs with deterministic preview names', () => {
     const jobs = readDiagramJobs(root)
     expect(jobs.map((job) => job.previewName)).toEqual([
       'zh-figure-1.png',
       'zh-figure-2.png',
+      'zh-figure-3.png',
+      'zh-figure-4.png',
       'en-figure-1.png',
       'en-figure-2.png',
+      'en-figure-3.png',
+      'en-figure-4.png',
     ])
     expect(jobs.map((job) => `${job.readmeFile}#${job.index + 1}`)).toEqual([
       'README.md#1',
       'README.md#2',
+      'README.md#3',
+      'README.md#4',
       'README.en.md#1',
       'README.en.md#2',
+      'README.en.md#3',
+      'README.en.md#4',
     ])
     for (const job of jobs) {
       expect(job.source).not.toContain('```')
@@ -76,10 +84,37 @@ describe('Mermaid renderer helpers', () => {
     expect(jobs[1]?.source).toContain('独立验收')
     expect(jobs[1]?.source).toContain('启用且满足验收条件？')
     expect(jobs[1]?.source).toContain('仍有遗漏 · 需要修复')
-    expect(jobs[2]?.source).toContain('User task')
-    expect(jobs[3]?.source).toContain('Independent check')
-    expect(jobs[3]?.source).toContain('Enabled and eligible?')
-    expect(jobs[3]?.source).toContain('Incomplete · gaps remain')
+    expect(jobs[2]?.source).toContain('主 Agent 直接调用 verify_task')
+    expect(jobs[2]?.source).toContain('FortisLoop 托管验收：同一验收服务与独立 verifier 子 Agent')
+    expect(jobs[2]?.source).toContain('调用工具处显示 FortisLoop 状态行')
+    expect(jobs[2]?.source).toContain('共享每轮 8 次验收与 7 条自动修复预算')
+    expect(jobs[2]?.source).toContain('同范围合流 · 可靠 PASS 复用不计预算')
+    expect(jobs[2]?.source).toContain('不自动 steer · 仅主 Agent 可用')
+    expect(jobs[2]?.source).toContain('另行明确授权')
+    expect(jobs[2]?.source).not.toContain('fortisloop_action_review')
+    expect(jobs[2]?.source).not.toContain('未发布开发版')
+    expect(jobs[3]?.source).toContain('停止的是根 Agent？')
+    expect(jobs[3]?.source).toContain('不调用验收模型')
+    expect(jobs[3]?.source).toContain('整体验收通过 · 显示 FortisLoop 行')
+    expect(jobs[4]?.source).toContain('User task')
+    expect(jobs[5]?.source).toContain('Independent check')
+    expect(jobs[5]?.source).toContain('Enabled and eligible?')
+    expect(jobs[5]?.source).toContain('Incomplete · gaps remain')
+    expect(jobs[6]?.source).toContain('Main Agent calls verify_task directly')
+    expect(jobs[6]?.source).toContain(
+      'FortisLoop-hosted verification: same verification service and independent verifier subagent',
+    )
+    expect(jobs[6]?.source).toContain('a FortisLoop status row is shown at the tool call')
+    expect(jobs[6]?.source).toContain('Shared 8 reviews and 7 automatic fixes per turn')
+    expect(jobs[6]?.source).toContain('same-scope coalescing · reliable PASS reuse costs no budget')
+    expect(jobs[6]?.source).toContain('no automatic steer')
+    expect(jobs[6]?.source).toContain('stop-time verification still covers all effective requirements')
+    expect(jobs[6]?.source).toContain('Separate explicit authorization')
+    expect(jobs[6]?.source).not.toContain('fortisloop_action_review')
+    expect(jobs[6]?.source).not.toContain('Unreleased development build')
+    expect(jobs[7]?.source).toContain('Is the stopping Agent the root Agent?')
+    expect(jobs[7]?.source).toContain('no verifier model call')
+    expect(jobs[7]?.source).toContain('Overall verification passed · FortisLoop row shown')
     expect(artifactName('README.md', 0)).toBe('zh-figure-1.png')
     expect(artifactName('README.en.md', 1)).toBe('en-figure-2.png')
     expect(artifactName('README.ja.md', 0)).toBe('README.ja-figure-1.png')
@@ -146,7 +181,7 @@ describe('Mermaid renderer helpers', () => {
     expect(() => inspectPngBuffer(noHeader, 'noheader.png')).toThrow(/IHDR/)
   })
 
-  it('runs the four-render pipeline through an injected fake engine and keeps only validated previews', () => {
+  it('runs the eight-render pipeline through an injected fake engine and keeps only validated previews', () => {
     const fakeBrowser = 'C:/fake/browser.exe'
     const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-render-fake-'))
     const calls: string[][] = []
@@ -174,10 +209,14 @@ describe('Mermaid renderer helpers', () => {
       expect(rendered.map((result) => result.previewName)).toEqual([
         'zh-figure-1.png',
         'zh-figure-2.png',
+        'zh-figure-3.png',
+        'zh-figure-4.png',
         'en-figure-1.png',
         'en-figure-2.png',
+        'en-figure-3.png',
+        'en-figure-4.png',
       ])
-      expect(calls).toHaveLength(4)
+      expect(calls).toHaveLength(8)
       for (const report of rendered) {
         expect(report.width).toBe(320)
         expect(report.height).toBe(480)
@@ -189,14 +228,20 @@ describe('Mermaid renderer helpers', () => {
       expect(fs.readdirSync(outputDir).sort()).toEqual([
         'en-figure-1.png',
         'en-figure-2.png',
+        'en-figure-3.png',
+        'en-figure-4.png',
         'zh-figure-1.png',
         'zh-figure-2.png',
+        'zh-figure-3.png',
+        'zh-figure-4.png',
       ])
       expect(calls[0]).toEqual(expect.arrayContaining(['-i', '-o', '-p', '-b', 'white', '-s', '2']))
       expect(calls[0]?.slice(0, 3)).toEqual(['C:/fake/pnpm.mjs', 'dlx', '@mermaid-js/mermaid-cli@11.17.1'])
       expect(calls[0]?.some((argument) => argument.endsWith('puppeteer-config.json'))).toBe(true)
-      expect(logs).toHaveLength(4)
+      expect(logs).toHaveLength(8)
       expect(logs[0]).toContain('README.md figure 1')
+      expect(logs[2]).toContain('README.md figure 3')
+      expect(logs[7]).toContain('README.en.md figure 4')
     } finally {
       fs.rmSync(outputDir, { recursive: true, force: true })
     }

@@ -2,132 +2,114 @@
 
 简体中文 | [English](architecture.en.md)
 
-DSH-FortisLoop 是一个 DeepSeek Harness Host 插件，在主 Agent 准备正常结束一轮任务时介入。插件从会话事件和工作区选取证据，通过 DSH 的 `subagents` 服务及 `spawn` provider 启动独立验收子 Agent。该子 Agent 继承主 Agent 的工具与运行权限，但不重放主 Agent 历史，也不执行任务修改；它给出判断，插件校验结果、决定是否反馈，执行修改和向用户提问的仍是同一个主 Agent。
+DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口：主 Agent 准备正常结束一轮时的停止时自动验收，以及主 Agent 直接调用无参数工具 `verify_task` 的主动验收。两者共用同一个 `FortisLoopController` 验收服务、同一个独立 verifier 子 Agent、同一套阶段与证据规则、每轮 8 次真实验收与 7 条自动修复反馈的共享上限、`FortisLoop` 状态行、日志、metrics 和权限边界。插件从根会话事件和工作区选取证据；verifier 继承宿主原本的工具权限与运行权限，隔离作用域只在 verifier 子作用域隐藏 `verify_task` 控制工具以及已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。它不重放主 Agent 历史；给出判断后，插件校验结果并按入口交付结论。实际修改和向用户提问的仍是同一个主 Agent。
 
-**自 v0.1.0-beta.6 起**：插件启用时，通过 DSH 原生的 `systemPrompt.section` 为主 Agent 增加操作送审提示（`fortisloop-action-review`）：在执行发布版本、部署上线、对外发送等难以撤回的操作前先送审，当前内容通过后才按原授权执行，会自动触发发布的版本标签也须在推送前送审；操作执行后如需修改，须先获用户确认，再次发布须另行授权，且不自动递增版本号。验收子 Agent 不获得该提示。它是 prompt 软约束，不拦截工具调用，不新增手动送审 API，也不替代既有的停止时验收流程；原有预算与权限不变。
+## 设计概览
 
-以“修复购物车运费并运行回归测试”为例，`tests/host/fortisloop-host.test.ts` 中的脚本化场景只经历一次 `turn/start` 和一次 `turn/end`：
+- **一个服务**：`FortisLoopController` 管理预算、状态与历史、澄清、取消、合流、PASS 复用与结果交付。两个入口方法 `handleTurnStopping`（被动）与 `handleVerifyTask`（主动）都进入统一内部路径 `requestReview`；`src/core/coordinator.ts` 的 `ReviewCoordinator` 只保存按 `(sessionId, turn, scopeKey)` 索引的在途 `ReviewFlight` 与每个 `(sessionId, turn)` 最近的 `PASS`。未真正启动的请求、缓存复用与合流不增加验收计数；停止时入口只有实际成功投递自动修复消息才增加反馈计数。
+- **阶段由证据决定**：`VerificationStage` 为 `completion`、`pre-action` 或 `post-action`，由真实用户有效需求和实际成功执行证据推断，不由停止钩子或 `verify_task` 触发；入口只影响结果交付方式和状态诊断字段。
+- **两套权限边界分开**：`verify_task` 仅主 root Agent 可见可调用（Native 与主 Agent 的 PTC 程序内调用均可）；普通子 Agent、侧聊和 verifier 通过 `tools.restrict({ deny: [...] })` 与 guard/execute 复核看不到它。verifier 在隔离作用域中还会隐藏已知写入、管理操作、代理委派与媒体生成类工作流工具，保留宿主原本的权限与只读检查、查询工具；只读检查仍是提示词约束。
+- **指令与已知工具隔离不是沙箱**：`src/core/isolation.ts` 精简 verifier 子 Agent 的系统说明、已知无关 section/context、项目指令消息和已知工作流工具；主 Agent 与普通子 Agent 不受影响，保留的工具仍由宿主权限和只读提示约束，不是只读沙箱。
+- **精简协议**：verifier 返回固定五字段 `verdict`、`summary`、`evidence`、`issues`、`clarifications`；`verify_task` 的短结果就是这五字段，不再包一层 outcome。阶段、范围、不可逆操作状态、执行证据、工作区变更与文件按固定顺序进入请求；指纹、task key、边界序号、会话与轮次等缓存/执行元数据不发往模型。
 
-| 同一轮内的事件 | 插件的决定 | 状态历史新增项 |
-| --- | --- | --- |
-| 主 Agent 写入后准备停止，声称已修复 | 没有修改后的测试记录。验收返回 `UNVERIFIED`，控制器注入一条“先验证”反馈 | `reviewing` → `unverified` |
-| 主 Agent 运行测试，再次准备停止 | 用新快照重新核对全部有效要求。模型返回 `PASS` 且测试证据符合要求，不再注入消息 | `reviewing` → `passed` |
-
-这里的复验由**下一次正常停止**触发。若模型第一次就返回 `PASS`，本地[测试门槛](#test-gate)也会拦下缺证的通过结论。验收通过只说明所选证据支持要求，不能证明实现正确。
-
-### 30 秒数据流
-
-1. **停止入口**：`agent/turn-stopping` 触发 Host 适配层；适配层先按可选的 `subagents.rootOf`、`listDescendants`、`agents.get` 与活跃 run 判断[多 Agent 被动门控](#multi-agent-gate)，仍在工作时直接暂缓且不消耗次数；随后 `FortisLoopController` 校验主 Agent 身份、轮次、真实用户输入、预算与等待状态。
-2. **证据快照**：`src/core/evidence.ts` 选取当前任务的需求、工具记录、答案正文，并按需只读获取变更文件；`src/core/prompt.ts` 按固定顺序序列化，不插入会话/轮次/尝试等易变元数据。
-3. **独立验收**：`verifyWithHost` 通过 `subagents.startActivation` 在 `spawn` 下创建全新子 Agent；它继承父级的工具、运行权限、预设与模型路由，收到一条以固定 `VERIFIER_SYSTEM_PROMPT` 开头、后跟 `<fortisloop-verification-input>` 材料围栏的初始任务消息，不重放主 Agent 历史。
-4. **活动与结论**：子 Agent 的真实推理与工具动作通过 `session/event` 流入 `reviewing` 活动；完成后 `src/core/verdict.ts` 校验五字段 JSON 并应用测试门槛。控制器发布状态，并在预算内用 `agent.steer()` 让同一个主 Agent 继续修复或补证；下一次正常停止才复验。
-5. **展示与观测**：`GET /api/fortisloop.status` 为网页状态行提供状态与历史；`FortisLoop review metrics` / `review cache summary` 只记录计数、耗时和缓存指标，不记录正文。
-
-**核心不变量（改动前先确认）**：每轮最多 8 次验收、7 条自动修复反馈；业务结论只有 `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`；没有插件侧超时或输出字符上限；每次验收都是独立子 Agent；工具/权限继承与只读检查是提示词约束，并非插件强制的只读沙箱；轮次预算随 `(sessionId, turn)` 结束释放，澄清记录按会话跨轮保留。多 Agent 协作下的被动门控只决定何时触发整体验收，不改变这些预算、`enabled` 配置或操作送审提示。
+核心不变量（改动前先确认）：每轮最多 8 次真实验收与 7 条自动修复反馈，分别计数；验收预算由两个入口共享，自动修复只由停止时入口成功投递时计数，`verify_task` 从不自动 steer；业务结论只有 `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`，`ERROR` 是插件侧失败；没有插件侧超时或输出字符上限；每次真实验收都是独立子 Agent；真实验收才 +1 `reviewCount`，启动后取消或失效不退；轮次预算随 `(sessionId, turn)` 结束释放，澄清记录按会话跨轮保留；可靠 `PASS` 仅在同一任务、范围与完整指纹且未失效时复用；提示词不拦截工具或不可逆操作。
 
 | 排查问题 | 代码入口 | 相关测试（`tests/unit/` 下） |
 | --- | --- | --- |
-| [为什么没有验收，或结果被丢弃？](#stop-hook) | `src/index.ts`、`src/core/config.ts`、`FortisLoopController.handleTurnStopping` | `host-waiting.test.ts`、`controller-lifecycle.test.ts` |
-| [多 Agent 协作时为什么暂缓或丢弃验收？](#multi-agent-gate) | `src/index.ts`（`classifyPassiveGate`、`selectRelevantSubagentRuns`、`evaluatePassiveGate`）、`src/core/evidence.ts`、`src/core/controller.ts`（`invalidateInFlight`） | `passive-gate.test.ts`、`evidence.test.ts`、`controller.test.ts` |
-| [哪些要求和文件进了请求？](#snapshot) | `src/core/evidence.ts`、`src/core/prompt.ts` | `evidence.test.ts`、`prompt.test.ts` |
-| [模型结论怎样变成公开状态？](#protocol) | `src/index.ts`（`verifyWithHost`）、`src/core/prompt.ts`、`src/core/verdict.ts`、`src/core/types.ts`；`src/core/review.ts` 仅为离线/单元测试使用的旧直接流协议路径 | `verdict.test.ts`、`review.test.ts`（旧直接流解析）、`host/fortisloop-host.test.ts` |
-| [为什么没有再修复或又问了问题？](#controller) | `src/core/controller.ts`、`src/core/feedback.ts` | `controller.test.ts`、`feedback.test.ts` |
-| [如何定位运行时错误？](#failures) [哪些文本会离开工作区？](#data-boundaries) | `src/index.ts`、`src/core/redact.ts`、`src/core/text.ts` | `review.test.ts`、`text.test.ts` |
-| [如何核对网页行](#status-route)与[日志用量](#metrics)？ | `client/client.js`、`src/core/metrics.ts` | `client.test.ts`、`metrics.test.ts` |
+| [统一服务、预算与合流](#controller) | `src/core/controller.ts`、`src/core/coordinator.ts` | `controller*.test.ts`、`verification-*.test.ts` |
+| [主动工具为什么没启动或没有行？](#proactive-service) | `src/index.ts`（`VERIFY_TASK_TOOL_*`、`validateVerifyTaskArgs`、`registerVerifyTaskTool`、`registerVerifyTaskPrompt`）、`src/core/controller.ts`（`handleVerifyTask`）、`client/client.js` | `action-review*.test.ts`、`host/fortisloop-action-review.test.ts` |
+| [阶段推断与证据快照](#snapshot) | `src/core/evidence-unified.ts`（统一快照、阶段、指纹与复用）、`src/core/types.ts`、`src/core/prompt.ts`；`evidence.ts` 保留旧构建器 | `evidence.test.ts`、统一证据/阶段测试、`prompt.test.ts` |
+| [verifier 指令隔离](#verifier-isolation) | `src/core/isolation.ts`、`src/index.ts` | `isolation.test.ts`、`host/isolation.test.ts` |
+| [协议与本地裁决](#protocol) | `src/core/verdict.ts`、`src/core/prompt.ts`、`src/index.ts`（`verifyWithHost`） | `verdict.test.ts`、`host/fortisloop-host.test.ts` |
+| [没有验收或结果被丢弃](#stop-hook) | `src/index.ts`（`evaluatePassiveGate`）、`src/core/controller.ts` | `passive-gate.test.ts`、`host-waiting.test.ts`、`controller-lifecycle.test.ts` |
+| [为什么没有再修复或又提问](#controller) | `src/core/controller.ts`、`src/core/feedback.ts` | `feedback.test.ts`、`clarification.test.ts` |
+| [网页行](#status-route)与[日志用量](#metrics) | `client/client.js`、`src/core/activity.ts`、`src/core/metrics.ts` | `client.test.ts`、`activity.test.ts`、`metrics.test.ts` |
 
 安装见 [README](../README.md)，日常操作见[使用指南](usage.md)，版本和验证范围见[兼容性](#compatibility)。
 
-## <a id="stop-hook"></a>停止钩子与结果有效期
+## <a id="proactive-service"></a>主动验收入口与工具
 
-`src/index.ts` 是 Host 适配层。它通过 `apply` 注册 Cordis 监听器，把事件、只读文件读取器、`verify`、`steer` 和 `isCurrent` 传给不依赖 DSH 的核心控制器。插件没有声明必选依赖（`inject = []`）；验收时通过可选的 `subagents` 服务及其 `spawn` provider 启动子 Agent，并通过可选的 `agents` 注册表读取子 Agent 的活动与用量。`connection` 只用于网页路由，`sessionProjections` 只读等待信号和用量；两者均可缺省。缺少子 Agent 服务或 provider 时，验收以 `request-failed` 错误结束，不回退到共享请求。
+**注册与提示。** 仅 `resolved.enabled` 为真时，Host 在 `apply` 中注册 `verify_task`。插件仍声明 `inject = []`，没有必选依赖；工具经可选 `ctx.inject(['tools'], scope => ...)` 的 scope 注册，定义是原始 `ToolDefinition`，不静态依赖 `dsh-tools` 运行时。工具名常量 `VERIFY_TASK_TOOL_NAME = 'verify_task'`；参数 schema 固定为空对象 `{ type: 'object', properties: {}, additionalProperties: false }`，`validateVerifyTaskArgs` 接受省略参数并拒绝任何额外字段。完整使用指导在静态 `VERIFY_TASK_TOOL_DESCRIPTION` 中；主 Agent 的短系统行为约束通过可选 `systemPrompt.section` 注册（名 `fortisloop-verify-task`、order 700、`interpolate: false`），仅对 `isMainAgentHeader` 的会话在 `VERIFY_TASK_SYSTEM_PROMPT` 与 `VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT` 之间切换，后者在无 `tools` 服务时不承诺不存在的工具。`enabled: false` 时不注册工具、不注入提示，也不启动门控或 verifier。若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。
 
-`resolveConfig` 只识别布尔键 `enabled`。配置缺省、`null` 或 `{}` 时默认开启；配置类型不合法或 `enabled` 不是布尔值会在激活时报错。`enabled: false` 让控制器在构建验收证据快照前返回，不发请求、不发布验收状态、不注入反馈。它不会卸载 Host 监听器；适配层仍能观察事件、缓存工具结果元数据。
+**权限。** 仅主 root Agent 可发现和调用 `verify_task`；Native 直接调用和主 Agent 的 PTC 程序内调用（`exec.parent` 存在）都允许。`scope.tools.guard` 与 `execute` 都复核 `exec.agent`、`isMainAgentHeader` 与 `subagents.rootOf(agent) === agent`（存在时）。对其它 Agent，插件通过 `agent.ctx.tools.restrict({ deny: ['verify_task'] })` 在注册表与 PTC SDK 中隐藏该控制工具，并在启用时对已有 Agent、在 `agent/created` 时对新 Agent 应用，作用域卸载时解除；verifier 子 Agent 在隔离作用域内额外 deny（见[指令隔离](#verifier-isolation)）。普通子 Agent、侧聊和 verifier 仍继承其余工具、运行权限、预设与模型路由；verifier 另受隔离工具清单限制。插件不拦截实际工具调用或不可逆操作；提示是软约束，模型仍可能不调用或绕过。
 
-### 事件从哪里来
+**调用与快照。** `execute` 先校验空参数与调用身份，再读取主会话 `snapshotEvents()`，用 `turnForVerifyTaskCall` 按 `exec.callId` 定位工具调用所在 turn：Native 调用查 `tool/call` 的 `callId`；PTC 子调用查 `tool/ptc-dispatch-start` 的 `subCallId`，经 `parentCallId`/`rootCallId` 找到外层 `run_code` 调用，必要时回退到前一个 `turn/start`。记录 `session.seq` 为 `boundarySeq`，先走与停止时相同的 `evaluatePassiveGate`。证据变化、参数错误、权限、取消、卸载或门控暂缓都不启动：不发状态、不耗预算、不写 metrics；工具返回 `isError` 错误文本，绝不批准。`handleVerifyTask` 还会拒绝 disabled、等待用户、截断轮次、无快照、预算耗尽（`not-started('budget')`）等情形。启动前读取并哈希工作区（见[范围与指纹](#scope-fingerprint)）。`verify_task` 的结果是五字段 `VerificationResult`，由 `VERIFY_TASK_OUTPUT_SCHEMA` 约束，不添加 outcome、候选或待执行字段；`PASS` 时 `issues` 与 `clarifications` 为空数组。每个 issue 保留 `type`、`requirement`、`finding`、`suggestion`；`NEEDS_CLARIFICATION` 的 `clarifications` 原样返回，供主 Agent 向用户提问。它不自动 steer，不改 `steerCount`。
 
-| 事件 | 适配层处理 |
-| --- | --- |
-| `session/event` | 在 `turn/start` 和 `turn/end` 更新生命周期与用量基线；按调用 ID 配对 `tool/call`、`tool/result`，成功且未标记 `pending` 的 `ask_user_question` 结果发出回答信号。 |
-| `tools/result` | 按 Agent 和调用 ID 缓存最终 `isError` 与可选 `exitCode`，每个 Agent 最多 512 条。它补充会话记录，不提供问题正文。 |
-| `agent/inbox/inserted` | `user` 和 `user-question-reply` 会使在途验收失效，并参与[澄清处理](#clarification)。插件反馈的来源 `fortisloop-review` 不算真实用户输入。 |
-| `agent/turn-stopping` | 在 `turn/end` 之前等待处理完成。记下 `agent.session.seq` 作为 `boundarySeq`，读取 `snapshotEvents()`，交由控制器决定是否验收。 |
-| `agent/disposed`、`session/disposed` | 中止该会话的在途请求，清除任务、澄清记录、最新状态与历史。插件卸载时停止接收新工作，中止所有请求，等待活跃钩子结束；可选路由由其 Cordis 作用域注销。 |
+**状态与错误。** 状态历史沿用 `PublicStatus`：`verify_task` 触发写 `trigger: 'action'` 与 `callId`（Native 为工具调用 ID；PTC 为 `subCallId`，形如 `<parentCallId>:ptc:<n>`），停止时缺省为 completion。已启动后 verifier 错误发布带 `code` 的 `error` 终态并让工具返回 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`，绝不发布 `PASS`；插件卸载或会话/Agent 销毁立即清除当前状态与历史，不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始的尝试不退次数；`steer-failed` 只属于停止时入口。`verify_task` 没有新增错误码，也没有参数、候选、范围、模型或提示词可选。
 
-### 哪些停止会被跳过
+## <a id="snapshot"></a>阶段、范围与证据快照
 
-1. `isMainAgentHeader` 排除 `origin` 为 `subagent` 或 `side` 的会话，也排除 `delegationDepth > 0` 的会话。缺少可选头字段不影响准入。主轮次取消或出错不走正常停止路径；停止信号已中止或本轮 `assistant/message`、`assistant/attempt` 的流记录出现 `max-tokens` 时也跳过。
-2. `userQuestions.active` 中有非空问题且条目标记为 `state: 'open'`（旧格式可缺少 `state`），说明主 Agent 正在等人回答。`continued`、投影不可用或读取失败都不构成等待信号。插件还会单独检查自己的待答问题；正文里的问号不触发等待。
-3. 普通轮次仍需本轮 `turn/start` 和真实用户输入；插件反馈、定时或目标续跑等不算真实用户输入。仅含 `subagent-settled`/`agent-message` 通知、没有真人输入的结算续跑轮次按[多 Agent 门控](#multi-agent-gate)允许构建证据，并锚定最近的真实用户任务需求。快照构建抛错或返回 `null` 时跳过。已有任务还需通过[预算和重复停止检查](#controller)。
-4. 多 Agent 协作时，根 Agent 的停止还需通过[被动门控](#multi-agent-gate)：相关子 Agent 及后代仍在工作、根 inbox 有未处理的结算消息、或验收返回后异步复核发现新事件或工作状态时，本轮暂缓或丢弃本次验收；门控查询失败时回退既有流程。
+### 阶段与范围
 
-开始验收时，控制器先增加 `reviewCount`、发布 `reviewing`，再等待请求。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止请求。启动子 Agent 会向父会话追加 `subagent/catalog` 书签事件；`isCurrent()` 是 async 的，验收返回后会重跑门控查询，并只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增，其他任何主会话新事件都会使结果失效。返回时控制器还会检查任务对象、取消信号和 `isCurrent()`，不能用旧判断指导新工作。
+`VerificationStage` 为 `completion`、`pre-action`、`post-action`；`VerificationMode` 为 `full` 或 `incremental`。阶段由统一快照构建器根据真实用户需求和实际成功执行证据推断，**不由调用入口、工具调用名或主 Agent 自述决定**（`VerificationSnapshotInput.trigger` 只是入口元数据）。信息不足时保守处理。
 
-## <a id="multi-agent-gate"></a>多 Agent 协作下的被动验收触发（v0.1.0-beta.6）
+- `pre-action`：用户要求发布、部署、对外发送、上传、推送会触发发布的标签等不可逆外部操作，且尚无成功执行记录。待执行操作本身不算遗漏或缺失交付；核对授权、前置条件、测试与就绪。
+- `post-action`：用户要求的不可逆操作已有实际成功执行证据（不要求此前单独调用过 `verify_task`），进入增量复验；仍覆盖全部有效需求，先核对未解决、新增与受影响项。
+- 其余为 `completion`：按当前有效要求和执行证据完整核对。
 
-被动门控只挂在根 Agent 的 `agent/turn-stopping` 上。它不启动验收子 Agent、不改变预算，也不清空已经启动的子 Agent；已经开始的验收仍按预算计数。每次停止先读取可选的 `subagents.rootOf(agent)`（存在时要求 `rootOf(agent) === agent`）和 `subagents.listDescendants(rootSessionId, signal)`；子 Agent、侧聊与 `delegationDepth > 0` 的会话继续由 `isMainAgentHeader` 排除。
+`ReviewScope` 包含 `taskKey`、`stage`、`mode`、完整的 `requirementIds`（不是子集）、`boundarySeq`、`sinceSeq` 与 `focus: { unresolved, added, affected }`。`focus` 只决定复验优先级与呈现顺序，阶段和范围从不缩小授权。`mode: incremental` 只允许复用仍有效的证据，每条需求仍须得到结论，不能沿用旧结论或旧 `PASS`。
 
-判断是否暂缓时，适配层综合以下信息：
-
-- **根 inbox 未处理**：根 Agent 的 inbox（`nextStep`、`nextTurn`）仍有来源为 `subagent-settled` 或 `agent-message` 的消息时暂缓。
-- **活跃 run 跟踪**：插件在启用期间通过 `subagent/start` 与 `subagent/end` 维护 run（`runId`、直接子 Agent id、父会话和是否本地）。只把位于该根子树、且不是本次验收预留子 Agent 及其后代的 run 与后代纳入判断；外部 run（`local: false`）视为仍在工作。
-- **本地 Agent 状态**：对相关本地 run，用可选的 `ctx.agents.get(id)` 读取状态。`status` 为 `idle` 且 inbox 中仍有停放的 `nextStep`/`nextTurn` 输入时不算工作；`idle` 而没有停放输入按结算中（settling）暂缓；`running` 或 starting（活跃 run 已发布但 Agent 尚未注册或查询不到）也暂缓。后代目录中仍为 `running` 的本地 Agent 同样暂缓，覆盖漏掉生命周期事件的情况；只有空闲驻留的目录条目不算工作。已完成、失败或取消的子 Agent 不再留下活跃 run，不阻塞验收。
-- **允许**：没有相关活跃工作，且根 inbox 没有上述未处理消息时，进入原有验收流程。
-
-`isCurrent()` 支持异步实现。验收返回后，控制器在裁决前再次 `await` 它：适配层先确认根 session 除本验收子 Agent 预留 `childId` 的 `subagent/catalog` 外没有新事件，再重新执行同一门控查询；等待期间或查询后若又有新事件、信号中止或门控显示仍在工作，则丢弃本次结果。`session/event` 会提前使在途验收失效：根 session 出现非本次预留 `subagent/catalog` 的新事件时调用 `invalidateInFlight`；`agent/inbox/inserted` 的来源为 `subagent-settled` 或 `agent-message` 时也使其失效。已开始的验收即使失效也不退回次数，过期判定不会发布。验收子 Agent 的 `childId` 由 `randomUUID()` 预留，在 `startActivation` 前登记、异步复核结束后移除；它及其后代不参与门控，也只有这个预留子 Agent 的 `subagent/catalog` 被 `isCurrent()` 容忍。
-
-根 Agent 处理子 Agent 结算结果时，轮次可能只有 `subagent-settled` 或 `agent-message` 消息而没有新的真人输入。`buildEvidenceSnapshot` 允许这种轮次构建证据，并沿用该任务最近的真实用户需求链；结算通知不算需求，历史中没有真实用户需求时快照仍返回 `null`。此时快照把所选要求链的最早锚点轮次到当前轮的连续 `taskTurns` 都纳入证据范围：中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次，其中根的工具、修改和测试记录也会计入。验收通过 `verifyWithHost` 启动全新子 Agent；插件不合并子 Agent 自己的工具与测试记录，整体验收依赖根 Agent 的最终答复、根会话记录和工作区。门控没有额外模型调用或定时轮询，只读取宿主事件与可选查询；每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与操作送审提示都不变，禁用插件时不会执行门控查询。
-
-限制：
-
-- 只实证于开发依赖固定的 DSH `0.3.0-rc.5`。DSH 没有公开列出“正在 starting 中”的子 Agent 的 API；门控可见的只是已发布的 `subagent/start`/`subagent/end` 活跃 run 与 `listDescendants()` 目录。正常的 `subagent` 工具会等待子 Agent 启动完成才返回，因此通常的停止边界不会落在这个窗口；若宿主在该窗口内触发停止，门控无法发现尚未出现在事件或目录里的启动中会话。
-- DSH 对等待用户回答的本地子 Agent 仍报告 `status: 'running'`。门控会把它当作仍在工作并暂缓根轮次的验收；这不会锁住界面或阻止根 Agent 结束本轮，但可能延迟验收结论。
-- 可选的 DSH API 缺失、调用失败或抛错（`listDescendants`、`agents.get`、`rootOf` 等）时，只写一条固定警告，随后回退既有停止验收行为。触发前的门控查询和验收返回后的 `isCurrent()` 复核都适用这一回退：门控不可用时不会阻止本次验收结果继续裁决，因此门控不提供绝对保证。`rootOf` 缺失或抛错时仅按 `isMainAgentHeader` 与旧流程处理。门控不会因查询失败而拒绝原流程。
-- 活跃 run 只由插件启用期间观察到的 `subagent/start`/`subagent/end` 事件维护，且只存在内存中。插件重载前已经启动的 run 可能缺少 start 事件；外部子 Agent 没有本地 Agent 状态可查，只能靠这两类事件跟踪。目录中仍为 `running` 的本地后代会被状态查询发现；其余重载或冷恢复窗口是已知残余。
-
-## <a id="snapshot"></a>从会话事件到验收输入
+`IrreversibleState` 记录当前任务是否要求不可逆操作（`required`）、是否已有成功执行（`executed`）、需求中的操作类别 `kinds`、实际观察到的 `executedKinds`、证据序号与可选摘要。`pre-action` 不要求操作已经发生；用户要求的操作出现实际成功执行证据后进入 `post-action`，不依据助手声称。一次成功的标签推送只证明推送，不证明其后的 CI 或 Release 完成。`detectIrreversibleRequirement` 从真实需求推理所需操作类别，成功的工具结果才计入 `executed`。
 
 ### 需求如何跨轮延续
 
-`buildEvidenceSnapshot` 从最后一个匹配本轮的 `turn/start` 开始读取事件，遇到对应的 `turn/end` 就停止。真实输入包括来源为 `user`、`user-question-reply` 的消息，以及能配对问题并解析出答案的成功 `ask_user_question` 结果。结构化回答取选项和自定义文本，按 ID 附上对应问题；空的跳过项不算选择。无法提取结构化答案的 `user-question-reply` 回退到消息文本。
+统一入口使用 `src/core/evidence-unified.ts`：`selectVerificationTaskTurns`、`selectVerificationTaskEvents`、`buildVerificationSnapshot` 与 `summarizeVerificationScope` 负责任务选择、快照与摘要；`computeEvidenceFingerprint` 与 `canReusePass` 负责指纹与复用；旧 `evidence.ts` 的 `buildEvidenceSnapshot` 与 `collectRequirementHistory` 保留给旧夹具/旧路径，不做反向转发。它们从最后一个匹配轮次的 `turn/start` 开始读取事件，遇到对应 `turn/end` 停止。真实输入包括来源为 `user`、`user-question-reply` 的消息，以及能配对问题并解析出答案的成功 `ask_user_question` 结果。结构化回答取选项和自定义文本，按 ID 附上对应问题；空的跳过项不算选择。无法提取结构化答案的 `user-question-reply` 回退到消息文本。
 
-`selectCurrentTaskEntries` 先选本轮所有需求。只有本轮每一项都是续写、修订、引用或回答，才沿先前条目倒查到第一条实质请求，再按事件序号排序。控制器可用 `answerTurns` 把普通文本的澄清回答纳入这条链。其他情况下，即使主题词相同，也不引入前轮需求。普通路径下，选中条目涉及的轮次加上当前轮构成工具证据和交付文本的查找范围；仅含子 Agent 结算/消息（`subagent-settled`/`agent-message`）的续跑快照则取所选 requirement chain 最早锚点轮次到当前轮的连续区间（`taskTurns`），以纳入中间结算处理轮次的根工具、修改与测试证据，但不引入更早任务。
-
-例如，用户先说“导出报表、中文表头、不要上传”，主 Agent 列出“1. CSV，2. JSON”，用户回答“第二个”，随后要求“只导出本月”，最后又说“把格式改回 CSV”。插件保留用户原话的顺序，给“第二个”附上 `Selected from the preceding main-Agent options: option 2 = JSON`。系统提示要求模型只替换有冲突的格式要求，仍检查本月范围、中文表头和禁止上传。
-
-`context` 只解释指代，不单独构成需求。能识别序号时只取所选项；“就按你说的”这类引用只能从紧邻的问题或选项消息中提取明确建议句，无法定位则省略。任务切分依赖措辞：写成独立请求的补充可能丢失旧约束，可用“只”“再”“保留”等续写标记或重述约束。插件不声称做到了完美的语义需求改写，也不会另发模型请求来合并历史。
+统一 builder 为每条有效需求维护稳定 ID（`RequirementRecord.id`，如 `R1`、`R2`）、原始文本、最小选项上下文、`turn`、`seq` 与来源 `source: 'original' | 'clarification' | 'correction'`。保留全部有效用户约束；`fitRequirementText` 按约束句保真压缩长消息并附省略提示，按字符预算保留约束（每条最多 16,000 字符、总计最多 40,000 字符，引用上下文最多 2,000 字符），不会仅因条数硬剪有效约束。选择任务时先看当前轮全部有效输入：只有都属于续写、修订、引用或澄清回答，才沿链回溯到首个实质请求；主题相同不代表同一任务。插件不额外调用模型改写需求，也不声称完美语义改写。仅含 `subagent-settled`/`agent-message` 的结算续跑快照使用所选需求链最早锚点到当前轮的连续 `taskTurns`，纳入根 Agent 中间处理轮次的工具、修改与测试记录，但不引入更早任务。结算通知不算需求。
 
 ### 快照与发送字段
 
-`buildVerifierUserMessage` 按下表顺序序列化所选字段。内部 `EvidenceSnapshot` 的事件序号、证据 ID、语言和测试门槛留在本地。
+内部 `EvidenceSnapshot` 保存 `evidence`、`gate`、`language`、`requirements`、`priorClarifications`、`artifacts`、`deliverable`、`scope`、`fingerprint`、`irreversible`、`workspaceChanges`、`previousFindings` 与 `truncated`。输入类型 `VerificationSnapshotInput` 包含 `events`、`turn`、`boundarySeq`、`finalOutcomes`、`sessionId`、`projectRoot`、`workspace`、`previousPass`、`unresolved`、`previousFindings`（旧别名 `unresolvedFindings`）、`readArtifact`、`forceContinuation`、`continuationTurns`、`forceFull` 与 `trigger`（仅入口元数据）。`fingerprint`、`taskKey`、`boundarySeq`、`sinceSeq` 等缓存/执行元数据留在本地，不发给 verifier。
+
+`buildVerifierUserMessage` 只输出纯数据围栏，按下表固定顺序序列化，不包含身份或规则；`VERIFIER_SYSTEM_PROMPT` 由隔离作用域作为非 complete 的同名 system section 注入。`buildVerifierPrompt` 仍保留为 system + user 拼接的脚本/旧调用辅助，`buildEvidenceMessage` 是 user 别名。材料放在 `<fortisloop-verification-input>` 围栏内，转义 `<`、`>`、U+2028 与 U+2029；未使用的可选字段省略。
 
 | 字段 | 来源与限制 |
 | --- | --- |
-| `requirements` | 最近 24 条选中需求，每条 `text` 最多 4,000 字符，可选 `context` 最多 1,600 字符。快照缺少该字段时回退到内部用户记录。 |
+| `requirements` | 全部有效需求（按字符预算保留：每条最多 16,000 字符、总计最多 40,000 字符；上下文最多 2,000 字符），每条保留 `id`（存在时）、`text`、可选 `context` 与 `source`。长消息按约束句保真压缩并附省略提示。来源包括用户原话与用户回答；`fortisloop-review` 反馈不算需求。 |
 | `priorClarifications`（可选） | 上一次仍待核对的问题、原因、选项与可选建议，供模型理解用户刚给出的回答。 |
-| `objectiveEvidence` | 只取工具记录的 `tool`、`call`、`ok`、`change`、`test`、`testOutcome`、`output`。调用摘要最多 400 字符，输出最多 1,200 字符；非文本块用计数标记代替。 |
-| `artifacts`（可选） | 最多 6 个文件，每项 `path` 最多 500 字符，`content` 最多 4,000 字符；读入或内容裁剪不完整时带 `truncated: true`。 |
-| `deliverable`（可选，最后） | 写作、翻译、解释、问答等任务取范围内最后一条非空助手正文，最多 12,000 字符。`isAnswerTask` 优先识别实际执行指令，执行任务不把助手自评当成交付证据。 |
+| `scope`（可选） | `stage`、`mode`、完整 `requirementIds` 与 `focus: { unresolved, added, affected }`；不含 `taskKey`、`boundarySeq`、`sinceSeq` 与指纹。缺省时按 completion 处理。 |
+| `previousFindings`（可选） | 上一次非 `PASS` 验收的 issues（`PASS` 或空 issues 清空），去重保序、最多 8 条、跳过空字段；元素可带 `requirementId`、`type`、`requirement`、`finding`、`suggestion`。它们是待核对的旧 findings，不是新需求。 |
+| `truncated`（可选） | `EvidenceTruncation`：`requirements`、`evidence`、`workspace`、`deliverable`、`artifacts` 五个布尔值，只有至少一项为真时发送。截断本身不自动导致失败：若关键需求或决定性证据缺失，verifier 应核对原始材料或补证，无法确认则 `UNVERIFIED`；若其它证据充分，不必仅为截断重读。 |
+| `irreversible`（可选，仅相关任务） | `required`、`executed`、`kinds`（可选 `executedKinds` 属于内部状态/摘要的来源）与可选 `summary`。区分“尚未执行、不要求已存在”与“已执行、核对结果”；不是授权凭据。 |
+| `objectiveEvidence` | 过滤思考、自评、计划、普通子 Agent 通信、重复调用、被新结果覆盖的旧证据与冗长日志后，保留最多 96 条记录（序列化预算 48,000 字符）；每条保留 `tool`、`call`、`ok`、`change`、`test`、`testOutcome`、`output`，以及可选 `exitCode`、`testCounts`（`passed`、`failed`、可选 `skipped`）、`errors`（最多 6 条、每条最多 300 字符）与 `changes`（路径、变化类型、关键 diff、截断标记）。调用摘要最多 600 字符、输出最多 1,200 字符；非文本块以计数标记代替。修改后，针对旧实现的测试或写入证据失效。 |
+| `workspaceChanges`（可选） | `EvidenceFileChange` 的路径、`change`（`added`/`modified`/`deleted`/`renamed`/`unknown`）、可选 `diff` 与 `truncated`；最多 32 项，每个差异最多 1,000 字符、总计最多 12,000 字符。只保留关键差异，不是整个工作区清单。 |
+| `artifacts`（可选） | 最多 4 个文件，每项 `path` 最多 500 字符、`content` 最多 4,000 字符；读入或裁剪不完整时带 `truncated: true`。读取前 128 KiB，含 NUL、路径越界/未知或读取失败时跳过。 |
+| `deliverable`（可选，最后，仅回答任务） | 写作、翻译、解释、问答等任务的最终回答文本，最多 24,000 字符；中间助手正文、自评与计划不作为交付证据。执行类任务不发送此字段。 |
 
-内部证据列表还包含当前轮用户和助手的摘录（分别限 3,000 和 2,000 字符）。裁剪目标是最多 80 条、序列化预算 32,000 字符中预留 512 字符。这个预算仅约束内部记录，**不是整个模型输入的上限**。需求、文件和交付文本另有各自的限制。
+统一 builder 对需求、证据、工作区变化、交付与文件分别裁剪，并把命中的类别记录在 `truncated`（需求按字符预算保留，每条 16,000 / 总计 40,000；`MAX_VERIFICATION_EVIDENCE_RECORDS = 96`、`MAX_VERIFICATION_EVIDENCE_CHARS = 48_000`；`MAX_VERIFICATION_WORKSPACE_CHANGES = 32`、每个差异 1,000 / 总计 12,000；交付 24,000；文件 4 × 4,000）。证据序列化预算中预留 1,024 字符；这个预算只约束内部记录，**不是整个模型输入的上限**。`classifyStrict` 以工具名、参数和已知命令模式（例如直接 `pytest`/`vitest`、包管理器的 test 脚本、`python -m pytest`、带字段因而默认为 POST 的 `gh api`、显式 `gh api -X POST`）启发式分类；它不通用解析或执行任意脚本、包装命令或未列出的调用，未识别时按保守规则处理，不当作已识别的测试或修改证据。文件候选取自修改类调用的首个非空路径参数（`path`、`file_path`、`filePath`、`file`、`filename`、`target`），按路径字符串去重。它不扫描工作区或解析任意命令中的路径，也不要求调用已成功。`makeArtifactReader` 以会话 `cwd` 的真实路径为根，拒绝越界路径和指向工作区外的符号链接；只读普通文件。
 
-`classifyToolCall` 按工具名和参数识别修改。文件候选取自修改类调用的首个非空路径参数（`path`、`file_path`、`filePath`、`file`、`filename`、`target`），按路径字符串去重。它不扫描工作区或解析任意命令中的路径，也不要求调用已成功。因此文件快照能说明读取时的内容，不能证明是哪次调用写入的。
+### <a id="scope-fingerprint"></a>范围与指纹、可靠 PASS 复用
 
-`makeArtifactReader` 以会话 `cwd` 的真实路径为根，检查解析后的目标，拒绝越界路径和指向工作区外的符号链接。只读普通文件的前 128 KiB，按 UTF-8 解码；含 NUL、路径未知或读取失败时跳过该文件。含 NUL 检查不能识别所有二进制格式。复验重新读取，不能从截断片段推断未读内容。
+`ReviewCoordinator.scopeKey(scope)` 以 `[taskKey, stage, mode, requirementIds, boundarySeq, sinceSeq]` 的 JSON 标识“同任务同范围”，用于合流。`EvidenceFingerprint` 另含 `key`、`sessionId`、`projectRoot`、`taskKey`、`stage`、`requirementRevision`、`evidenceRevision`、可靠时存在的 `workspace`、`boundarySeq`、`gate`（`not-required` / `satisfied` / `unsatisfied`）、`cacheable` 与 `blockers`（如 `no-previous-pass`、`different-session`、`different-project`、`task-changed`、`requirements-changed`、`scope-changed`、`stage-incompatible`、`workspace-unavailable`、`workspace-changed`、`evidence-changed`、`gate-changed`、`unresolved-findings`、`incomplete-pass-scope`）。只有 `PASS` 会记入 `ReviewCoordinator` 的最近记录（`RecentPassEntry` 保存 scopeKey、`EvidencePassBaseline` 与结果）；`ReviewScope` 与指纹共同构成 `EvidencePassBaseline`。
 
-## <a id="protocol"></a>验收子 Agent、协议与本地裁决
+复用 `PASS` 必须同时满足：该 `(sessionId, turn)` 最近一次结论为 `PASS`；需求版本、范围、阶段、工作区、相关执行证据、测试门槛与外部操作状态指纹可靠且未变；会话与项目根目录一致；无未解决或范围不完整的阻断项；`cacheable` 为真；验收返回后仍通过 `isCurrent()` 复核且未被失效。`cacheable` 只在 `sessionId`、`projectRoot`、可靠工作区指纹以及测试门槛（要求但未满足时阻断）等 blocker 为空时为真。出现新执行证据、需求/范围变化、用户要求的不可逆操作已有成功执行记录、或指纹缺失/不可靠，都重新验收。没有可靠工作区指纹时 `cacheable: false`：只允许同一执行窗口（相同会话、项目、任务、需求、证据与边界）内的合流，禁止跨边界复用 `PASS`，也不能只凭路径或截断文本复用。`canReusePass` 的 `allowSameWindow` 只在显式启用时考虑同窗口，默认关闭。
 
-`verifyWithHost` 通过 `subagents.startActivation` 向 `spawn` provider 启动一个全新子 Agent：`parent` 为主 Agent、`delivery: 'caller'`、标签 `FortisLoop independent verification`，并传入取消 `signal`。子 Agent 拥有独立会话和上下文，继承父级模型路由、工具与运行权限；它的首条用户消息由固定的 `VERIFIER_SYSTEM_PROMPT` 与 `buildVerifierUserMessage` 的材料围栏组成。子 Agent 的启动或运行失败映射为插件 `ERROR`（`request-failed` 或 `truncated-output`），不回退到共享请求或主流程。
+工作区指纹由 Host 的 `readTaskWorkspaceState(events, turn, projectRoot, ...)` 计算：只从当前任务的实际工具调用收集显式文件路径（`read`/`write`/`edit`/`read_image` 的 `file_path`/`path`、`str_replace_editor` 的 `path`，以及 `apply_patch` 中输入头声明的 Add/Update/Delete/Move 文件；PTC 子调用同样收集），对路径排序并完整、稳定地读取内容后计算 SHA-256；不遍历 `.git` 或整个仓库。最多 `MAX_TASK_WORKSPACE_PATHS = 64` 个显式路径、总字节上限 `MAX_TASK_WORKSPACE_BYTES = 8 MiB`、读取期限 `MAX_TASK_WORKSPACE_READ_MS = 3_000`；显式路径不存在时编码为缺失。`verify_task` 与 `ask_user_question` 不构成工作区事实；`run_code` 记为执行工具但不贡献文件路径。shell、glob/grep/搜索、MCP 或未知工具的覆盖范围不可知，直接 `reliable: false`（`workspace-coverage-unknown`）且不触发任何额外文件读取；目录、越界路径、越界符号链接、权限/大小/时间上限、并发修改、取消或非当前会话同样不可靠。只有答案任务且没有实际执行工具时，可靠空集合才被允许（`workspace-coverage-incomplete` 否则）。`projectRootOf` 使用会话 `cwd` 的 `realpath`；缺少或不可解析时没有可靠项目根目录。指纹隔离是**证据与缓存指纹隔离（按 `sessionId` 与 `projectRoot`），不是项目沙箱，也不是权限隔离**；跨项目运行时隔离尚未实测。
 
-| 请求字段 | 值 |
-| --- | --- |
-| 提示词 | Host 通过 `startActivation.prompt` 传入**一条初始任务消息** `buildVerifierPrompt(snapshot)`：开头是固定的 `VERIFIER_SYSTEM_PROMPT`，随后是 `buildVerifierUserMessage` 的围栏材料。DSH 的子 Agent 系统提示、工具定义与运行上下文另由宿主提供。提示词不插入会话数据；它要求子 Agent 只做判断，工具仅用于只读、检索和运行不会修改文件的检查，不得修改文件或配置、发送消息或询问用户。 |
-| 输入材料 | JSON 放在 `<fortisloop-verification-input>` 围栏内的单条用户消息中，转义 `<`、`>`、U+2028 和 U+2029；文件、工具输出、交付物按待检查数据处理。 |
-| 工具与运行权限 | `spawn` 子 Agent 继承主 Agent 的工具与运行权限（包括运行测试命令），并使用其模型路由。提示词要求只做不修改文件的检查；插件不额外授予写入、绕过审批或提升权限。 |
-| 输出预算、信号与超时 | 插件不向子 Agent 传固定 `temperature`、`purpose`、`maxTokens` 或字符截断上限，模型调用沿用 DSH/提供方的默认输出限制。子 Agent activation 关联外部取消信号，停止或任务取消会中止它；清理最多等待 1 秒。旧 `timeoutMs` 被忽略，插件不设置验收超时或截止时间。 |
+## <a id="verifier-isolation"></a>独立 verifier 与指令隔离
 
-只读检查是提示词层面的约束，**不是插件强制的沙箱或工具过滤**；父级工具与运行权限决定子 Agent 实际能做什么，插件不会自动降低权限。提示词禁止主动修改任务文件、配置或发送消息，但仍应在具备写权限的宿主中按这一边界审查其行为。
+**独立子 Agent。** `verifyWithHost` 通过 `subagents.startActivation` 向 `spawn` provider 启动一个全新子 Agent：`parent` 为主 Agent、`delivery: 'caller'`、标签 `FortisLoop independent verification`，并传入取消 `signal`。子 Agent 拥有独立会话和上下文，继承父级模型路由与宿主原本的工具权限和运行权限；隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具（见下），保留 goal/schedule/timeline 只读查询入口检查工具。隔离作用域把 `VERIFIER_SYSTEM_PROMPT` 作为**非 complete** 的同名 system section 注入；首条用户消息只是 `buildVerifierUserMessage` 的纯数据材料围栏，不含身份或规则。启动或运行失败映射为插件 `ERROR`（`request-failed` 或 `truncated-output`），不回退到共享请求或主流程。
 
-Host 通过 `ctx.on('session/event')` 与 `agents` 注册表读取子 Agent 会话，`createActivityCollector` 将其真实的 `thinking` 与工具活动（如 `read`、`commands`）报告给 `reviewing` 状态行，详情脱敏、限长；主 Agent 的修复步骤与父会话的 `subagent/catalog` 记录不算验收活动。只解析 `stopReason = completed` 的最终子 Agent 输出为五字段 JSON；`max-tokens` 映射为 `truncated-output`，其他非 completed 结束、启动/结果异常映射为 `request-failed`，外部取消丢弃迟到结果。子 Agent 的 `assistant/message` 与 `assistant/attempt` 事件用量汇总为验收 metrics。`src/core/review.ts` 的 `runVerification` 仍保留直接流解析，用于单元测试和离线协议对照，不是 Host 运行时路径；`invalid-stream` 仅属于该旧路径。
+**精简的系统说明。** `VERIFIER_SYSTEM_PROMPT` 要求 verifier 只判断并返回结构化结果，用保留下来的工具做必要的只读、检索和不修改文件的检查，不创建子 Agent 或调用其它模型；不做通用代码审查、需求复述、总结、进展叙述或无关建议。需求只来自真实用户消息、澄清回答与显式采用的选择，不把 `AGENTS.md` 等项目指导或主 Agent 自称当作需求或执行证据；除非用户明确要求或核对需求确实需要，verifier 不主动读取项目指导或加载 skills。`previousFindings` 是上一次未解决事项而非新需求，先核对它再处理新增与受影响项。截断本身不自动导致失败：若关键需求或决定性证据缺失，应核对原始材料或补证，无法确认则返回 `UNVERIFIED`；若其它证据已经充分，不必仅为截断重读。阶段规则明确：`pre-action` 不把未执行的操作当作缺失，`post-action` 与增量复验覆盖全部有效需求并优先核对未解决、新增与受影响项；`PASS` 只覆盖核查范围，不扩大授权。协议保留 `PASS`、`INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION`、`BLOCKED`；`PASS` 使用最短合法结果，失败项每个问题一句 `finding` 合并根因，`suggestion` 给最小修复、缺少的证据或解除阻塞的条件。`REVIEW_SYSTEM_PROMPT` 保留为旧别名。
+
+**请求级指令与工具隔离（`createVerifierIsolation`）。** `src/core/isolation.ts` 在 `startActivation` 前用 `randomUUID()` 预留 `childId` 并 `track`，释放时 `untrack`；未真正创建的子 Agent 预留有 10 分钟 TTL 与最多 256 条上限，避免长期泄漏。对每个被预留的 verifier 子 Agent：
+
+- `agent/created`：用同名 `deployment:persona-prefix`、`order: 0`、`interpolate: false` 注册只含 verifier 说明的 section（**不标记 complete**），覆盖宿主完整预设中可预测的 persona 前缀，同时保留宿主追加的安全/工具说明；并通过 `tools.restrict({ deny: [...VERIFIER_BLOCKED_TOOL_NAMES] })` 及 verifier 作用域 `tools.guard` 处理已知写入/管理操作/代理委派/媒体生成工作流工具：隐藏 `write`、`edit`、`apply_patch`、`str_replace_editor`、`present`、`send_message`、`ask_user_question`、`subagent`/`subagent_fork`、`create_goal`/`update_goal`、`schedule_create`/`schedule_edit`、`timeline_tree`/`timeline_tasks`/`timeline_reply`、`team_task_create`/`team_task_update`、终端与 `plugin_manager`、office/image/sketch/bridge 等（旧控制工具名仅作防御性 deny）。保留只读查询入口 `get_goal`、`schedule_list`/`schedule_view`、`timeline_pull`/`timeline_read`、`team_task_list`/`team_task_get`、`list_agents`、`list_subagent_models`、`wait_agent`，以及 read/read_image/glob/grep/job_list/job_output/job_kill/web_fetch/cordis_inspect/load_workspace_dependencies/document_render/skill/run_code 等只读检查工具；未知/自定义工具仍受 verifier 只读提示与宿主权限约束。
+- `agent/pre-step`（prepend）：过滤 `VERIFIER_BLOCKED_MESSAGE_SOURCE_KINDS` 中已知无关的消息来源（`agent-instructions`、`skill-catalog`、`time-context`、`goal`、`todo-reminder`、`timeline-priority`）；保留运行时事实、工具续行通知、PTC 通知、`agent-message`/`runtime-context` 与未知来源。per-child 过滤在 0.3.0-rc.5 与 0.4.0-rc.1 的首次请求即生效，修复了首次请求的 `time-context` 泄漏。项目/工作区指令消息因此不进入 verifier；按需 skill 工具仍可通过自身调用加载 skill。
+- `system-prompt/assemble`（prepend）：按 `VERIFIER_BLOCKED_SECTION_NAMES` 与 `VERIFIER_BLOCKED_CONTEXT_NAMES` 过滤已知无关 sections（如 `harness:identity`、`deployment:persona-suffix`、`behavior:progress-updates`、`team:policy`、`timeline:planning`、`harness:source`、`app:web-surface`、`ui:deliverable-file-references`、`context:file-reference`、`tool:write`/`tool:edit`/`tool:apply_patch`/`tool:goal`/`tool:schedule`/`tool:subagent`/`tool:subagent_fork`/`tool:todo`/`tool:todo_write`/`tool:pty`/`tool:pty-panel`、`computer-use:dsh-cua`、`mcp-resource-servers` 及 `fortisloop-*`）与 contexts（`harness:source`、`app:web-surface`、`tool:subagent:depth`、`tool:subagent_fork:depth`）；保留工具指导、PTC/MCP 说明、未知 sections、工作目录/沙箱/审批/执行策略/未知 contexts，以及 DSH `refreshContext` 所需的 `subagent:identity`、`timeline:state`、`timeline:maintenance` required contexts 和部署可能附加只读/权限约束的 plan-mode sections。若最终装配仍含 `complete: true` section（可能替换 verifier 身份），抛错失败关闭。
+- 清理：子 Agent 销毁、`untrack` 或插件卸载时注销 section、工具限制、pre-step 与 assembly 过滤。若无法通过 `systemPrompt` 服务拥有 verifier section，或无法拥有工具限制、pre-step/assembly 过滤，隔离安装抛错，子 Agent 不会以父级未隔离提示启动；隔离失败最终表现为该次验收失败，不发布 `PASS`。
+
+**已知宿主限制：`cua_run_code`。** 0.4 的 CUA 工具注册在 Agent 自身 scope 的 include 中，公开的 `tools.restrict` 只屏蔽继承工具，不能隐藏它的 schema；因此 verifier 的 Standard/PTC 请求中仍可能出现 `cua_run_code`。插件改为在每个 verifier 作用域增加 `tools.guard`，在执行期拒绝所有被屏蔽工具（包括 `cua_run_code`），但不得宣称它的 schema 已被移除。这是宿主限制，不是只读保证；prompt 和实际权限仍共同约束保留的 shell、`run_code` 与第三方工具。
+
+这只作用于被预留的 verifier 子 Agent。主 Agent 与普通子 Agent 完全保留宿主的正常上下文与继承。它是**指令上下文、已知消息与已知工作流工具的过滤隔离，不是文件系统沙箱、只读沙箱，也不是项目沙箱或权限隔离**：verifier 仍使用主 Agent 的 `cwd`/工作区，保留 read/search/shell、按需 skill、查询入口、未知第三方工具与 PTC `run_code`，shell/pwsh/`run_code` 仍可执行写操作，只读/不修改是提示词约束，实际能力由宿主权限约束；跨项目读取由宿主与工具权限约束，插件不新增跨项目访问控制，也没有实测跨项目运行时隔离。缓存/证据隔离只由 `sessionId`、`projectRoot` 与指纹保证。
+
+**权限与工具。** `spawn` 子 Agent 保留宿主原本的工具权限与运行权限、模型路由与预设；隔离作用域只在 verifier 子作用域隐藏上述已知写入/管理操作/代理委派/媒体生成类工作流工具与控制工具，不改变宿主权限。保留 goal、schedule、timeline 等只读查询入口、read/search/shell、只读第三方工具、按需 skill、未知第三方工具与 PTC `run_code`。插件不额外授予写入、绕过审批或提升权限。只读检查是提示词约束，不是插件强制的只读沙箱或工具过滤；保留的 shell 与未知工具仍可能修改文件或环境，实际权限决定子 Agent 能做什么。提示词禁止主动修改任务文件、配置或发送消息。
+
+**输出、信号与超时。** 插件不向子 Agent 传固定 `temperature`、`purpose`、`maxTokens` 或字符截断上限；模型调用沿用 DSH/提供方的默认输出限制。activation 关联外部取消信号，停止或任务取消会中止它；清理最多等待 1 秒。旧 `timeoutMs` 被忽略，插件不设置验收超时或截止时间。
+
+## <a id="protocol"></a>协议、模板与本地裁决
+
+Host 通过 `ctx.on('session/event')` 与 `agents` 注册表读取子 Agent 会话，`createActivityCollector` 将其真实的 `thinking` 与工具活动（如 `read`、`commands`）报告给 `reviewing` 状态行，详情脱敏、限长；主 Agent 的修复步骤与父会话的 `subagent/catalog` 记录不算验收活动。只解析 `stopReason = completed` 的最终子 Agent 输出为五字段 JSON；`max-tokens` 映射为 `truncated-output`，其他非 completed 结束、启动/结果异常映射为 `request-failed`，外部取消丢弃迟到结果。子 Agent 的 `assistant/message` 与 `assistant/attempt` 事件用量汇总为验收 metrics。`src/core/review.ts` 的 `runVerification` 仍保留直接流解析，仅供单元测试和离线协议对照，不是 Host 运行时路径；`invalid-stream` 仅属于该旧路径。
 
 ### 五字段 JSON 与公开状态
 
@@ -136,26 +118,28 @@ Host 通过 `ctx.on('session/event')` 与 `agents` 注册表读取子 Agent 会�
 | 字段 | 结构 |
 | --- | --- |
 | `verdict` | 下表五种业务结论之一。`ERROR` 不是模型可返回的结论。 |
-| `summary` | 最多 600 字符。 |
+| `summary` | 最多 600 字符；简洁、可核对的事实，`PASS` 取最短合法内容。 |
 | `evidence` | 最多 8 条事实陈述，每条最多 500 字符；不是内部证据编号。 |
-| `issues` | 最多 5 项。每项恰含 `type`（`missing`、`incorrect`、`unverified` 或 `blocked`）和 `requirement`、`finding`、`suggestion`（各最多 500 字符）。 |
-| `clarifications` | 最多 3 项。每项必填 `question`、`reason`、`options`，可选 `recommendation`。文本字段各最多 500 字符；`options` 可为空数组，最多 8 项，每项最多 200 字符。 |
+| `issues` | 最多 5 项。每项恰含 `type`（`missing`、`incorrect`、`unverified` 或 `blocked`）和 `requirement`、`finding`、`suggestion`（各最多 500 字符）。每个问题合并根因写一句；`suggestion` 是最小有用下一步。 |
+| `clarifications` | 最多 3 项。每项必填 `question`、`reason`、`options`，可选 `recommendation`。文本字段各最多 500 字符；`options` 可为空数组，最多 8 项，每项最多 200 字符。开放问题不虚构选项或建议。 |
 
 | 有效结论 → 公开状态 | `issues` | `clarifications` | 控制器动作 |
 | --- | --- | --- | --- |
-| `PASS` → `passed` | `[]` | `[]` | 本地门槛通过后结束，不反馈。 |
-| `INCOMPLETE` → `incomplete` | 至少一项 `missing` 或 `incorrect`，可混合其他类型 | `[]` | 有明确可修复缺口，预算允许时要求修复并验证。 |
-| `UNVERIFIED` → `unverified` | 非空，全部为 `unverified` | `[]` | 证据不足，预算允许时要求先验证现有实现。 |
-| `NEEDS_CLARIFICATION` → `needs-clarification` | `[]` | 1 至 3 项 | 过滤已答问题，请主 Agent 一次问清剩余项，然后等待回答。 |
-| `BLOCKED` → `blocked` | 非空，全部为 `blocked` | `[]` | 必要外部条件不可用且无已授权替代方案，显示解除条件，不反馈。 |
+| `PASS` → `passed` | `[]` | `[]` | 本地门槛通过后结束；可记入最近 `PASS` 供可靠复用。 |
+| `INCOMPLETE` → `incomplete` | 至少一项 `missing` 或 `incorrect`，可混合其他类型 | `[]` | 有明确可修复缺口；停止时预算允许才要求修复并验证，主动仅返回问题。 |
+| `UNVERIFIED` → `unverified` | 非空，全部为 `unverified` | `[]` | 证据不足；停止时预算允许才要求先验证现有实现，主动仅返回问题。 |
+| `NEEDS_CLARIFICATION` → `needs-clarification` | `[]` | 1 至 3 项 | 过滤已答问题，停止时请主 Agent 一次问清后等待，主动通过工具结果返回问题。 |
+| `BLOCKED` → `blocked` | 非空，全部为 `blocked` | `[]` | 必要外部条件不可用且无已授权替代方案，显示解除条件，不自动修复。 |
 
-提示要求模型先判断下一步是否依赖用户决定。只有关键信息无法从现有材料确定、不同选择会实质影响结果且没有安全可逆的合理默认值时才提问。独立事项先处理确定缺陷，再取可获得的证据。缺少凭据或权限属于外部限制，不应让用户在聊天中粘贴密钥。这些取舍靠模型判断；结构校验无法证实陈述为真。
+`PASS` 只覆盖本次 `scope` 与证据；`pre-action` 的 `PASS` 只批准已核查的前置条件与授权，不是任务完成或更广授权。同一五字段契约用于两个入口；`verify_task` 直接返回这五个字段。模型可能误判，结构校验无法证实事实陈述为真。
+
+提示要求模型先判断下一步是否依赖用户决定。只有关键信息无法从现有材料确定、不同选择会实质影响结果且没有安全可逆的合理默认值时才提问。缺少凭据或权限属于外部限制，不应让用户在聊天中粘贴密钥。独立事项先处理确定缺陷，再取可获得的证据。
 
 ### <a id="test-gate"></a>测试门槛怎样改变 `PASS`
 
-`detectTestRequirement` 按用户原话的分句顺序识别测试要求。“不要跳过测试”算要求，后续“不用测试”可撤销，单纯解释测试失败不自动要求运行。`classifyToolCall` 识别测试命令和修改操作；工具结果的 `ok` 优先取 `tools/result` 的错误标志，只有 `ok` 的修改记录才设 `change: true`。
+`detectTestRequirement` 按用户原话的分句顺序识别测试要求。“不要跳过测试”算要求，后续“不用测试”可撤销，单纯解释测试失败不自动要求运行。测试命令与修改操作的识别按已知工具/命令模式启发式进行（包括 `python -m pytest` 与带字段的默认 POST `gh api`），不是通用脚本解析器：自定义包装脚本或未列出的调用不保证被识别；工具结果的 `ok` 优先取 `tools/result` 的错误标志，只有 `ok` 的修改记录才设 `change: true`；`exitCode`、`testCounts` 与 `errors` 来自权威工具结果和输出解析。
 
-`buildEvidenceSnapshot` 丢弃序号不晚于最后一次已识别修改的测试记录，包括跨轮旧测试。`computeTestGate` 检查余下最后一条测试；没有修改时看最后一条测试。`inferTestOutcome` 结合工具错误、退出码、中断标记和失败摘要推断结果。没有退出码也没有失败信号时，成功的工具调用可能被推定为通过。工具归类和结果识别都是启发式，不能确认测试覆盖了目标行为。
+统一 builder（以及旧 `buildEvidenceSnapshot`）丢弃序号不晚于最后一次已识别修改的测试记录，包括跨轮旧测试，并过滤被新结果覆盖的旧证据。`computeTestGate` 检查余下最后一条测试；没有修改时看最后一条测试。`inferTestOutcome` 结合工具错误、退出码、中断标记和失败摘要推断结果。没有退出码也没有失败信号时，成功的工具调用可能被推定为通过。工具归类和结果识别都是启发式，不能确认测试覆盖了目标行为。
 
 `enforceTestGate` 只改写**要求测试时的模型 `PASS`**：
 
@@ -165,32 +149,11 @@ Host 通过 `ctx.on('session/event')` 与 `agents` 注册表读取子 Agent 会�
 | `testOutcome = 'failed'` | 改为 `INCOMPLETE`，生成一项 `incorrect`。 |
 | 没有记录或没有可用的通过证据 | 改为 `UNVERIFIED`，生成一项 `unverified`。 |
 
-降级时重建五字段结果，`evidence` 和 `clarifications` 为空，不沿用被否决的通过理由。其他结论不会因有测试通过而自动升级。
+降级时重建五字段结果，`evidence` 和 `clarifications` 为空，不沿用被否决的通过理由。其他结论不会因有测试通过而自动升级，降级后的结果也不会作为可靠 `PASS` 复用。
 
-## <a id="controller"></a>预算、澄清与反馈
+### 反馈模板与主 Agent
 
-`FortisLoopController` 把不同寿命的状态分开保存。跨轮保留原始要求，不代表跨轮共用预算。
-
-| 状态 | 作用域和释放时机 |
-| --- | --- |
-| `TaskState` | 按会话和轮次保存计数、边界、在途标志、等待标志与 `AbortController`。本轮结束即释放，下轮重新计数。 |
-| `ClarificationState` | 每个会话保留当前任务的 `pending`、`answered`、`awaitingUser`、`userResponded`、`answerTurns`，可跨正常轮次。 |
-| `statuses`、`histories` | 按会话和轮次保留最新状态及已发布的转换，独立于预算；详见[状态路由](#status-route)。 |
-
-每个轮次的任务状态最多 8 次验收（`MAX_REVIEWS_PER_TASK = 8`）和最多 7 条自动修复反馈（`MAX_STEERS_PER_TASK = 7`）。已有在途请求、处于失效中、`boundarySeq` 没有增加、仍在等回答、无需再验收或预算用尽，都不会发起新请求。已开始的验收即使失效也不退回次数；同一状态在较新的停止边界只能使用剩余预算。
-
-`INCOMPLETE` 和 `UNVERIFIED` 仅在 `reviewCount < 8` 且 `steerCount < 7` 时发送反馈。发送成功才增加 `steerCount`、设置 `awaitingNextReview`，再发布结果。否则只发布结果。`PASS`、`BLOCKED` 和 `error` 都不触发自动重试。
-
-### <a id="clarification"></a>为什么不会反复提问
-
-1. `handleClarificationResult` 按清理后转小写的问题文本去重，过滤 `answered`，先发布 `needs-clarification`。有剩余问题且 Host 未报告等待时才注入提问反馈。澄清占用当次验收，不增加 `steerCount`，可以一直提问到第八次验收。没有剩余问题时保留该状态，不再提问，也不改判通过。
-2. 等待期间即使主 Agent 再次停止，也跳过验收。真实回答将 `userResponded` 置为真；下次符合条件的验收带上 `priorClarifications`，并从回答所在轮次提取需求和证据。若仍在同一轮需有剩余次数；进入新一轮则重新计数。回答本身不直接触发请求。
-3. 用户回答后若模型又返回完全相同的一组问题，整组视为已答；若只返回真子集，消失的项视为已答，只保留仍未解决的项。`INCOMPLETE`、`UNVERIFIED` 清空待答队列并保留已答记录；`PASS`、`BLOCKED` 还清除已答记录。`error` 终止本轮验收，不等于清除会话的澄清记录。
-4. 有澄清记录时，`startsNewTask` 单独判断 `source=user` 是否提出独立的新请求。它检查请求动作、续写标记、短选项和补充措辞，不把所有普通文本都当成新任务。识别出新任务，或 `turn/end` 明确给出非 `completed` 原因时，清除旧澄清和任务状态，避免带入旧问题或误用旧去重记录。
-
-### 主 Agent 收到的消息
-
-`formatVerificationFeedback` 只渲染三种可操作结论。适配层调用 `agent.steer()`，消息为 `role: 'user'`、`source.kind: 'fortisloop-review'`。标签固定为英文，提示语按需求中是否有汉字选择中文或英文。以下分别示例明确错误、缺少证据和需要决定：
+`formatVerificationFeedback` 只渲染停止时入口的 `INCOMPLETE`、`UNVERIFIED` 与 `NEEDS_CLARIFICATION`。适配层调用 `agent.steer()`，消息为 `role: 'user'`、`source.kind: 'fortisloop-review'`。标签固定为英文，提示语按需求中是否有汉字选择中文或英文。`verify_task` 不发送这些消息，而经工具结果返回 verdict 与问题。以下示例明确错误、缺少证据和需要决定：
 
 ```text
 <fortisloop-verification>
@@ -236,69 +199,156 @@ Attempt: 1/8
 
 问题项按 `type + requirement + finding` 去重，保留首项。即使结论是 `INCOMPLETE`，其中的 `unverified` 项仍用 `Missing evidence:`。没有选项或建议时省略对应行。动态值中的控制字符、换行和连续空白折叠为空格，`<`、`>` 替换为 `‹`、`›`，防止伪造新行或闭合标签。整条消息上限为 12,000 字符。
 
+## <a id="controller"></a>预算、合流、复用与澄清
+
+`FortisLoopController` 把不同寿命的状态分开保存。跨轮保留原始要求，不代表跨轮共用预算。
+
+| 状态 | 作用域和释放时机 |
+| --- | --- |
+| `TaskState` | 按 `(sessionId, turn)` 保存 `reviewCount`、`steerCount`、边界、在途/等待标志与 `AbortController`；两个入口共享同一个 `reviewCount` 与 `steerCount`；本轮结束即释放，下轮重新计数。 |
+| `ReviewCoordinator`、`ReviewFlight` | 保存按会话/轮次/`scopeKey` 索引的真实在途验收与每个 `(sessionId, turn)` 最近 `PASS`；`ReviewFlight` 记录真实 `initiator`、`callId`、`attempt`、`scopeKey`、取消 controller、共享 `done` 与等待的主动调用方。随完成、取消、会话/Agent 销毁或插件卸载清理。 |
+| `ClarificationState` | 每个会话保留当前任务的 `pending`、`answered`、`awaitingUser`、`userResponded`、`answerTurns`，可跨正常轮次。 |
+| `statuses`、`histories` | 按会话和轮次保留最新状态及已发布的转换，独立于预算；详见[状态路由](#status-route)。 |
+
+每轮最多 8 次真实验收（`MAX_REVIEWS_PER_TASK = 8`）和最多 7 条自动修复反馈（`MAX_STEERS_PER_TASK = 7`），分别计数。只有真正启动一次独立验收才增加 `reviewCount`：合流、可靠 `PASS` 复用不增加；启动后取消或失效不退。只有停止时入口实际成功投递一条自动修复消息才增加 `steerCount`；`verify_task` 从不 steer，合流到主动调用的停止时验收在主动调用方实际收到共享结论时也不 steer，所以都不增加 `steerCount`。用尽 7 条自动反馈不影响剩余验收；用尽 8 次验收后，新请求即使有缓存也返回 `not-started('budget')`，不发布 `PASS`；已在途的第八次验收仍允许同范围合流。新轮次（真实用户新输入）重新计数，不因切换入口、主动 `PASS` 或不可逆操作重置。
+
+### <a id="coalescing"></a>合流与可靠 `PASS` 复用
+
+- **同任务同范围合流**：`ReviewCoordinator.findFlight` 按 `(sessionId, turn, ReviewCoordinator.scopeKey(scope))` 找到在途 `ReviewFlight`。同范围主动调用在停止时验收后到达时，`attachActiveWaiter()` 加入等待并在收到共享结果时 `confirm(true)`；被动发起方在发布终态前 `seal()` 等待调用方，只对确认真实收到结果的主动调用方抑制自己的自动 steer；发起方仍按原规则记录状态、结果与 `PASS`。主动在途时停止时入口等待同一个 flight，不重复启动、不重复状态、不重复 steer。两个主动调用同范围都在 `done` 上得到同一 `ReviewResolution`。`seal()` 之后的新调用不能再合流；不同范围不合并。合流不消耗额外 `reviewCount`，也不记 metrics 的新 attempt。
+- **预算与合流**：第八次已在途且同范围的主动调用仍可合流；预算用尽后的新请求不合流且返回预算错误，即使 `ReviewCoordinator` 有最近 `PASS`。合流优先向主动调用方交付；一条记录保留真实 `initiator`，不因合流改写来源或 `attempt`。
+- **可靠 `PASS` 复用**：仅 `PASS` 写入最近记录，按 `canReusePass` 与指纹校验决定复用：`scopeKey` 与 `EvidencePassBaseline` 一致、指纹与全部因子可靠未变、无阻断项、`cacheable` 为真、`isCurrent()` 通过且未被失效。复用不调用 verifier、不增加真实 `attempt` 或预算，也不写新状态或日志（返回原 attempt 的原结论）。`PASS` 只覆盖该范围；`pre-action` 的 `PASS` 不使操作算已执行，操作执行产生新执行证据后会重新计算阶段与指纹并验收。`cacheable: false` 时不允许跨执行边界复用，只允许同窗口合流。
+- **失效与取消**：真实用户新输入、新执行/工作区事件、相关子 Agent 新结果或 `isCurrent()` 复核失败会使在途或待复用结果失效；`invalidateInFlight` 取消 `ReviewFlight`（`abort.abort()`）并给合流调用方 `cancelled`，控制器仍释放自己持有的 flight，已用次数不退。`ReviewFlight.complete` 只解析一次，之后的陈旧结果不会覆盖新 flight。
+
+### <a id="clarification"></a>为什么不会反复提问
+
+1. `handleClarificationResult` 按清理后转小写的问题文本去重，过滤 `answered`，先发布 `needs-clarification`。有剩余问题且 Host 未报告等待时才注入提问反馈。澄清占用当次验收，不增加 `steerCount`，可以一直提问到第八次验收。过滤后没有剩余问题时按 `invalid-verdict` 插件错误处理，不放宽 verifier 的 1 至 3 项 `clarifications` 校验。`verify_task` 经工具结果把过滤后的问题交回主 Agent，不自动 steer。
+2. 等待期间即使主 Agent 再次停止，也跳过验收。真实回答将 `userResponded` 置为真；下次符合条件的验收带上 `priorClarifications`，并从回答所在轮次提取需求和证据。若仍在同一轮需有剩余次数；进入新一轮则重新计数。回答本身不直接触发请求。
+3. 用户回答后若模型又返回完全相同的一组问题，整组视为已答；若只返回真子集，消失的项视为已答，只保留仍未解决的项。`INCOMPLETE`、`UNVERIFIED` 清空待答队列并保留已答记录；`PASS`、`BLOCKED` 还清除已答记录。`error` 终止本轮验收，不等于清除会话的澄清记录。
+4. 有澄清记录时，`startsNewTask` 单独判断 `source=user` 是否提出独立的新请求。它检查请求动作、续写标记、短选项和补充措辞，不把所有普通文本都当成新任务。识别出新任务，或 `turn/end` 明确给出非 `completed` 原因时，清除旧澄清和任务状态，避免带入旧问题或误用旧去重记录。
+
+两个入口共用以上 ledger。`verify_task` 的 `NEEDS_CLARIFICATION` 不修改停止时等待标志、不自动 steer；`PASS`、`INCOMPLETE`、`UNVERIFIED`、`BLOCKED`、`error` 也不修改被动等待标志，只有共享服务实际投递结果时才更新对应状态。控制器把上一次非 `PASS` 结论的 issues 作为 `previousFindings` 带入下一次验收（`PASS` 或空 issues 清空），并有界、去重、保序地发给 verifier。
+
+## <a id="stop-hook"></a>停止钩子、门控与结果有效期
+
+`src/index.ts` 是 Host 适配层。它通过 `apply` 注册 Cordis 监听器，把事件、只读文件读取器、工作区观测、`verify`、`steer` 和 `isCurrent` 传给不依赖 DSH 的控制器。`inject = []`；验收通过可选的 `subagents` 服务及 `spawn` provider 启动子 Agent，通过可选的 `agents` 注册表读取子 Agent 活动与用量；`connection` 只用于网页路由，`sessionProjections` 只读等待信号和用量；`tools` 只注册 `verify_task`，`systemPrompt` 只注入短提示。缺少子 Agent 服务或 provider 时验收以 `request-failed` 结束，不回退到共享请求。`resolveConfig` 只识别布尔键 `enabled`；配置缺省、`null` 或 `{}` 时默认开启；类型不合法或 `enabled` 非布尔值在激活时报错。`enabled: false` 时控制器在构建快照前返回，不发请求、不发布状态、不注入反馈、不注册工具/提示、不查询门控，但没有卸载 Host 监听器。
+
+### 事件从哪里来
+
+| 事件 | 适配层处理 |
+| --- | --- |
+| `session/event` | 在 `turn/start` 和 `turn/end` 更新生命周期与用量基线；按调用 ID 配对 `tool/call`、`tool/result`，成功且未标记 `pending` 的 `ask_user_question` 结果发出回答信号；跟踪 `tool/ptc-dispatch-start`/`tool/ptc-dispatch` 供 PTC 调用定位。 |
+| `tools/result` | 按 Agent 和调用 ID 缓存最终 `isError` 与可选 `exitCode`，每个 Agent 最多 512 条。它补充会话记录，不提供问题正文。 |
+| `agent/inbox/inserted` | `user` 和 `user-question-reply` 会使在途验收失效并参与澄清处理；`subagent-settled` 或 `agent-message` 也使在途验收失效。插件反馈的 `fortisloop-review` 不算真实用户输入。 |
+| `agent/turn-stopping` | 记下 `agent.session.seq` 作为 `boundarySeq`，读取 `snapshotEvents()`，检查门控后交由控制器的统一服务决定是否验收。 |
+| `agent/created`、`agent/disposed`、`session/disposed` | 隔离作用域注册/清理 verifier 提示与工具限制；销毁会话或 Agent 时中止在途请求，清除任务、澄清记录、最新状态与历史。插件卸载停止接收新工作，中止所有请求，等待活跃钩子结束；可选路由、提示和工具由 Cordis 作用域注销。 |
+
+### 哪些停止会被跳过
+
+1. `isMainAgentHeader` 排除 `origin` 为 `subagent` 或 `side` 的会话，也排除 `delegationDepth > 0`；缺少可选头字段不影响准入。主轮次取消或出错不走正常停止路径；停止信号已中止或本轮 `assistant/message`、`assistant/attempt` 的流记录出现 `max-tokens` 时也跳过。
+2. `userQuestions.active` 中有非空问题且标记为 `state: 'open'`（旧格式可缺少 `state`）说明主 Agent 正在等人回答；`continued`、投影不可用或读取失败都不构成等待信号。插件还会单独检查自己的待答问题；正文里的问号不触发等待。
+3. 普通轮次仍需本轮 `turn/start` 和真实用户输入；插件反馈、定时或目标续跑等不算真实用户输入。仅含 `subagent-settled`/`agent-message` 通知、没有真人输入的结算续跑轮次按[多 Agent 门控](#multi-agent-gate)允许构建证据，并锚定最近的真实用户任务需求。快照构建抛错或返回 `null` 时跳过。
+4. 多 Agent 协作时，根 Agent 的停止还需通过[被动门控](#multi-agent-gate)：相关子 Agent 及后代仍在工作、根 inbox 有未处理的结算消息、或验收返回后异步复核发现新事件或工作状态时，本轮暂缓或丢弃本次验收；门控查询失败时回退既有流程。
+5. 已有同任务验收在途时，停止时入口在同范围合流；不同范围或不能合流时按统一服务规则等待/拒绝，不重复启动。预算、等待用户、截断或未获准的轮次不启动。
+
+验收启动时，控制器先增加 `reviewCount`、发布 `reviewing`，再等待请求。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止请求。`isCurrent()` 是 async 的，验收返回后会重跑门控查询，只容忍本次验收预留 verifier `childId` 的 `subagent/catalog` 新增，其他主会话新事件都会使结果失效。返回时控制器还会检查任务对象、取消信号和 `isCurrent()`，不能用旧判断指导新工作。
+
+## <a id="multi-agent-gate"></a>多 Agent 协作下的验收门控
+
+门控挂在根 Agent 的 `agent/turn-stopping` 上，`verify_task` 在启动前调用同一 `evaluatePassiveGate`：暂缓时不启动、不发状态、不耗预算，工具返回 `isError`。门控本身不启动验收子 Agent、不改变预算，也不清空已经启动的子 Agent；已经开始的验收仍按预算计数。每次停止先读取可选的 `subagents.rootOf(agent)`（存在时要求 `rootOf(agent) === agent`）和 `subagents.listDescendants(rootSessionId, signal)`；子 Agent、侧聊与 `delegationDepth > 0` 的会话继续由 `isMainAgentHeader` 排除。
+
+判断是否暂缓时，适配层综合以下信息：
+
+- **根 inbox 未处理**：根 Agent 的 inbox（`nextStep`、`nextTurn`）仍有来源为 `subagent-settled` 或 `agent-message` 的消息时暂缓。
+- **活跃 run 跟踪**：插件在启用期间通过 `subagent/start` 与 `subagent/end` 维护 run（`runId`、直接子 Agent id、父会话和是否本地）。只把位于该根子树、且不是本次验收预留子 Agent 及其后代的 run 与后代纳入判断；外部 run（`local: false`）视为仍在工作。
+- **本地 Agent 状态**：对相关本地 run，用可选的 `ctx.agents.get(id)` 读取状态。`status` 为 `idle` 且 inbox 中仍有停放的 `nextStep`/`nextTurn` 输入时不算工作；`idle` 而没有停放输入按结算中（settling）暂缓；`running` 或 starting（活跃 run 已发布但 Agent 尚未注册或查询不到）也暂缓。后代目录中仍为 `running` 的本地 Agent 同样暂缓，覆盖漏掉生命周期事件的情况；只有空闲驻留的目录条目不算工作。已完成、失败或取消的子 Agent 不再留下活跃 run，不阻塞验收。
+- **允许**：没有相关活跃工作，且根 inbox 没有上述未处理消息时，进入原有验收流程。
+
+`isCurrent()` 支持异步实现。验收返回后，控制器在裁决前再次 `await` 它：适配层先确认根 session 除本验收子 Agent 预留 `childId` 的 `subagent/catalog` 外没有新事件，再重新执行同一门控查询；等待期间或查询后若又有新事件、信号中止或门控显示仍在工作，则丢弃本次结果。`session/event` 会提前使在途验收失效：根 session 出现非本次预留 `subagent/catalog` 的新事件时调用 `invalidateInFlight`；`agent/inbox/inserted` 的来源为 `subagent-settled` 或 `agent-message` 时也使其失效。已开始的验收即使失效也不退回次数，过期判定不会发布。验收子 Agent 的 `childId` 由 `randomUUID()` 预留，在 `startActivation` 前登记、异步复核结束后移除；它及其后代不参与门控，也只有这个预留子 Agent 的 `subagent/catalog` 被 `isCurrent()` 容忍。
+
+根 Agent 处理子 Agent 结算结果时，轮次可能只有 `subagent-settled` 或 `agent-message` 消息而没有新的真人输入。`buildVerificationSnapshot` 允许这种轮次构建证据，并沿用该任务最近的真实用户需求链；结算通知不算需求，历史中没有真实用户需求时快照仍返回 `null`。此时快照把所选要求链的最早锚点轮次到当前轮的连续 `taskTurns` 都纳入证据范围：中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次，其中根的工具、修改和测试记录也会计入。验收通过 `verifyWithHost` 启动全新子 Agent；插件不合并子 Agent 自己的工具与测试记录，整体验收依赖根 Agent 的最终答复、根会话记录和工作区。门控没有额外模型调用或定时轮询，只读取宿主事件与可选查询；每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与提示词都不变，禁用插件时不会执行门控查询，也不会注册 `verify_task` 或注入提示。`verify_task` 在启动前复用此门控；验收开始后的 `isCurrent()` 与 `invalidateInFlight` 同样适用。
+
+限制：
+
+- 只实证于开发依赖固定的 DSH `0.3.0-rc.5`。DSH 没有公开列出“正在 starting 中”的子 Agent 的 API；门控可见的只是已发布的 `subagent/start`/`subagent/end` 活跃 run 与 `listDescendants()` 目录。正常的 `subagent` 工具会等待子 Agent 启动完成才返回，因此通常的停止边界不会落在这个窗口；若宿主在该窗口内触发停止，门控无法发现尚未出现在事件或目录里的启动中会话。
+- DSH 对等待用户回答的本地子 Agent 仍报告 `status: 'running'`。门控会把它当作仍在工作并暂缓根轮次的验收；这不会锁住界面或阻止根 Agent 结束本轮，但可能延迟验收结论。
+- 可选的 DSH API 缺失、调用失败或抛错（`listDescendants`、`agents.get`、`rootOf` 等）时，只写一条固定警告，随后回退既有停止验收行为。触发前的门控查询和验收返回后的 `isCurrent()` 复核都适用这一回退：门控不可用时不会阻止本次验收结果继续裁决，因此门控不提供绝对保证。`rootOf` 缺失或抛错时仅按 `isMainAgentHeader` 与旧流程处理。门控不会因查询失败而拒绝原流程。
+- 活跃 run 只由插件启用期间观察到的 `subagent/start`/`subagent/end` 事件维护，且只存在内存中。插件重载前已经启动的 run 可能缺少 start 事件；外部子 Agent 没有本地 Agent 状态可查，只能靠这两类事件跟踪。目录中仍为 `running` 的本地后代会被状态查询发现；其余重载或冷恢复窗口是已知残余。
+
 ## <a id="failures"></a>失败、取消与恢复
 
-请求、协议或反馈失败会发布 `error` 和固定 `detail`，不算通过，不回退或自动重试。先按日志或路由里的 `code` 定位失败阶段：
+请求、协议或反馈失败会发布 `error` 和固定 `detail`，不算通过，不回退或自动重试。`verify_task` 的 verifier 错误同样发布带 `code` 的 `error` 状态并把工具结果变成 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`；插件卸载或会话/Agent 销毁立即清除状态与历史、不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始尝试不退次数。`steer-failed` 不适用于主动入口。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止在途验收；`ReviewFlight.cancel` 立即以 `cancelled` 解析等待方，不等待忽略信号的 verifier。先按日志或路由里的 `code` 定位失败阶段：
 
 | `code` | 检查点 |
 | --- | --- |
-| `request-failed` | 验收子 Agent 无法启动或结束：缺少 `subagents` 服务或 `spawn` provider，启动或结果等待失败，未收到外部取消信号却以 `aborted` 结束，或以 `error`、`refusal` 等其他非 `completed` 原因结束。缺少可选服务不会阻止插件挂载，而是在验收时得到此错误。 |
+| `request-failed` | 验收子 Agent 无法启动或结束：缺少 `subagents` 服务或 `spawn` provider、启动或结果等待失败、未收到外部取消信号却以 `aborted` 结束，或以 `error`、`refusal` 等其他非 `completed` 原因结束。缺少可选服务不会阻止插件挂载，而是在验收时得到此错误；verifier 指令隔离无法安装也表现为本错误。 |
 | `truncated-output` | 验收子 Agent 以 `max-tokens` 结束（提供方默认输出预算耗尽）。插件不设置固定 `maxTokens` 或字符上限；其他失败结束归入 `request-failed`。主轮次截断则直接跳过验收。 |
 | `invalid-json` | 输出为空、只有空白或无法解析为 JSON。 |
 | `invalid-verdict` | JSON 可解析，但字段集合、顶层重复键、枚举、字段上限或跨字段约束不合规。 |
-| `steer-failed` | 模板格式化失败或 `agent.steer()` 抛错。澄清状态在发送前发布，历史中可能先有 `needs-clarification` 再有 `error`。 |
+| `steer-failed` | 模板格式化失败或 `agent.steer()` 抛错；只属于停止时入口的反馈投递。澄清状态在发送前发布，历史中可能先有 `needs-clarification` 再有 `error`。 |
 
-`cancelled` 是内部结果，不发布终态。控制器移除当前未完成的 `reviewing`，但历史仍可能保留这条开始记录。停止监听器捕获到未处理的适配异常时只写固定警告，原轮次继续。排查无状态时先确认插件已激活，再查[准入与失效](#stop-hook)，不要把空历史当作通过。
+停止时入口的 `cancelled` 是内部结果，不发布终态；控制器移除当前未完成的 `reviewing`，但历史仍可能保留这条开始记录。主动入口的取消或失效走不带 `code` 的 `error` 终态；插件卸载或会话/Agent 销毁清除行且不复活，不发布终态。停止监听器捕获到未处理的适配异常时只写固定警告，原轮次继续。排查无状态时先确认插件已激活，再查[准入与失效](#stop-hook)，不要把空历史当作通过。预算耗尽是 `not-started('budget')`，返回 `isError`，不是 `PASS`。
 
 ## <a id="data-boundaries"></a>数据边界
 
 | 去向 | 包含什么 | 边界与限制 |
 | --- | --- | --- |
-| 验收子 Agent 的提供方和模型 | 插件选择的固定验收指令前缀与[选定输入](#snapshot)，可能含用户原话、先前澄清、命令、工具输出、文件路径与正文、最终回答；DSH 还给子 Agent 注入其继承的工具定义与运行上下文。短文本可能完整发送。 | 不重放主 Agent 的完整对话、推理或主系统提示，不额外附加会话 ID、轮次、尝试次数、时间戳或用量。自由文本本身仍可能含标识符；子 Agent 可使用继承工具读取工作区并运行非修改性检查。 |
-| 主 Agent | 经校验并按模板渲染的反馈，可进入主会话消息记录。 | 不转发原始模型响应，不改变工具权限、审批、沙箱、模型设置或 `/goal`。 |
-| 网页连接 | 会话内的状态、历史和限长 `detail`，可能包含模型生成的需求、发现或问题。 | 结构校验与单行处理不是秘密检测；接口不提供完整输入快照。 |
-| 插件日志 | 状态行含会话 ID、轮次、状态与可选错误代码；指标行只含计数、耗时、比率或 `unknown`。 | 不写 `detail`、原始提示、模型正文、工具输出、文件正文或澄清内容。 |
+| 验收子 Agent 的提供方和模型 | 隔离作用域注入的 `VERIFIER_SYSTEM_PROMPT` 与[选定输入](#snapshot)：需求、澄清、`scope`、`previousFindings`、`truncated`、`irreversible`、`objectiveEvidence`、`workspaceChanges`、`artifacts`、`deliverable`；DSH 另给子 Agent 注入宿主原本允许的工具定义与运行上下文。 | 不重放主 Agent 完整对话、推理或主系统提示，不附会话 ID、轮次、尝试次数、时间戳、预算或缓存指纹。工作区文件与工具输出可能完整发送；短文本尤其如此。隔离会移除已知无关项目指令、上下文、消息与写入/管理/委派/媒体工作流工具，保留宿主安全/权限上下文、检查工具、goal/schedule/timeline 只读查询入口、按需 skill、未知第三方工具与 PTC `run_code`；只读提示不是只读沙箱，保留的工具仍可能越界。 |
+| 主 Agent | 停止时入口经校验并按模板渲染的反馈，可进入主会话消息记录；`verify_task` 的经校验五字段结果作为工具结果进入主会话。 | 不转发原始模型响应，不改变工具权限、审批、沙箱、模型设置或 `/goal`。 |
+| 网页连接 | 会话内的状态、历史和限长 `detail`，可能包含模型生成的需求、发现或问题；主动状态还含 `trigger: 'action'` 与 `callId`。 | 结构校验与单行处理不是秘密检测；接口不提供完整输入快照。 |
+| 插件日志 | 状态行含会话 ID、轮次、状态与可选错误代码；主动状态行还含 `trigger=action` 与 `callId=<id>`；指标行只含计数、耗时、比率或 `unknown`。 | 不写 `detail`、原始提示、模型正文、工具输出、文件正文、候选或澄清内容。 |
 
-`redactSecrets` 在需求、上下文、调用摘要、工具输出、文件路径与内容、交付文本中匹配常见凭据模式，再限长。它可能漏掉未知格式；`priorClarifications`、网页详情和反馈中的模型字段并不统一再过一遍该脱敏器。不要把截断、转义或模型指令当作保密保证。
+`redactSecrets` 在需求、上下文、调用摘要、工具输出、文件路径与内容、工作区变更、交付文本以及不可逆状态摘要中匹配常见凭据模式，再限长；它可能漏掉未知格式。`priorClarifications`、网页详情和反馈中的模型字段并不统一再过一遍该脱敏器。不要把截断、转义、指令隔离或 `irreversible` 数据当作保密或访问控制保证。
 
-插件不单独落盘或跨会话复用任务状态。卸载或重启会丢失内存状态，但不会删除 DSH 已保存的会话事件、进程日志或提供方收到的数据。
+插件不单独落盘或跨会话复用任务状态。可靠 `PASS`、范围与指纹只存在内存中，按 `(sessionId, turn)` 与 `sessionId`/`projectRoot` 隔离；卸载或重启会丢失内存状态，但不会删除 DSH 已保存的会话事件、进程日志或提供方收到的数据。没有跨项目 `PASS` 复用，也没有项目沙箱。
 
 ## <a id="status-route"></a>状态路由与网页行
 
 可选 `connection` 注册 `GET /api/fortisloop.status?sessionId=<id>&turn=<n>`，认证由 Host 连接层负责。处理器只校验查询参数并读取内存，不另行按会话鉴权。返回 `{ status: PublicStatus | null, history: PublicStatus[] }`，带 `cache-control: no-store`。
 
 - `sessionId` 长度为 1 至 200 字符；`turn` 若提供必须是十进制非负安全整数。参数无效或查无记录时返回 `{ status: null, history: [] }`。省略 `turn` 时，最新状态和历史分别按各自最高轮次查找；取消后两者可能不同，查具体轮次应传 `turn`。
-- `MAX_RETAINED_STATUSES_PER_SESSION = 32` 限制每个会话保留的轮次数，不限制单轮历史的条数。每轮历史按发布时间排列，超限时淘汰最早加入的轮次。
-- `PublicStatus` 必含 `state`、`turn`。`detail` 是限 600 字符的单行摘要，按结论附加发现或问题，`BLOCKED` 还包含 `suggestion` 表示解除条件；尾部可能被截断。`code` 仅用于 `error`。`activities` 是 `reviewing` 历史条目上的验收子 Agent 活动，控制器容量 `MAX_STATUS_ACTIVITIES = 64`；Host 将子 Agent 的真实推理（`thinking`）与工具活动（如 `read`、`commands`，带脱敏输入/输出）报告为活动，客户端可像 DSH 行内活动摘要一样逐行展开。活动文本脱敏并按类型限长（摘要 240 字符、推理详情 8,000 字符、输入/输出详情各 4,000 字符），不写入日志；主 Agent 的修复步骤不进入验收活动，留在 DSH 原生过程摘要中。
+- `MAX_RETAINED_STATUSES_PER_SESSION = 32` 限制每个会话保留的轮次数，不限制单轮历史条数。每轮历史按发布时间排列，超限时淘汰最早加入的轮次。
+- `PublicStatus` 必含 `state`、`turn`。`detail` 是限 600 字符的单行摘要，按结论附加发现或问题，`BLOCKED` 还包含 `suggestion` 表示解除条件；尾部可能被截断。`code` 仅用于 `error`（主动取消/失效终态不带 `code`）。`activities` 是 `reviewing` 历史条目上的验收子 Agent 活动，控制器容量 `MAX_STATUS_ACTIVITIES = 64`；Host 将子 Agent 真实推理（`thinking`）与工具活动（如 `read`、`commands`，带脱敏输入/输出）报告为活动，客户端逐行展开。活动文本脱敏并按类型限长（摘要 240 字符、推理详情 8,000 字符、输入/输出详情各 4,000 字符），不写入日志；主 Agent 的修复步骤不进入验收活动。`trigger`（`'completion' | 'action'`）与 `callId` 是可选字段：主动验收的 `reviewing` 与终态都带 `trigger: 'action'` 和调用 ID，停止时被动状态不填，旧历史按 completion 处理。
 
-`client/client.js` 的运行时依赖是 `['slots', 'locale', 'uiConversation']`，清单的 `dsh.client.inject` 为 `["@deepseek-ai/dsh-client-ui-chat"]`，`dsh.client.external` 为 `["@deepseek-ai/dsh-client-ui-primitives/client"]`（通过 DSH 模块表加载原生 UI 组件）。网页行拼接 FortisLoop、状态标签与可选 `detail`，不单独显示 `code`；`reviewing` 历史条目中的 `activities` 渲染为可展开的思考/工具子行（`aria-expanded`，逐行开合），活动详情来自脱敏、限长的详情字段，不在日志中。活动子行全部使用 DSH 原生图标组件，映射与原生过程摘要一致：`thinking`→`IconThinkOutlineRegular`，`read`/`webFetch`→`IconBrowseOutlineRegular`，`search`→`IconSearchOutlineRegular`，`edit`/`write`→`IconEditOutlineRegular`，`commands`→`IconApiOutlineRegular`，`webSearch`→`IconGlobeOutlineRegular`，subagents→`IconAgentsOutlineRegular`，`tools`→`IconSparkleRegular`；展开/收起使用 `IconChevronDownOutlineRegular`/`IconChevronUpOutlineRegular`，不再使用自定义内联 SVG 图标。没有网页连接时仍可从进程日志排查。
+`client/client.js` 的运行时依赖是 `['slots', 'locale', 'uiConversation']`，清单的 `dsh.client.inject` 为 `["@deepseek-ai/dsh-client-ui-chat"]`，`dsh.client.external` 为 `["@deepseek-ai/dsh-client-ui-primitives/client"]`。网页行拼接 FortisLoop、状态标签与可选 `detail`，不单独显示 `code`；`reviewing` 历史条目中的 `activities` 渲染为可展开的思考/工具子行（`aria-expanded`，逐行开合），详情来自脱敏、限长的详情字段，不在日志中。活动子行使用 DSH 原生图标组件：`thinking`→`IconThinkOutlineRegular`，`read`/`webFetch`→`IconBrowseOutlineRegular`，`search`→`IconSearchOutlineRegular`，`edit`/`write`→`IconEditOutlineRegular`，`commands`→`IconApiOutlineRegular`，`webSearch`→`IconGlobeOutlineRegular`，subagents→`IconAgentsOutlineRegular`，`tools`→`IconSparkleRegular`；展开/收起使用 `IconChevronDownOutlineRegular`/`IconChevronUpOutlineRegular`。没有网页连接时仍可从进程日志排查。
 
-1. 客户端为 `fortisloop-status-1` 至 `fortisloop-status-8` 注册 `conversation.chat.node` 渲染器。`MAX_REVIEW_SLOTS = 8` 与八次验收上限对齐。正常任务最多使用前 8 个槽位。
+停止时验收的 8 个槽位与 `turnTail` 只显示 completion 条目（`completionHistory` 过滤 `trigger === 'action'`，旧历史缺省为 completion）：
+
+1. 客户端为 `fortisloop-status-1` 至 `fortisloop-status-8` 注册 `conversation.chat.node` 渲染器。`MAX_REVIEW_SLOTS = 8` 与八次验收上限对齐。
 2. 非空且没有工具调用块的 `assistant/message` 是停止候选。随后 `step/end` 使 `boundaries` 加一；当 `boundaries === slot` 时设置 `anchorSeq = step/end.seq + 0.06`。`groupTree: 'turn'` 把行放在原生过程摘要同级，修复步骤留在相邻的验收尝试之间。
-3. 开放轮次每 800 ms 轮询，关闭时重读一次。第 N 个槽位从第 N 条 `reviewing` 到下一条 `reviewing` 之前找第一个终态。因此若提问后注入失败，网页行可能仍是澄清，应以路由最新状态和日志核对。
-4. 关闭时满足 `closed && boundaries === slot` 的槽位设为 `visibility: 'hidden'`，较早的结果保留原位。`conversation.chat.turnTail`（id `fortisloop-status`，order 90）通过 `tailView` 只显示最后一次尝试的结果，保留原生 `lastContent`、分叉与回复操作定位。已关闭但只有 `reviewing` 的尝试不显示。界面测试可查 `data-fortisloop-status`、`data-fortisloop-row` 和 `data-fortisloop-slot`。
+3. 开放轮次每 800 ms（`POLL_MS`）轮询，关闭时重读一次。第 N 个槽位从第 N 条 `reviewing` 到下一条 `reviewing` 之前找第一个终态。因此若提问后注入失败，网页行可能仍是澄清，应以路由最新状态和日志核对。
+4. 关闭时满足 `closed && boundaries === slot` 的槽位设为 `visibility: 'hidden'`，较早的结果保留原位。`conversation.chat.turnTail`（id `fortisloop-status`，order 90）通过 `tailView` 只显示最后一次尝试的结果，保留原生 `lastContent`、分叉与回复操作定位。已关闭但只有 `reviewing` 的尝试不显示。界面测试可查 `data-fortisloop-status`、`data-fortisloop-row`、`data-fortisloop-slot` 与 `data-fortisloop-action`。
+
+主动 `verify_task` 另有独立的 `fortisloop-action-status` 节点（`ACTION_NODE_KIND`），不占 8 个停止时槽位，也不成为 `turnTail` 的最后结果：
+
+- 匹配 `tool/call` 且 `name === 'verify_task'` 时，以 `callId` 为身份，`anchorSeq = tool/call.seq + 0.06`，始终 `visibility: 'visible'`，初始 `settled: false`；匹配 `tool/result`（取 `message.toolCallId` 作为同一 `callId` 的 update）只标记 `settled`，不移动锚点或重置身份。
+- PTC：匹配 `tool/ptc-dispatch-start` 且 `name === 'verify_task'`，以 `subCallId` 为身份；按外层 `parentCallId`/`rootCallId` 找到最近的 `run_code` `tool/call`，锚定到该根调用 `seq + 0.06 + ptcDispatchOrder(subCallId) * 0.0001`（`subCallId` 以 `:ptc:<n>` 结尾，含最多 1000 的封顶），找不到外层时回退到 dispatch-start 位置。`tool/ptc-dispatch`（取 `subCallId`）只标记 `settled`。客户端保留最多 `MAX_REMEMBERED_TOOL_CALLS = 2048` 个最近模型直接调用用于 PTC 锚定。
+- 视图按 `callId` 取 `trigger === 'action'` 且匹配的 `reviewing` 或终态；终态优先。只有 `reviewing` 但当前状态已不是该 `callId` 时视图为空；被覆盖或清除的旧行不渲染。启动前首次状态路由可能返回空 `history`：工具调用进行中且尚未 `settled` 时继续轮询直到出现 `reviewing`/终态；收到匹配的 `tool/result` 或 `tool/ptc-dispatch` 后仍无历史才隐藏并停止轮询，仍在 `reviewing` 则继续到终态，已有终态即停止。行内联始终可见；界面测试可查 `data-fortisloop-action`。
 
 ## <a id="metrics"></a>日志与用量
 
 `fortisloop` logger 以 info 级别写入 DSH 进程日志。以下为格式示例，非实测账单：
 
 ```text
-FortisLoop turn=1 state=unverified session=example-session
+FortisLoop turn=1 state=reviewing trigger=action callId=call_example session=example-session
 FortisLoop review metrics turn=1 attempt=1 requests=1 latencyMs=842 cacheReadTokens=20 cacheWriteTokens=0 uncachedInputTokens=10 outputTokens=5
+FortisLoop turn=1 state=passed trigger=action callId=call_example session=example-session
+FortisLoop turn=1 state=reviewing session=example-session
+FortisLoop review metrics turn=1 attempt=2 requests=1 latencyMs=842 cacheReadTokens=20 cacheWriteTokens=0 uncachedInputTokens=10 outputTokens=5
+FortisLoop turn=1 state=passed session=example-session
 FortisLoop review cache summary turn=1 attempts=2 requests=2 latencyMs=1700 cacheReadTokens=40 cacheWriteTokens=0 uncachedInputTokens=20 outputTokens=10 totalInputTokens=60 cacheHitRate=66.7%
 FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTokens=unknown cacheWriteTokens=unknown uncachedInputTokens=1200 outputTokens=180 totalInputTokens=unknown cacheHitRate=unknown
 ```
 
-- 状态行在 `error` 时于 `session` 前附加 `code=<error-code>`。非取消且带指标的验收结果另写单次记录；`attempt` 从 1 开始，`usage.inputTokens` 映射为 `uncachedInputTokens`。
-- 有验收尝试的轮次在 `turn/end` 汇总已收集的验收指标。`attempts` 统计开始的尝试，`requests` 汇总有指标的请求数；取消或路由缺失时两者不一定相同。
+- 状态行在 `error` 时于 `session` 前附加 `code=<error-code>`；主动状态行在 `state` 后带 `trigger=action` 与 `callId=<id>`（PTC 为 `<parentCallId>:ptc:<n>`），被动行格式不变。非取消且带指标的真实验收另写单次记录；`attempt` 从 1 开始并与同轮共享 `reviewCount` 一致，因此主动 `PASS` 为 attempt 1、随后停止时验收为 attempt 2；合流不增加，复用不计 attempt。`usage.inputTokens` 映射为 `uncachedInputTokens`。
+- 有验收尝试的轮次在 `turn/end` 汇总已收集的验收指标。`attempts` 统计开始的真实尝试，`requests` 汇总有指标的请求数；取消或路由缺失时两者不一定相同。
 - 主流程用量来自可选 `tokenUsage` 投影在 `turn/start` 和 `turn/end` 的差值。任一读数缺失或计数回退，该项为 `unknown`；无法据此推算请求数和延迟。
 
-`totalInputTokens = cacheReadTokens + cacheWriteTokens + uncachedInputTokens`。`cacheHitRate` 用汇总后的 `cacheReadTokens / totalInputTokens`，显示为一位小数的百分比。缺少任一输入项时总量和比率都为 `unknown`；总量为零时比率为 `unknown`，不补零也不平均各次命中率。
+`totalInputTokens = cacheReadTokens + cacheWriteTokens + uncachedInputTokens`。`cacheHitRate` 用汇总后的 `cacheReadTokens / totalInputTokens`，显示为一位小数的百分比。缺少任一输入项时总量和比率都为 `unknown`；总量为零时比率为 `unknown`，不补零也不平均各次命中率。日志中的缓存 token 是提供方用量指标，与可靠 `PASS` 复用无关。
 
 ## <a id="compatibility"></a>兼容性与验证范围
 
-`v0.1.0-beta.6`（2026-12-27）声明 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1`，最低 `0.3.0-alpha.1`，不包括 0.2.x 或其他 0.4 alpha。上一版 `v0.1.0-beta.5` 使用相同的独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档；更早的 `v0.1.0-beta.4` 包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；`v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求与旧预算；`v0.1.0-beta.1` 旧资产只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
+正式版 `v0.1.0`（2026-12-28）声明 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1`（最低 `0.3.0-alpha.1`；保留现有区间并从 `0.4.0-alpha.1` 起默认兼容所有后续版本）与 Node.js `^24.22.3 || >=26.13.1`。该声明表示宿主版本检查会接受，不代表每个后续版本都经过完整实测；不支持 `0.2.x`。此前 `v0.1.0-beta.6` 至 `v0.1.0-beta.1` 的预发布资产保留各自历史区间（`beta.6` 为 `^0.3.0-alpha.1 || 0.4.0-alpha.1`），没有 `verify_task` 或共享验收服务；`v0.1.0-beta.6` 包含多 Agent 协作下的被动门控与旧操作送审提示；`beta.5` 修正了 `beta.4` 的版本归因文档；`beta.4` 包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；`beta.3` 保留旧排障说明并包含完整 Mermaid CLI 开发依赖；`beta.2` 使用共享 `llm` 的直接请求与旧预算；`v0.1.0-beta.1` 只支持精确的 `0.3.0-rc.5`。本地重新构建也可能与发布资产不同；核对来源、版本和实际产物，不要仅按包版本号推断行为。环境矩阵见[使用指南](usage.md#compatibility)。
 
-当前工作区宿主套件共 14 项测试、2 个文件（`tests/host/fortisloop-host.test.ts` 8 项、`tests/host/fortisloop-subagent-gate.test.ts` 6 项），最近一次在开发依赖固定的 DSH `0.3.0-rc.5` 上的记录为 14/14 通过；[更新日志](../CHANGELOG.md)中 beta.3 的 8/8 是历史记录。两个宿主文件都在真实 Agent Loop 中加载打包入口，使用脚本化模型和工具，连接路由也用测试替身。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的依据是较早的安装与运行验证，不能据此声称完整 14 项套件在每个版本都通过。
+当前宿主套件在开发依赖固定的 DSH `0.3.0-rc.5` 上以真实 Agent Loop、脚本化模型响应、真实 verifier 与连接路由测试替身运行，覆盖停止时验收与测试门槛、多 Agent 门控、`verify_task` 的 Native 与 PTC 调用/权限/共享预算/状态/合流与复用、以及 verifier 指令隔离。最近一次真实运行的文件、项数与通过结果见[贡献指南的测试分层](../CONTRIBUTING.md#tests-and-checks)；本文不把计划或未运行的结果写成通过。`0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.4.0-alpha.1` 的依据是较早的安装与运行验证，不能据此声称完整当前套件在每个版本都通过。2026-12-28 release 在运行中的 DSH `0.4.0-rc.1` 上用官方 CLI 离线安装 0.1.0 `.tgz`（确认为非 junction 解包），Standard 与 PTC 两种模式均注册并在本地运行成功；完整宿主套件未在该版本复跑，完整 Windows GUI 交互与实际费用未测。真实 DSH Web GUI 中 `verify_task` 的 PTC 行与展开活动的端到端展示未人工逐项验证，客户端单元测试与 Host 测试覆盖其匹配、锚定、轮询与状态路由。
 
 验证命令见[贡献指南](../CONTRIBUTING.md#tests-and-checks)。[离线评测](../eval/offline/README.md)可复现合成样本上的协议决策和输入前缀比较，不能测出真实模型准确率、提供方缓存命中率、费用或延迟。

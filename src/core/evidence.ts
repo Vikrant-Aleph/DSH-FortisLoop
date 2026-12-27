@@ -7,8 +7,8 @@
  * error flags and shell exit codes when a tool result arrives.
  */
 
-import { cleanText, oneLine, safeExcerpt, truncateMiddle } from './text.js'
 import { redactSecrets } from './redact.js'
+import { cleanText, oneLine, safeExcerpt, truncateMiddle } from './text.js'
 import type {
   ArtifactContent,
   ArtifactReader,
@@ -18,7 +18,9 @@ import type {
   FileArtifact,
   FinalToolOutcome,
   Language,
+  PendingAction,
   RequirementRecord,
+  RequirementSource,
   TestGate,
   TestOutcome,
 } from './types.js'
@@ -32,8 +34,14 @@ export const MAX_OUTPUT_CHARS = 1_200
 export const MAX_FILE_ARTIFACTS = 6
 export const MAX_FILE_ARTIFACT_CHARS = 4_000
 export const MAX_ARTIFACT_PATH_CHARS = 500
+/** Bounds for the main Agent's pending-action submission; it is separate untrusted data. */
+export const MAX_PENDING_ACTION_CHARS = 1_000
+export const MAX_PENDING_ACTION_TARGET_CHARS = 4_000
+export const MAX_PENDING_ACTION_CANDIDATE_CHARS = 12_000
 
 const ARTIFACT_PATH_KEYS = ['path', 'file_path', 'filePath', 'file', 'filename', 'target'] as const
+/** The FortisLoop control tool is never a test run or a workspace mutation. */
+const ACTION_REVIEW_TOOL_NAME = 'fortisloop_action_review'
 
 type Draft =
   | { seq: number; order: number; kind: 'user'; text: string }
@@ -331,6 +339,10 @@ export function classifyToolCall(name: string, rawArguments: string): ToolCallCl
     if (MUTATION_COMMANDS.some((pattern) => pattern.test(commandOrSummary))) isChange = true
   }
   if (isTest && /\s(?:--update(?:-snapshots?)?|-u)\b/i.test(commandOrSummary)) isChange = true
+  // The managed action-review call only submits a candidate for review. Its
+  // arguments can mention tests, deploy commands or files; none of that was
+  // executed by this tool, so it must not enter the deterministic test gate.
+  if (name === ACTION_REVIEW_TOOL_NAME) return { call: summary, isTest: false, isChange: false }
   return { call: summary, isTest, isChange }
 }
 
@@ -725,6 +737,8 @@ interface RequirementEntry {
   seq: number
   turn: number
   continuation: boolean
+  /** True when the requirement came from a structured answer to the Agent's question. */
+  reply: boolean
   record: RequirementRecord
 }
 
@@ -732,9 +746,10 @@ function requirementEntry(
   seq: number,
   turn: number,
   continuation: boolean,
+  reply: boolean,
   record: RequirementRecord,
 ): RequirementEntry {
-  return { seq, turn, continuation, record }
+  return { seq, turn, continuation, reply, record }
 }
 
 /**
@@ -788,7 +803,10 @@ function selectLatestRequirementChain(entries: readonly RequirementEntry[]): Req
 function collectRequirementEntries(
   events: readonly EventLike[],
   forcedContinuationTurns?: ReadonlySet<number>,
+  limits: { text?: number; context?: number } = {},
 ): RequirementEntry[] {
+  const textLimit = limits.text ?? MAX_REQUIREMENT_TEXT_CHARS
+  const contextLimit = limits.context ?? MAX_REQUIREMENT_CONTEXT_CHARS
   const entries: RequirementEntry[] = []
   let questionContext: string | undefined
   const askCalls = new Map<string, unknown[]>()
@@ -821,11 +839,11 @@ function collectRequirementEntries(
       const summary = answerFromToolResult(data, definitions)
       if (summary !== undefined) {
         entries.push(
-          requirementEntry(event.seq, currentTurn, true, {
-            text: truncateMiddle(redactSecrets(summary.text), MAX_REQUIREMENT_TEXT_CHARS),
+          requirementEntry(event.seq, currentTurn, true, true, {
+            text: truncateMiddle(redactSecrets(summary.text), textLimit),
             ...(summary.context === undefined
               ? {}
-              : { context: truncateMiddle(redactSecrets(summary.context), MAX_REQUIREMENT_CONTEXT_CHARS) }),
+              : { context: truncateMiddle(redactSecrets(summary.context), contextLimit) }),
           }),
         )
         questionContext = undefined
@@ -850,11 +868,12 @@ function collectRequirementEntries(
         source === 'user-question-reply' ||
           forcedContinuationTurns?.has(currentTurn) === true ||
           isContinuationRequirementText(requirementText),
+        source === 'user-question-reply',
         {
-          text: truncateMiddle(redactSecrets(requirementText), MAX_REQUIREMENT_TEXT_CHARS),
+          text: truncateMiddle(redactSecrets(requirementText), textLimit),
           ...(referenceContext === undefined
             ? {}
-            : { context: truncateMiddle(redactSecrets(referenceContext), MAX_REQUIREMENT_CONTEXT_CHARS) }),
+            : { context: truncateMiddle(redactSecrets(referenceContext), contextLimit) }),
         },
       ),
     )
@@ -868,6 +887,52 @@ export function collectRequirementRecords(events: readonly EventLike[]): Require
   return collectRequirementEntries(events)
     .map((entry) => entry.record)
     .slice(-MAX_REQUIREMENTS)
+}
+
+/** One real-user requirement history entry with stable identity for recheck scopes. */
+export interface RequirementHistoryEntry {
+  id: string
+  seq: number
+  turn: number
+  continuation: boolean
+  record: RequirementRecord
+}
+
+/**
+ * Lossless requirement history for the unified builder: real user words are
+ * not pre-truncated here (the builder compresses only after all effective
+ * constraints and total bounds are known). Ids are stable for the same event
+ * history so focus groups and prior PASS scopes can reference `R1`, `R2`, ... .
+ */
+export function collectRequirementHistory(
+  events: readonly EventLike[],
+  forcedContinuationTurns?: ReadonlySet<number>,
+): RequirementHistoryEntry[] {
+  const entries = collectRequirementEntries(events, forcedContinuationTurns, {
+    text: 10_000_000,
+    context: 10_000_000,
+  })
+  return entries.map((entry, index) => {
+    const id = `R${index + 1}`
+    const source: RequirementSource = entry.continuation
+      ? entry.reply
+        ? 'clarification'
+        : 'correction'
+      : 'original'
+    return {
+      id,
+      seq: entry.seq,
+      turn: entry.turn,
+      continuation: entry.continuation,
+      record: {
+        ...entry.record,
+        id,
+        turn: entry.turn,
+        seq: entry.seq,
+        source,
+      },
+    }
+  })
 }
 
 /**
@@ -1130,6 +1195,54 @@ export function buildEvidenceSnapshot(
     ...(deliverable === undefined ? {} : { deliverable }),
     ...(artifacts.length === 0 ? {} : { artifacts }),
   }
+}
+
+/**
+ * Redact and bound the submitted pending action. The three fields are kept
+ * exactly enough to identify the candidate; empty fields make the submission
+ * unusable, which the caller reports as "not started" rather than starting a
+ * review of a different operation.
+ */
+export function normalizePendingAction(pendingAction: PendingAction): PendingAction | null {
+  if (typeof pendingAction !== 'object' || pendingAction === null) return null
+  const { action, target, candidate } = pendingAction
+  if (typeof action !== 'string' || typeof target !== 'string' || typeof candidate !== 'string') return null
+  const normalized: PendingAction = {
+    action: safeExcerpt(action, MAX_PENDING_ACTION_CHARS),
+    target: safeExcerpt(target, MAX_PENDING_ACTION_TARGET_CHARS),
+    candidate: safeExcerpt(candidate, MAX_PENDING_ACTION_CANDIDATE_CHARS),
+  }
+  return normalized.action.length > 0 && normalized.target.length > 0 && normalized.candidate.length > 0
+    ? normalized
+    : null
+}
+
+/**
+ * Build the evidence for a pre-execution action review. It reuses the passive
+ * snapshot (real user requirements, continuation history, tool records,
+ * artifacts and the deterministic test gate) but deliberately removes the
+ * deliverable: an intermediate assistant message is not an approved artifact
+ * for an action that has not happened yet. The pending action is attached only
+ * as untrusted review input, never merged into requirements or evidence.
+ */
+export function buildActionReviewSnapshot(
+  events: readonly EventLike[],
+  turn: number,
+  pendingAction: PendingAction,
+  finalOutcomes?: ReadonlyMap<string, FinalToolOutcome>,
+  options: {
+    forceContinuation?: boolean
+    continuationTurns?: readonly number[]
+    readArtifact?: ArtifactReader
+  } = {},
+): EvidenceSnapshot | null {
+  const normalized = normalizePendingAction(pendingAction)
+  if (normalized === null) return null
+  const snapshot = buildEvidenceSnapshot(events, turn, finalOutcomes, options)
+  if (snapshot === null) return null
+  const actionSnapshot: EvidenceSnapshot = { ...snapshot, pendingAction: normalized }
+  delete actionSnapshot.deliverable
+  return actionSnapshot
 }
 
 /** Build a concise, non-sensitive one-line summary of a tool call for logs or tests. */

@@ -9,53 +9,61 @@
 简体中文 | [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](LICENSE)
-[![DSH ^0.3.0-alpha.1 || 0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%200.4.0--alpha.1-0A9782)](docs/usage.md#compatibility)
+[![DSH ^0.3.0-alpha.1 || >=0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782)](docs/usage.md#compatibility)
 [![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.md#compatibility)
 
-[安装](#安装方式) · [查看示例](#一次验收的样子) · [排障](docs/usage.md#troubleshooting) · [费用与缓存](#费用与隐私) · [关闭验收](#disable) · [参与开发](CONTRIBUTING.md)
+[安装](#安装方式) · [查看示例](#一次验收的样子) · [主动验收](#irreversible-actions) · [排障](docs/usage.md#troubleshooting) · [费用与隐私](#费用与隐私) · [关闭验收](#disable) · [参与开发](CONTRIBUTING.md)
 
 ## 简介
 
 主 Agent 准备结束一轮任务时，FortisLoop 会独立核对你的要求和执行记录。比如，你要求运行回归测试，Agent 跑完测试后又改了代码。此时，之前的通过记录不能证明最后一次修改也通过了测试。
 
-FortisLoop 可以把缺少的证据反馈给**同一个主 Agent**，让它先补测，再检查结果。每轮最多 8 次验收和 7 条自动修复反馈。验收由独立子 Agent 执行，它继承主 Agent 的工具与运行权限；提示词要求其只读取和运行不会修改文件的检查（不是插件强制的只读沙箱），但不能替代 CI 或人工审查。
+FortisLoop 可以把缺少的证据或具体缺口反馈给**同一个主 Agent**，让它先补测或修复，再检查结果。每轮最多 8 次验收和 7 条自动修复反馈，所有验收共享同一套验收服务、`FortisLoop` 状态行、日志、metrics 与预算。验收由独立子 Agent 执行：它继承宿主原本的工具权限与运行权限，隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需加载的 skill、未知第三方工具与 PTC `run_code`。提示词要求其只读取和运行不会修改文件的检查（仍是提示词约束，不是插件强制的只读沙箱），但不能替代 CI 或人工审查。
 
-多 Agent 协作时，FortisLoop 只在根 Agent 的当前用户任务轮次准备结束时整体验收：相关子 Agent 及其后代仍在工作则暂缓，等根 Agent 收到并处理子 Agent 的结算结果、再次准备结束这一轮时才验收；空闲驻留且只在等待后续输入的子 Agent 不算工作，结算通知不当作新的用户需求。启用后，主 Agent 的操作送审提示还会要求在发布版本、部署上线、对外发送等难以撤回的操作前先送审，并在操作后如需修改时先获得你的明确确认；这是提示词约束，不拦截工具调用。
+验收有两个入口，共用一套验收服务。停止时自动验收在主 Agent 准备结束一轮时触发；主动验收由主 Agent 直接调用无参数工具 `verify_task` 发起，例如在执行难以撤回的操作前，或操作后需要核对新增影响时。两个入口按**当前任务与阶段**选择证据和判定；阶段由证据决定，与入口无关。结论通过停止时的自动修复反馈或 `verify_task` 的工具结果交付。`verify_task` 只核对当前任务在本次调用时的范围，不是任务完成，也不扩大你的授权。
+
+同一任务同一范围的并发请求会合流为一次验收，不重复启动、不重复计数；需求、范围、工作区和相关执行证据未变的可靠 `PASS` 可以复用。合流与复用都不消耗验收次数。每轮的 8 次验收是共享上限，7 条自动修复只由停止时入口实际投递时计数；`verify_task` 从不自动 steer。
+
+启用时，主 Agent 的说明会要求它在发布版本、部署上线、对外发送等难以撤回的操作前先调用 `verify_task` 并等待明确 `PASS`，操作后如需修改先获得你的明确确认，再次发布须另行授权。这些是提示词软约束：插件不拦截工具调用或不可逆操作。
+
+多 Agent 协作时，FortisLoop 只在根 Agent 处理完相关子 Agent 的结算结果、再次准备结束当前用户任务轮次后整体验收；暂缓期间不调用验收模型，也不消耗次数。`verify_task` 在启动前也先通过同一门控。
 
 > 启用后会额外调用当前会话的模型，可能发送工具输出和文件内容。处理敏感项目之前，请先了解[费用与隐私](#费用与隐私)。
 
 ## 安装方式
 
-当前 GitHub 预发布版是 [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)。它要求 DSH `^0.3.0-alpha.1 || 0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；目标配置档案需要可用的会话模型路由，网页状态行还需要网页连接服务。当前版本加入主 Agent 操作送审提示，并在多 Agent 协作时等根 Agent 处理完相关子 Agent 的结果、再次准备结束当前用户任务轮次后才整体验收；空闲驻留等待输入的子 Agent 不算工作，结算通知不当作新的用户需求。这不改变操作送审提示、每轮 8 次验收和 7 条自动修复反馈的预算、权限或配置。不支持 DSH 0.2.x，npm 尚未发布。上一版 `v0.1.0-beta.5` 使用相同的独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档；更早的 `v0.1.0-beta.4` 包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化；`v0.1.0-beta.3` 使用相同的独立子 Agent 机制，但仍有旧排障说明并包含完整 Mermaid CLI 开发依赖；`v0.1.0-beta.2` 使用共享 `llm` 的直接请求和旧预算；`v0.1.0-beta.1`（2026-12-26）是较早的构建，仅支持精确的 DSH `0.3.0-rc.5`。见[兼容性与验证范围](docs/usage.md#compatibility)。
+0.1.0 正式版从 [GitHub v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 下载。DSH-FortisLoop 只通过 GitHub Release 分发，不发布到 npm。0.1.0 要求 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与当前候选的验证记录见[兼容性与验证范围](docs/usage.md#compatibility)。
 
-### 安装 GitHub 预发布版
+上一版 [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27）以及更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.5` 都是 GitHub 预发布版，版本区间、验收机制或文档与 0.1.0 不同，只在复现旧行为时使用；逐版说明见[历史版本对照](docs/usage.md#compatibility)。
 
-从 [v0.1.0-beta.6 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) 将以下两个文件下载到同一目录：
+### 安装 0.1.0 正式版
 
-- `dsh-fortisloop-0.1.0-beta.6.tgz`
-- `dsh-fortisloop-0.1.0-beta.6.tgz.sha256`
+从 [v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 将以下两个文件下载到同一目录：
+
+- `dsh-fortisloop-0.1.0.tgz`
+- `dsh-fortisloop-0.1.0.tgz.sha256`
 
 在 PowerShell 中计算下载包的 SHA-256 并查看随附校验值：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0-beta.6.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0-beta.6.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.0.tgz.sha256
 ```
 
-将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。发布页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
+将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。版本页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
 
 - **桌面或网页界面**：打开 **插件 → 添加插件**，填入宿主机器上下载的 `.tgz` 绝对路径。安装后选择 **立即启用**，不要直接关闭对话框。按界面提示重启。
 - **命令行**：在压缩包所在目录运行以下命令。把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0-beta.6.tgz`，先确认所用 CLI 版本兼容。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz`，先确认所用 CLI 版本兼容。
 
 ### 从源码构建
 
-需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取已包含 `v0.1.0-beta.6` 的源码并构建：
+需要修改源码或自行构建时，还需要 pnpm `11.28.5`。在 PowerShell 中获取源码并构建：
 
 ```powershell
 git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git
@@ -65,7 +73,7 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` 生成的压缩包与预发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用上例命令。保留这个目录及构建产物，修改源码后要重新构建。
+`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用上例命令。保留这个目录及构建产物，修改源码后要重新构建。
 
 ### 确认已生效
 
@@ -73,7 +81,7 @@ pnpm pack
 
 ## 安装前后发生了什么
 
-主 Agent 仍负责执行任务。它准备停止时，FortisLoop 启动独立验收子 Agent，以独立上下文核对证据。只要验收次数和反馈预算还有剩余，具体遗漏或证据不足就会触发自动修复反馈；每轮最多 8 次验收、7 条反馈，第八次验收后仍有缺口时只保留结论。
+主 Agent 仍负责执行任务。它准备停止时，FortisLoop 启动独立验收子 Agent，以独立上下文核对证据。只要验收和反馈预算还有剩余，具体遗漏或证据不足就会触发自动修复反馈；每轮最多 8 次验收、7 条反馈，第八次验收后仍有缺口时只保留结论。`verify_task` 是主 Agent 主动发起的另一条入口，和停止时验收共用同一个验收服务、同一套证据、阶段与预算规则。下面只画停止时自动验收；主动验收见图 3。
 
 <details>
 <summary>对照流程图：普通轮次与开启验收后的分支</summary>
@@ -130,7 +138,7 @@ flowchart TD
     class I,U,K,L,X,Z endNode
 ```
 
-图中省略了其他插件和中途到达的新输入。多 Agent 协作时，相关子 Agent 及后代仍在工作会暂缓整体验收；根 Agent 处理完子 Agent 的结算结果并再次准备结束当前用户任务轮次时才整体验收，结算通知不当作新的用户需求。验收流程会跳过其他子 Agent 自己的会话、侧聊、没有真实用户输入的定时或目标续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次；根 Agent 处理子 Agent 结算结果的那种续跑轮次仍可验收，并锚定最近的真实用户任务需求。“符合要求”还须通过本地测试证据门槛。
+图中省略了其他插件和中途到达的新输入。多 Agent 协作时，相关子 Agent 及后代仍在工作会暂缓整体验收；根 Agent 处理完子 Agent 的结算结果并再次准备结束当前用户任务轮次时才整体验收，结算通知不当作新的用户需求。验收流程会跳过其他子 Agent 自己的会话、侧聊、没有真实用户输入的定时或目标续跑、已取消或截断的轮次，以及 DSH 已确认正在等待用户回答的轮次；根 Agent 处理子 Agent 结算结果的那种续跑轮次仍可验收，并锚定最近的真实用户任务需求。“符合要求”还须通过本地测试证据门槛；同范围未变的可靠 `PASS` 可以复用，复用不耗预算。
 
 </details>
 
@@ -143,7 +151,7 @@ flowchart TD
 | 回复中的状态 | 接下来会怎样 |
 | --- | --- |
 | 正在验收… | 等待模型返回结果。 |
-| 验收通过 | 可见证据支持完成。仍应按项目要求审查变更。 |
+| 验收通过 | 可见证据支持本次核查范围。仍应按项目要求审查变更。 |
 | 仍有遗漏 · 需要修复 | 发现具体错误或遗漏。只要验收和反馈预算都还有剩余，就会反馈给主 Agent。 |
 | 未验证 · 证据不足 | 还不能确认结果。只要验收和反馈预算都还有剩余，就会要求主 Agent 先验证现有实现。 |
 | 需要澄清 · 等待你的回答 | 主 Agent 会收到提问请求。回答后若进入新轮次，验收次数重新计算。 |
@@ -151,6 +159,107 @@ flowchart TD
 | 独立验收未完成 | 请求、响应解析或反馈投递出错。原流程继续，**不算通过**。查看[错误代码](docs/usage.md#error-codes)。 |
 
 状态行还可像 DSH 的行内活动摘要一样展开：验收期间和完成后，点击状态行下方的验收子 Agent 活动子行（例如“思考”“运行命令”或“读取”），可查看脱敏、限长的推理摘录或工具输入与输出摘要。主 Agent 的修复步骤仍显示在 DSH 原生过程摘要中。
+
+`verify_task` 的调用位置也显示同一种 `FortisLoop` 状态行：先显示 `reviewing`，随后显示终态，文案和可展开活动与停止时验收相同。它不占停止时验收的 8 个槽位，也不成为回复末尾的最后一次停止时验收。验收未启动时不显示行；已启动后验收出错、取消或失效时显示 `error` 终态行，工具返回错误，绝不批准。插件卸载或会话/Agent 销毁会立即清除该行且不复活。
+
+## 两种验收，共享验收服务
+
+**两个入口共用同一个验收服务、独立 verifier 子 Agent、证据与阶段规则、五类业务结论和本地测试门槛。** 业务结论为 `PASS`、`INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION`、`BLOCKED`；`ERROR` 是插件侧失败，不是模型结论。
+
+| | 停止时自动验收 | 主动验收 |
+| --- | --- | --- |
+| 何时发生 | 主 Agent 准备结束一轮，由插件的停止钩子触发；多 Agent 协作时先通过根门控。 | 主 Agent 在需要时直接调用无参数工具 `verify_task`，例如执行难以撤回的操作前、操作后或需要单独核对时；需启用且工具服务可用。 |
+| 阶段 | `completion`：按当前有效要求和执行证据做完整核对。 | 由证据判断为 `pre-action`、`post-action` 或 `completion`，与入口无关。操作前的待执行操作本身不算遗漏；操作后在完整需求范围内做增量复验，重点核对未解决与新增影响。 |
+| 谁来验收 | 通过 `subagents` 服务及 `spawn` provider 启动独立 verifier 子 Agent。它继承宿主原本的工具权限与运行权限，隔离作用域只隐藏控制工具以及已知写入/管理操作/代理委派/媒体生成等工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`；只读检查是提示词约束，不是沙箱。 | 同一个验收服务、同一个独立 verifier 子 Agent 与工具边界，同一套只读提示约束、本地测试门槛和五类结论。 |
+| 结果怎样交付 | 发布 `reviewing`、`passed` 等状态；`INCOMPLETE`/`UNVERIFIED` 在预算内自动 steer 同一主 Agent，修复后在下一次停止时复验。 | 作为工具结果返回五字段结论：`verdict`、`summary`、`evidence`、`issues` 与 `clarifications`；不自动 steer。`PASS` 只覆盖本次核查的任务范围与该时刻的证据，不是任务完成，也不扩大原授权。 |
+| 合流与复用 | 同任务同范围已有验收在途时等待共享结果，不重复启动、不重复发反馈；可靠且未变的 `PASS` 可以复用。合流与复用不耗验收次数。 | 同范围已有停止时或另一主动验收在途时合流并收到同一结论；在途的第八次验收也允许合流。可靠 `PASS` 复用需需求、范围、工作区、相关执行证据与外部操作状态指纹一致且仍有效；否则重新验收。 |
+| 显示、日志与预算 | 显示 `FortisLoop` 状态行，写状态日志与 metrics；只有真正启动验收才消耗每轮 8 次验收预算的 1 次；7 条自动修复反馈只在成功投递时计数。 | 在 `verify_task` 的调用处显示同一文案与展开活动的 `FortisLoop` 行，写同一状态日志与 metrics；与停止时验收共享每轮 8 次验收上限，**从不自动 steer**，不消耗 7 条自动修复反馈。 |
+| 未启动、错误或取消 | 按既有规则跳过、暂缓、发布 `error` 或取消，不发布 `PASS`。 | 权限不符、工具被禁用、已有验收在途、预算耗尽、等待用户或门控暂缓时不启动：工具返回 `isError` 错误文本，不发状态，也不耗预算。已开始后遇到错误、取消或失效时发布 `error` 终态行并返回工具错误，绝不批准；已开始的尝试不退次数。插件卸载或会话/Agent 销毁时立即清除当前状态与历史（不发布或复活 `error` 行），工具仍返回错误、不批准。 |
+
+每轮最多 8 次真实验收与 7 条自动反馈是分别计数的共享上限。用尽 7 条自动反馈不影响第 8 次验收；用尽验收预算后，新的 `verify_task` 请求即使存在缓存也返回预算耗尽错误，不返回 `PASS`。停止时入口在预算内只对 `INCOMPLETE`/`UNVERIFIED` 自动 steer；`verify_task` 的 `INCOMPLETE`/`UNVERIFIED` 只把问题交回主 Agent，由它自行修复、补证或再次调用。`NEEDS_CLARIFICATION` 复用同一澄清记录并等待回答；被停止时与主动验收合流时，不向主 Agent 另发自动反馈。
+
+`verify_task` 是唯一的主动验收入口，没有参数：不能指定候选、范围、模型或提示词。普通子 Agent、侧聊与 verifier 子 Agent 看不到这个控制工具，调用会被拒绝。主 Agent 可通过标准工具调用或其 PTC 程序内调用它。缺少可选的 `tools` 服务时不注册工具；`enabled: false` 时不注册工具、不注入检查说明，不启动 verifier、不发起门控查询，也没有主动验收状态；若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。
+
+这些规则仍是提示词软约束：插件不拦截实际工具调用或不可逆操作。`verify_task` 不替代停止时验收；停止时验收仍覆盖全部有效要求。范围、需求、执行证据或外部操作状态变化后，旧的 `PASS` 不能当作新状态的通过，需要重新验收。
+
+### <a id="irreversible-actions"></a>遇到不可逆操作怎么验收？
+
+> 发布版本、部署上线、对外发送等操作难以撤回。
+
+启用时，主 Agent 的说明要求它在执行这类操作前直接调用 `verify_task`。工具会按当前任务与阶段核对：若用户要求发布、部署、发送或推送会触发发布的标签，且还没有成功执行记录，验收按 `pre-action` 处理。待执行操作本身不算遗漏或缺失交付；它核对前置条件、授权、测试与就绪状态，不要求操作已经执行。只有工具成功返回且 verdict 为 `PASS`，才可在你的原授权内执行已核查的操作；`PASS` 不是任务完成，也不批准改变后的操作或更广范围。工具错误、取消、不可用，或 `INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION`、`BLOCKED` 都不批准。`INCOMPLETE` 时先修复后重新调用；`UNVERIFIED` 时先补齐证据；`NEEDS_CLARIFICATION` 时向用户提问并在回答后重新调用；`BLOCKED`、工具错误、取消或不可用时暂停。沉默不是同意。自动触发发布的版本标签，也必须在推送前取得 `PASS`。
+
+```mermaid
+flowchart TD
+    A([难以撤回的操作：发布版本、部署上线、对外发送等]) --> B[主 Agent 直接调用 verify_task<br/>无参数 · 提交当前任务与阶段<br/>待执行操作不算遗漏或缺失交付]
+    B --> C[FortisLoop 托管验收：同一验收服务与独立 verifier 子 Agent<br/>调用工具处显示 FortisLoop 状态行]
+    C --> D{成功返回 verdict:PASS<br/>且仍在原用户授权内？}
+    D -->|是| E[执行已授权的操作]
+    D -->|否：非 PASS、工具错误、取消或不可用| P([暂停 · 不执行操作<br/>修复、补证或澄清后再次 verify_task])
+    E --> F{操作后复查要求修改？}
+    F -->|否| G([在普通对话中说明结果])
+    F -->|是| H[暂停自动返工 · 说明已执行的操作、问题与拟议修复]
+    H --> I{用户明确同意？}
+    I -->|否| Q([保持暂停 · 不返工也不重复操作])
+    I -->|是：只覆盖已说明的修复| J[只修复已说明的问题]
+    J --> K{需要再次发布、部署或发送？}
+    K -->|否| N[操作后需要增量复验时再次调用 verify_task<br/>停止时验收仍会覆盖全部有效要求]
+    K -->|是| L([另行明确授权 · 不自行升版或重发])
+    N --> G
+    C -.-> M[共享每轮 8 次验收与 7 条自动修复预算<br/>同范围合流 · 可靠 PASS 复用不计预算<br/>不自动 steer · 仅主 Agent 可用 · 提示词不拦截实际工具]
+    classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63
+    classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46
+    classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C
+    classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447
+    class A,B,D,E,F,I,K base
+    class C review
+    class H,J,N retry
+    class G,P,Q,L,M endNode
+```
+
+用户要求的不可逆操作出现实际成功执行记录后，下一次验收会进入 `post-action` 增量复验（即使此前没有单独调用过 `verify_task`）：仍检查全部有效需求，并优先核对未解决、新增和受影响的部分。如果后续复查要求修改，即使停止时验收也在要求修复，主 Agent 应先暂停返工，说明已执行的操作、问题和拟议修复，并询问你是否继续。在得到明确同意前，不改动，也不重复该操作。你的同意只覆盖说明过的修复。再次发布、部署或发送需要另行明确授权；不得自行升版重发。上述规则由主 Agent 按提示遵守，插件不拦截实际工具调用或不可逆操作。
+
+### <a id="parallel-agents"></a>多个 Agent 并行怎么验收？
+
+多 Agent 协作时，本插件的整体验收只属于根 Agent 的停止边界：
+
+```mermaid
+flowchart TD
+    A([根 Agent 准备结束当前用户任务轮次]) --> B{停止的是根 Agent？}
+    B -->|否：子 Agent 或嵌套子 Agent 自己结束| Z([不触发整体验收])
+    B -->|是| C{相关子 Agent 或后代仍在工作？<br/>运行、启动中、结算中、外部运行<br/>空闲驻留、已完成、失败、已取消不阻塞}
+    C -->|是| W([暂缓 · 不调用验收模型<br/>不消耗验收或反馈次数])
+    C -->|否| D{根 inbox 仍有未处理的<br/>subagent-settled 或 agent-message？}
+    D -->|是| W
+    D -->|否| V[启动一次整体验收<br/>依据根答复、根会话与工作区，不聚合子 Agent 自己的证据]
+    W --> G[等待 DSH 结算通知]
+    G --> S[根 Agent 接收并处理结果 · 汇总到最终答复]
+    S --> A
+    V --> I{验收期间相关子 Agent 的新结果使依据变化？}
+    I -->|是| J[丢弃过期结果 · 已用次数不退<br/>等根 Agent 处理新结果后重新验收]
+    J --> S
+    I -->|否| K{整体验收通过？}
+    K -->|是| P([整体验收通过 · 显示 FortisLoop 行])
+    K -->|否| R[按现有反馈、复验与预算规则处理]
+    R --> A
+    classDef base fill:#EFF6FF,stroke:#2366A0,color:#163F63
+    classDef review fill:#E2F9F1,stroke:#0A9782,stroke-width:2px,color:#064F46
+    classDef retry fill:#FFF5E3,stroke:#B46B13,color:#713B0C
+    classDef endNode fill:#F5F8FB,stroke:#718096,color:#243447
+    class A,B,C,D,G,S,I,K base
+    class V,P review
+    class J,R retry
+    class Z,W endNode
+```
+
+- 只有根 Agent 准备结束当前用户任务轮次时才可能触发整体验收。子 Agent 或嵌套子 Agent 自己结束，不触发整体验收。
+- 相关子 Agent 及后代仍在工作（运行、启动中、结算中，或外部运行）时暂缓；根 Agent 的 inbox 里还有未处理的 `subagent-settled` 或 `agent-message` 结果时也暂缓。暂缓时不调用验收模型，也不消耗验收或反馈次数。
+- 等 DSH 发出结算通知，根 Agent 接收、处理子 Agent 的结果并汇总到自己的最终答复，再次准备结束这一轮时，才启动一次整体验收。多个子 Agent 同时或先后结束时，只在稳定的结束边界触发**一次**整体验收；不会由每个子 Agent 各自触发，也不会重复验收。
+- 空闲驻留、只在等待后续输入的子 Agent 不算工作；已完成、失败或已取消的子 Agent 不阻塞验收。等待用户回答的本地子 Agent 在 DSH 仍可能报告 `running`，会延迟整体验收，但不会锁住界面，也不构成死锁；其余限制见[架构](docs/architecture.md#multi-agent-gate)。
+- 验收期间，如果相关子 Agent 产生新结果使依据发生变化，插件会丢弃过期结果（已开始的验收不退次数）。等根 Agent 处理新结果并再次准备结束时，才按现有机制重新验收。
+- 整体验收依据根 Agent 的最终答复、根会话记录和工作区，不聚合子 Agent 自己的工具或测试记录。验收不合并子 Agent 自己的证据，也不把结算通知当作新的用户需求。
+- `verify_task` 在启动前也通过同一门控：相关子 Agent 或后代仍在工作、根 inbox 还有未处理的结算消息时，工具返回 `isError` 且不批准，不发状态也不耗预算。主动验收开始后同样受 `isCurrent()` 复核与失效机制约束；已开始的尝试不退次数。
+
+上述门控决定停止时自动验收何时触发，也约束 `verify_task` 能否启动；它不改变两个入口共享的每轮 8 次验收与 7 条自动修复反馈上限、`enabled` 配置、权限或阶段规则。门控只在 DSH `0.3.0-rc.5` 上实证，DSH API 不可用时的回退等限制见[架构](docs/architecture.md#multi-agent-gate)和[使用指南](docs/usage.md#proactive-vs-passive)。
 
 ## 配置
 
@@ -168,19 +277,27 @@ flowchart TD
     enabled: false
 ```
 
-重载配置或重启该档案后，插件跳过证据快照构建、验收请求和反馈。改回 `true` 可恢复验收。参见[配置示例](docs/usage.md#configuration)或[卸载步骤](docs/usage.md#uninstall)。
+重载配置或重启该档案后，插件跳过证据快照构建、验收请求和反馈，不注册 `verify_task` 工具，不启动 verifier、不发起门控查询，没有主动验收状态；若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。改回 `true` 可恢复验收与工具注册。参见[配置示例](docs/usage.md#configuration)或[卸载步骤](docs/usage.md#uninstall)。
 
 ## 费用与隐私
 
-每次验收都使用当前会话的提供方和模型，启动一个独立验收子 Agent，以固定验收指令和筛选后的证据进行核对。子 Agent 继承主 Agent 的工具与运行权限；只读检查是提示词约束，**不是插件强制的只读沙箱**。主 Agent 补测或修复时还会产生自己的模型和工具开销。澄清占一次验收，不占自动修复次数。
+每次验收（停止时或 `verify_task`）都使用当前会话的提供方和模型，启动一个独立验收子 Agent，以固定验收指令和筛选后的证据进行核对。子 Agent 在继承宿主原本的工具权限与运行权限的同时，隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。只读检查是提示词约束，**不是插件强制的只读沙箱**。主 Agent 补测或修复时还会产生自己的模型和工具开销。澄清占一次验收，不占自动修复次数。
 
 请求可能包括跨轮需求、澄清问题、工具参数与输出、工作区文件内容，以及翻译等任务的答案正文。插件不转发主 Agent 的推理过程。**短内容可能完整发送，脱敏不能保证移除所有秘密。** 如果项目不允许发送这些材料，请在处理前停用插件。详见[数据边界](docs/architecture.md#data-boundaries)。
 
-验收提示词也采用缓存友好的组织方式：插件提交给子 Agent 的首条任务消息中，固定验收说明在前，材料按确定性的字段顺序序列化，稳定的需求在前，可能变化的工具证据、文件产物和交付文本依次靠后，可选部分按需省略；轮次、尝试次数、会话 ID、时间戳和预算等易变元数据不进入提示。FortisLoop 日志会报告验收的缓存读取/写入 token 与汇总命中率。实际缓存是否命中由当前模型提供方决定；DSH 子 Agent 自身的系统提示与工具上下文另由宿主决定，每次验收仍是新的独立子 Agent，**不保证命中**，也不依赖缓存来判断结果。
+验收子 Agent 的系统与指令上下文经过精简：与当前验收无关的项目指令（如 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursorrules`）、开发专用预设、进度/计划/委派提示和插件重复注入不会进入 verifier；宿主的安全与权限约束、验收判定协议和检查工具保留。verifier 不主动读取项目指导，除非用户明确要求或核对需求确实需要；需要时它可以把该文件当作数据按需读取。按需 skill 工具仍可用，但其目录与自动注入不进入 verifier。主 Agent 与普通子 Agent 不受此精简影响。这是指令上下文与工具清单的隔离，不是文件访问沙箱或权限隔离：verifier 使用主 Agent 的工作目录，实际读取权限由宿主和继承的工具决定，插件不新增跨项目访问控制。
+
+验收提示词采用缓存友好的组织方式：固定的验收系统说明由隔离作用域注入 verifier；首条用户消息是序列化后的材料，按确定性的字段顺序排列，稳定的需求在前，随后是澄清、范围、上一次未解决项、截断标记、不可逆操作状态、工具证据、工作区变更、文件产物和交付文本，可选部分按需省略；轮次、尝试次数、会话 ID、时间戳、预算和缓存指纹等元数据不进入模型输入。FortisLoop 日志会报告验收的缓存读取/写入 token 与汇总命中率。实际缓存是否命中由当前模型提供方决定；DSH 子 Agent 自身的系统提示与工具上下文另由宿主决定，每次验收仍是新的独立子 Agent，**不保证命中**，也不依赖缓存来判断结果。可靠 `PASS` 的复用只依据上述范围和指纹校验，不依赖提供方缓存。
 
 ## 常见问题
 
 **在哪里看到 FortisLoop 状态？** 网页对话的回复中有验收行，需要 DSH 网页连接服务。无界面运行时查看 [DSH 进程日志](docs/usage.md#logs-and-diagnostics)。
+
+**`verify_task` 会显示 FortisLoop 状态行吗？** 会。主 Agent 成功启动验收后，调用该工具的位置会显示与停止时验收相同文案、同样可展开活动的 `FortisLoop` 状态行，包括 `reviewing` 和随后的终态。它使用同一个验收服务、同一个 verifier 和同一条状态路由，共享每轮 8 次验收预算，也写同一状态日志与 metrics。未启动时工具返回 `isError`，不显示行，也不耗预算。参数为空；插件不提供指定候选或范围的参数。已启动后的错误产生 `error` 终态行与工具错误，绝不批准。这次验收从不自动 steer；`PASS` 只覆盖本次核查范围与该时刻的证据，不是任务完成。
+
+**为什么这次没有重新启动验收却得到了 `PASS`？** 同任务同范围已有验收在途时，请求会合流并共享结论；如果需求、范围、工作区、相关执行证据和外部操作状态指纹都一致且仍有效，最近的可靠 `PASS` 也可以直接复用。合流与复用不消耗验收次数，也不发布新状态或日志。指纹缺失、不可靠或变化，出现新的执行证据，或者用户要求的不可逆操作已有成功执行记录时，会重新验收。
+
+**验收会读取别的项目吗？** 插件只从当前根会话的任务与工作区选取证据，`PASS` 的复用按会话与项目根目录隔离；没有可靠工作区或身份信息时不跨边界复用。它不提供项目文件沙箱：verifier 继承主 Agent 的工作目录、工具和运行权限，基础权限决定它实际能读取什么，跨项目运行时隔离尚未实测。需要严格隔离时，请使用宿主的工作区与权限设置。
 
 **明明跑过测试，为什么仍未验证？** 识别到测试要求后，插件检查最后一次已识别修改之后的最新测试记录。修改前的结果、未识别的自定义命令或仅有文字声明都可能不够。见[测试证据](docs/usage.md#test-evidence)。
 

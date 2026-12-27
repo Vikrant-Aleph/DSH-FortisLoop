@@ -323,4 +323,76 @@ describe('direct verifier stream activities', () => {
       expect(empty.input).toBeUndefined()
     }
   })
+
+  it('reports the review stage, recheck focus, irreversible state and workspace changes', () => {
+    const base = buildEvidenceSnapshot(cartTurn({ test: true }).build(), 1)
+    expect(base).not.toBeNull()
+    const scope = {
+      taskKey: 'task-a',
+      stage: 'post-action' as const,
+      mode: 'incremental' as const,
+      requirementIds: ['R1', 'R2'],
+      boundarySeq: 20,
+      sinceSeq: 10,
+      focus: { unresolved: ['R1'], added: ['R2'], affected: [] },
+    }
+    const snapshot = {
+      ...base!,
+      requirements: [
+        { id: 'R1', text: '发布版本。', source: 'original' as const },
+        { id: 'R2', text: '修复回归。', source: 'correction' as const },
+      ],
+      scope,
+      irreversible: {
+        required: true,
+        executed: true,
+        kinds: ['release' as const],
+        evidenceSeqs: [12],
+        summary: '已发布 v1.0.0。',
+      },
+      previousFindings: [
+        {
+          requirementId: 'R1',
+          requirement: '发布版本。',
+          finding: '尚缺发布记录。',
+          suggestion: '补充发布记录。',
+          type: 'unverified' as const,
+        },
+      ],
+      truncated: {
+        requirements: false,
+        evidence: true,
+        workspace: false,
+        deliverable: false,
+        artifacts: false,
+      },
+      workspaceChanges: [{ path: 'src/demo.ts', change: 'modified' as const, diff: '+secret-diff-value' }],
+    }
+    const zh = verifierInputActivity(snapshot)
+    expect(zh.text).toContain('post-action/incremental')
+    expect(zh.text).toContain('不可逆操作状态')
+    expect(zh.text).toContain('1 条未解决')
+    expect(zh.text).toContain('输入已截断')
+    expect(zh.text).toContain('1 个文件变化')
+    expect(zh.input).toContain('验收范围：阶段=post-action，模式=incremental，需求=R1, R2')
+    expect(zh.input).toContain('复验重点: 未解决=R1；新增=R2')
+    expect(zh.input).toContain('此前未解决发现（不是新要求）：')
+    expect(zh.input).toContain('R1 发布版本。 [unverified]: 尚缺发布记录。 → 补充发布记录。')
+    expect(zh.input).toContain('截断的输入: evidence')
+    expect(zh.input).toContain('不可逆操作：需要=是，已执行=是，类型=release，已发布 v1.0.0。')
+    expect(zh.input).toContain('工作区变化：')
+    expect(zh.input).toContain('src/demo.ts (modified)')
+    expect(zh.input).toContain('R1 发布版本。')
+    expect(zh.input).not.toContain('secret-diff-value')
+
+    const en = verifierInputActivity({ ...snapshot, language: 'en' })
+    expect(en.input).toContain('Scope: stage=post-action, mode=incremental, requirements=R1, R2')
+    expect(en.input).toContain('Focus: unresolved=R1; added=R2')
+    expect(en.input).toContain('Previous unresolved findings (not new requirements):')
+    expect(en.input).toContain('Truncated input: evidence')
+    expect(en.input).toContain(
+      'Irreversible action: required=yes, executed=yes, kinds=release, 已发布 v1.0.0。',
+    )
+    expect(en.input).toContain('Workspace changes:')
+  })
 })

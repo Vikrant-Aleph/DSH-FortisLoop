@@ -280,6 +280,11 @@ export function verifierInputActivity(snapshot: EvidenceSnapshot): StatusActivit
     (record): record is Extract<typeof record, { kind: 'tool' }> => record.kind === 'tool',
   )
   const artifacts = snapshot.artifacts ?? []
+  const workspaceChanges = snapshot.workspaceChanges ?? []
+  const previousFindings = snapshot.previousFindings ?? []
+  const truncated = snapshot.truncated
+  const scope = snapshot.scope
+  const irreversible = snapshot.irreversible
   const counts: string[] = []
   if (requirements.length > 0)
     counts.push(zh ? `${requirements.length} 条需求` : `${requirements.length} requirement(s)`)
@@ -288,8 +293,25 @@ export function verifierInputActivity(snapshot: EvidenceSnapshot): StatusActivit
       zh ? `${priorClarifications.length} 条澄清` : `${priorClarifications.length} clarification(s)`,
     )
   }
+  if (scope !== undefined) {
+    counts.push(zh ? `${scope.stage}/${scope.mode}` : `${scope.stage}/${scope.mode}`)
+  }
+  if (irreversible !== undefined) {
+    counts.push(zh ? '不可逆操作状态' : 'irreversible-action state')
+  }
+  if (previousFindings.length > 0) {
+    counts.push(
+      zh ? `${previousFindings.length} 条未解决` : `${previousFindings.length} unresolved finding(s)`,
+    )
+  }
+  if (truncated !== undefined && Object.values(truncated).some((value) => value === true)) {
+    counts.push(zh ? '输入已截断' : 'truncated input')
+  }
   if (toolEvidence.length > 0) {
     counts.push(zh ? `${toolEvidence.length} 条工具证据` : `${toolEvidence.length} tool evidence record(s)`)
+  }
+  if (workspaceChanges.length > 0) {
+    counts.push(zh ? `${workspaceChanges.length} 个文件变化` : `${workspaceChanges.length} changed file(s)`)
   }
   if (artifacts.length > 0) counts.push(zh ? `${artifacts.length} 个文件` : `${artifacts.length} file(s)`)
   if (snapshot.deliverable !== undefined) counts.push(zh ? '交付文本' : 'deliverable text')
@@ -301,7 +323,9 @@ export function verifierInputActivity(snapshot: EvidenceSnapshot): StatusActivit
   if (requirements.length > 0) {
     lines.push(zh ? '需求：' : 'Requirements:')
     requirements.forEach((record, index) => {
-      lines.push(`${index + 1}. ${record.text}${record.context === undefined ? '' : ` [${record.context}]`}`)
+      lines.push(
+        `${index + 1}. ${record.id === undefined ? '' : `${record.id} `}${record.text}${record.context === undefined ? '' : ` [${record.context}]`}`,
+      )
     })
   }
   if (priorClarifications.length > 0) {
@@ -310,12 +334,56 @@ export function verifierInputActivity(snapshot: EvidenceSnapshot): StatusActivit
       lines.push(`${index + 1}. ${item.question}`)
     })
   }
+  if (scope !== undefined) {
+    lines.push(
+      zh
+        ? `验收范围：阶段=${scope.stage}，模式=${scope.mode}，需求=${scope.requirementIds.join(', ')}`
+        : `Scope: stage=${scope.stage}, mode=${scope.mode}, requirements=${scope.requirementIds.join(', ')}`,
+    )
+    const focus = [
+      scope.focus.unresolved.length > 0
+        ? `${zh ? '未解决' : 'unresolved'}=${scope.focus.unresolved.join(', ')}`
+        : undefined,
+      scope.focus.added.length > 0 ? `${zh ? '新增' : 'added'}=${scope.focus.added.join(', ')}` : undefined,
+      scope.focus.affected.length > 0
+        ? `${zh ? '受影响' : 'affected'}=${scope.focus.affected.join(', ')}`
+        : undefined,
+    ].filter((item): item is string => item !== undefined)
+    if (focus.length > 0) lines.push(`${zh ? '复验重点' : 'Focus'}: ${focus.join(zh ? '；' : '; ')}`)
+  }
+  if (previousFindings.length > 0) {
+    lines.push(zh ? '此前未解决发现（不是新要求）：' : 'Previous unresolved findings (not new requirements):')
+    for (const finding of previousFindings) {
+      lines.push(
+        `${finding.requirementId === undefined ? '' : `${finding.requirementId} `}${finding.requirement} [${finding.type ?? '?'}]: ${finding.finding} → ${finding.suggestion}`,
+      )
+    }
+  }
+  if (truncated !== undefined) {
+    const flags = Object.entries(truncated)
+      .filter(([, value]) => value === true)
+      .map(([name]) => name)
+    if (flags.length > 0) lines.push(`${zh ? '截断的输入' : 'Truncated input'}: ${flags.join(', ')}`)
+  }
+  if (irreversible !== undefined) {
+    lines.push(
+      zh
+        ? `不可逆操作：需要=${irreversible.required ? '是' : '否'}，已执行=${irreversible.executed ? '是' : '否'}，类型=${irreversible.kinds.join(', ')}${irreversible.summary === undefined ? '' : `，${irreversible.summary}`}`
+        : `Irreversible action: required=${irreversible.required ? 'yes' : 'no'}, executed=${irreversible.executed ? 'yes' : 'no'}, kinds=${irreversible.kinds.join(', ')}${irreversible.summary === undefined ? '' : `, ${irreversible.summary}`}`,
+    )
+  }
   if (toolEvidence.length > 0) {
     lines.push(zh ? '工具证据：' : 'Tool evidence:')
     for (const record of toolEvidence) {
       lines.push(
         `${record.id} ${record.tool} ${record.call}${record.testOutcome === null ? '' : ` test=${record.testOutcome}`}`,
       )
+    }
+  }
+  if (workspaceChanges.length > 0) {
+    lines.push(zh ? '工作区变化：' : 'Workspace changes:')
+    for (const change of workspaceChanges) {
+      lines.push(`${change.path} (${change.change})`)
     }
   }
   if (artifacts.length > 0) {

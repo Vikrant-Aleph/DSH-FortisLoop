@@ -39,7 +39,20 @@ const CART_TASK = '修复购物车中数量为 0 时仍计算运费的问题。\
 const ARTIFACT_PATH = '.tmp/fortisloop-host-artifact-fixture.txt'
 const ARTIFACT_CONTENT = 'export const shippingFor = (quantity: number): number => (quantity === 0 ? 0 : 5)\n'
 const SIDE_SESSION_ID = 'fortisloop-side-chat-session'
-const ACTION_REVIEW_MARKER = 'FortisLoop action review'
+const ACTION_REVIEW_MARKER = 'FortisLoop verification'
+const OWN_PACKAGE = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+  name: string
+  version: string
+}
+
+function requirementView(
+  requirements: readonly { text: string; context?: string }[] | undefined,
+): { text: string; context?: string }[] {
+  return (requirements ?? []).map(({ text, context }) => ({
+    text,
+    ...(context === undefined ? {} : { context }),
+  }))
+}
 
 type MainStep =
   | { kind: 'text'; text: string }
@@ -132,10 +145,10 @@ function requestSystemText(options: GenerateOptions): string {
     .join('\n')
 }
 
-/** Short semantic markers the main-Agent-only action-review section must carry. */
+/** Short semantic markers the main-Agent-only verification section must carry. */
 const ACTION_REVIEW_KEY_PHRASES = [
   'explicit PASS',
-  'before pushing the tag',
+  'pushing a tag that triggers a release needs that PASS first',
   'pause automatic rework',
   'separate explicit user authorization',
   'Never bump the version',
@@ -618,7 +631,7 @@ beforeAll(async () => {
   fs.mkdirSync('.tmp', { recursive: true })
   fs.writeFileSync(ARTIFACT_PATH, ARTIFACT_CONTENT, 'utf8')
   packed = await loadPackedPlugin()
-  expect(packed.tarballName).toBe('dsh-fortisloop-0.1.0-beta.6.tgz')
+  expect(packed.tarballName).toBe(`${OWN_PACKAGE.name}-${OWN_PACKAGE.version}.tgz`)
   expect(packed.entry.replaceAll('\\', '/')).toContain('/package/dist/index.js')
   expect(packed.module.name).toBe('fortisloop')
   expect(packed.module.inject).toEqual([])
@@ -653,7 +666,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(result.reviewCalls.every((call) => call.provider === PROVIDER && call.model === MODEL)).toBe(true)
     expect(
       result.reviewCalls.every((call) =>
-        JSON.stringify(call.messages).includes("FortisLoop's independent verifier subagent"),
+        JSON.stringify(call.messages).includes('You are an independent task verifier'),
       ),
     ).toBe(true)
     expect(
@@ -661,7 +674,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     ).toBe(true)
     expect(
       result.reviewCalls.every((call) =>
-        JSON.stringify(call.messages).includes("inherit the parent Agent's tools and run permissions"),
+        JSON.stringify(call.messages).includes('Inherit parent Agent tools'),
       ),
     ).toBe(true)
     expect(
@@ -910,15 +923,17 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     ])
 
     const firstInput = reviewInputFromCall(result.reviewCalls[0]!)
-    expect(firstInput.requirements).toEqual([
+    expect(requirementView(firstInput.requirements)).toEqual([
       { text: '请导出报表，保留中文表头，不要上传。' },
       { text: 'JSON', context: '请选择导出格式：CSV 还是 JSON？' },
     ])
-    expect(firstInput.objectiveEvidence.some((entry) => entry.tool === 'ask_user_question')).toBe(true)
+    // The unified evidence layer records the user's real clarification decision
+    // as requirement history; the question tool itself is not objective work evidence.
+    expect(firstInput.objectiveEvidence.some((entry) => entry.tool === 'ask_user_question')).toBe(false)
     const secondInput = reviewInputFromCall(result.reviewCalls[1]!)
     // The second turn has no source kind `user` message; the late user-question-reply is
     // still admitted as the real user decision and its embedded question context.
-    expect(secondInput.requirements).toEqual([
+    expect(requirementView(secondInput.requirements)).toEqual([
       { text: '请导出报表，保留中文表头，不要上传。' },
       { text: 'JSON', context: '请选择导出格式：CSV 还是 JSON？' },
       { text: '本月', context: '请选择导出月份？' },
@@ -949,7 +964,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
       'FortisLoop turn=2 state=passed session=cart-session',
     ])
     const secondInput = reviewInputFromCall(result.reviewCalls[1]!)
-    expect(secondInput.requirements).toEqual([{ text: '写一首关于春天的诗。' }])
+    expect(requirementView(secondInput.requirements)).toEqual([{ text: '写一首关于春天的诗。' }])
     expect(secondInput.priorClarifications).toBeUndefined()
     expect(secondInput.deliverable).toBe('春天来了，花开满枝。')
     expect(result.turnEndReasons).toEqual(['completed', 'completed'])

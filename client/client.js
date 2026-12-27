@@ -2,13 +2,19 @@
  * DSH-FortisLoop in-reply status history.
  *
  * A browser plugin loaded by the DSH client module loader. It registers one
- * Conversation Definition per possible verification attempt and a keyed Chat
- * view for each slot. A slot materializes at its attempt's stop boundary so
- * native main-Agent repair steps can remain between verification rows. While
- * open, the views poll the turn's small status history; a failed attempt's row
- * updates in place to its failure prompt, and the last attempt's outcome is
- * rendered by the turnTail entry rather than as an extra final row. The rows
- * are muted, without an icon or any live-region semantics of their own.
+ * Conversation Definition per possible passive verification attempt and a
+ * keyed Chat view for each slot. A slot materializes at its attempt's stop
+ * boundary so native main-Agent repair steps can remain between verification
+ * rows. While open, the views poll the turn's small status history; a failed
+ * attempt's row updates in place to its failure prompt, and the last attempt's
+ * outcome is rendered by the turnTail entry rather than as an extra final row.
+ * A separate keyed Definition renders FortisLoop-hosted active verifications
+ * (the no-argument verify_task tool, direct or nested in a PTC program) inline
+ * at their tool call, keyed by callId so the passive slots and turnTail never
+ * consume those entries. Direct calls anchor at tool/call; PTC subcalls use
+ * their subCallId and anchor after the enclosing run_code call in dispatch
+ * order. The rows are muted, without an icon or any live-region semantics of
+ * their own.
  */
 
 window.__ModuleLoader__.load({
@@ -30,6 +36,9 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const NS = 'fortisloop'
     const NODE_KIND_PREFIX = 'fortisloop-status'
+    const ACTION_NODE_KIND = 'fortisloop-action-status'
+    const VERIFY_TOOL_NAME = 'verify_task'
+    const ACTION_TRIGGER = 'action'
     const MAX_REVIEW_SLOTS = 8
     const REVIEW_SLOT_KINDS = Array.from(
       { length: MAX_REVIEW_SLOTS },
@@ -350,21 +359,27 @@ window.__ModuleLoader__.load({
         headers: { accept: 'application/json' },
         signal,
       })
-      if (!response.ok) return []
+      if (!response.ok) return { status: null, history: [] }
       const body = await response.json()
-      if (body === null || typeof body !== 'object') return []
+      if (body === null || typeof body !== 'object') return { status: null, history: [] }
+      const status =
+        body.status !== null && typeof body.status === 'object' && body.status.turn === turn
+          ? body.status
+          : null
       if (Array.isArray(body.history)) {
-        return body.history.filter(
-          (entry) => entry !== null && typeof entry === 'object' && entry.turn === turn,
-        )
+        return {
+          status,
+          history: body.history.filter(
+            (entry) => entry !== null && typeof entry === 'object' && entry.turn === turn,
+          ),
+        }
       }
       // Compatibility with a Host that predates histories: show its latest status
       // only when it belongs to this turn.
-      const status = body.status
-      return status !== null && typeof status === 'object' && status.turn === turn ? [status] : []
+      return { status, history: status === null ? [] : [status] }
     }
 
-    function sameHistory(left, right) {
+    function sameSnapshot(left, right) {
       return JSON.stringify(left) === JSON.stringify(right)
     }
 
@@ -417,6 +432,156 @@ window.__ModuleLoader__.load({
       'error',
     ])
 
+    // FortisLoop-hosted action reviews only ever end in one of these states;
+    // `not-passed` and `remediating` belong to passive completion attempts.
+    const ACTION_TERMINAL_STATES = new Set([
+      'passed',
+      'incomplete',
+      'unverified',
+      'needs-clarification',
+      'blocked',
+      'error',
+    ])
+
+    function isActionEntry(entry, callId) {
+      return (
+        entry !== null &&
+        typeof entry === 'object' &&
+        entry.trigger === ACTION_TRIGGER &&
+        entry.callId === callId
+      )
+    }
+
+    function actionResultCallId(event) {
+      if (event === null || typeof event !== 'object' || event.type !== 'tool/result') return undefined
+      const data = event.data
+      const message = data !== null && typeof data === 'object' ? data.message : undefined
+      const callId = message !== null && typeof message === 'object' ? message.toolCallId : undefined
+      return typeof callId === 'string' && callId.length > 0 ? callId : undefined
+    }
+
+    /**
+     * Recent model-direct tool calls, keyed by callId, so a PTC subcall can
+     * place its status row at its enclosing run_code call. A bounded index is
+     * sufficient: dispatches start while the root call is still in flight and
+     * the longest loaded windows do not replay thousands of calls between them.
+     */
+    const VERIFY_TOOL_CALLS = new Map()
+    const MAX_REMEMBERED_TOOL_CALLS = 2048
+
+    function rememberToolCall(event, data) {
+      if (event.type !== 'tool/call' || typeof data.callId !== 'string' || data.callId.length === 0) return
+      const turn = turnCoordinate(event)
+      if (turn === null) return
+      if (VERIFY_TOOL_CALLS.size >= MAX_REMEMBERED_TOOL_CALLS) {
+        const oldest = VERIFY_TOOL_CALLS.keys().next()
+        if (!oldest.done) VERIFY_TOOL_CALLS.delete(oldest.value)
+      }
+      VERIFY_TOOL_CALLS.set(data.callId, { seq: event.seq, turn })
+    }
+
+    /** Root call ids are stable ids in PTC events; prefer the direct parent. */
+    function parentCallOf(data) {
+      for (const key of ['parentCallId', 'rootCallId']) {
+        const value = data[key]
+        if (typeof value === 'string' && value.length > 0) return value
+      }
+      return undefined
+    }
+
+    /** New PTC subcall ids end in `:ptc:<n>`, numbered in submission order. */
+    function ptcDispatchOrder(subCallId) {
+      const match = /:ptc:(\d+)$/.exec(subCallId)
+      if (match === null) return 0
+      const parsed = Number(match[1])
+      return Number.isSafeInteger(parsed) && parsed > 0 ? Math.min(parsed, 1000) : 0
+    }
+
+    /**
+     * Anchor a PTC subcall after its enclosing run_code tool row, preserving
+     * dispatch order inside that root. If the root call is outside the loaded
+     * window, fall back to the dispatch-start position, which is still in time
+     * order. Either way the context identity remains the subCallId.
+     */
+    function ptcAnchor(event, data) {
+      const parentId = parentCallOf(data)
+      const parent = parentId === undefined ? undefined : VERIFY_TOOL_CALLS.get(parentId)
+      if (parent === undefined) return { anchorSeq: event.seq + 0.06 }
+      const subCallId = typeof data.subCallId === 'string' ? data.subCallId : ''
+      return {
+        anchorSeq: parent.seq + 0.06 + ptcDispatchOrder(subCallId) * 0.0001,
+        turn: parent.turn,
+      }
+    }
+
+    /** Turn coordinate from an engine-owned Location, when the event itself has none. */
+    function locationTurn(location) {
+      if (location === null || typeof location !== 'object') return undefined
+      if (location.kind !== 'step' && location.kind !== 'turn') return undefined
+      const turn = location.turn
+      return turn !== null &&
+        typeof turn === 'object' &&
+        typeof turn.turn === 'number' &&
+        Number.isFinite(turn.turn)
+        ? turn.turn
+        : undefined
+    }
+
+    /**
+     * Passive slots and turnTail only see completion attempts. Action review
+     * entries share the chronological history and may interleave with passive
+     * attempts, but they never consume a slot or become the turnTail outcome.
+     * Histories from before the trigger field existed remain completion-only.
+     */
+    function completionHistory(history) {
+      if (!Array.isArray(history)) return []
+      return history.filter(
+        (entry) => entry !== null && typeof entry === 'object' && entry.trigger !== ACTION_TRIGGER,
+      )
+    }
+
+    /**
+     * Resolve one FortisLoop-hosted action review by callId. A terminal entry
+     * (with the same callId) always wins, so a cancelled or disposed review
+     * stops its row from showing "reviewing". Without a terminal entry the row
+     * only stays reviewing while the current turn status still points at this
+     * call; an overwritten or cleared status hides an abandoned review instead
+     * of leaving a spinner that would never finish.
+     */
+    function actionOutcomeFor(snapshot, callId) {
+      if (typeof callId !== 'string' || callId.length === 0) return null
+      const history = Array.isArray(snapshot?.history) ? snapshot.history : []
+      const current = snapshot?.status
+      let review
+      let terminal
+      for (const entry of history) {
+        if (!isActionEntry(entry, callId)) continue
+        if (entry.state === 'reviewing') {
+          review = entry
+        } else if (terminal === undefined && ACTION_TERMINAL_STATES.has(entry.state)) {
+          terminal = entry
+          break
+        }
+      }
+      if (
+        terminal === undefined &&
+        isActionEntry(current, callId) &&
+        ACTION_TERMINAL_STATES.has(current.state)
+      ) {
+        terminal = current
+      }
+      if (terminal !== undefined) {
+        return {
+          status: terminal,
+          activities: validActivitiesOf(review ?? terminal),
+          rowState: terminal.state,
+        }
+      }
+      if (review === undefined) return null
+      if (!isActionEntry(current, callId) || current.state !== 'reviewing') return null
+      return { status: review, activities: validActivitiesOf(review), rowState: review.state }
+    }
+
     function validActivitiesOf(status) {
       if (status === null || typeof status !== 'object' || !Array.isArray(status.activities)) return []
       return status.activities.filter(
@@ -437,14 +602,15 @@ window.__ModuleLoader__.load({
      * later attempt's result never leaks onto an earlier row.
      */
     function outcomeFor(history, reviewIndex) {
-      if (!Array.isArray(history) || reviewIndex < 0 || reviewIndex >= history.length) return null
-      const review = history[reviewIndex]
+      const entries = completionHistory(history)
+      if (reviewIndex < 0 || reviewIndex >= entries.length) return null
+      const review = entries[reviewIndex]
       if (review === null || typeof review !== 'object' || review.state !== 'reviewing') return null
       const activities = validActivitiesOf(review)
       let terminal
       let repair
-      for (let index = reviewIndex + 1; index < history.length; index += 1) {
-        const next = history[index]
+      for (let index = reviewIndex + 1; index < entries.length; index += 1) {
+        const next = entries[index]
         if (next === null || typeof next !== 'object') continue
         if (next.state === 'reviewing') break
         if (TERMINAL_STATES.has(next.state) && terminal === undefined) terminal = next
@@ -468,10 +634,10 @@ window.__ModuleLoader__.load({
     }
 
     function reviewIndexAt(history, slot) {
-      if (!Array.isArray(history)) return -1
+      const entries = completionHistory(history)
       let ordinal = 0
-      for (let index = 0; index < history.length; index += 1) {
-        const entry = history[index]
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index]
         if (entry !== null && typeof entry === 'object' && entry.state === 'reviewing') {
           ordinal += 1
           if (ordinal === slot) return index
@@ -482,17 +648,18 @@ window.__ModuleLoader__.load({
 
     /** The turnTail shows the outcome of the turn's last verification attempt. */
     function tailView(history) {
-      if (!Array.isArray(history) || history.length === 0) return null
+      const entries = completionHistory(history)
+      if (entries.length === 0) return null
       let lastReviewIndex = -1
-      for (let index = 0; index < history.length; index += 1) {
-        const entry = history[index]
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index]
         if (entry !== null && typeof entry === 'object' && entry.state === 'reviewing') {
           lastReviewIndex = index
         }
       }
-      if (lastReviewIndex >= 0) return outcomeFor(history, lastReviewIndex)
-      for (let index = history.length - 1; index >= 0; index -= 1) {
-        const entry = history[index]
+      if (lastReviewIndex >= 0) return outcomeFor(entries, lastReviewIndex)
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index]
         if (entry !== null && typeof entry === 'object' && statusKey(entry) !== null) {
           return { status: entry, activities: validActivitiesOf(entry), rowState: entry.state }
         }
@@ -580,21 +747,132 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const FORTISLOOP_STATUS_DEFINITIONS = REVIEW_SLOT_KINDS.map((_, index) =>
-      createReviewNodeDefinition(index + 1),
-    )
+    /**
+     * One inline row per FortisLoop-hosted verify_task call. Standard direct
+     * calls use the model callId and tool/call position. PTC subcalls use the
+     * subCallId as identity, anchor after the enclosing run_code call in
+     * dispatch order, and settle from tool/ptc-dispatch. A duplicate event or
+     * the settling event never moves the anchor or resets the identity.
+     * Settlement lets the client stop polling after an early empty status read
+     * once the call has returned. Rows remain visible inline after turn close.
+     */
+    function createActionNodeDefinition() {
+      return {
+        kind: ACTION_NODE_KIND,
+        target: 'chat',
+        match(event) {
+          if (event === null || typeof event !== 'object') return null
+          if (event.type === 'tool/result') {
+            const callId = actionResultCallId(event)
+            return callId === undefined ? null : { id: callId, role: 'update' }
+          }
+          const data = event.data
+          if (data === null || typeof data !== 'object') return null
+          if (event.type === 'tool/call') {
+            // Remember every model-direct call so the enclosing run_code can
+            // anchor PTC verify_task dispatches that start later.
+            rememberToolCall(event, data)
+            if (data.name !== VERIFY_TOOL_NAME) return null
+            if (typeof data.callId !== 'string' || data.callId.length === 0) return null
+            const turn = turnCoordinate(event)
+            if (turn === null) return null
+            return { id: data.callId, role: 'start' }
+          }
+          if (event.type === 'tool/ptc-dispatch-start') {
+            if (data.name !== VERIFY_TOOL_NAME) return null
+            if (typeof data.subCallId !== 'string' || data.subCallId.length === 0) return null
+            return { id: data.subCallId, role: 'start' }
+          }
+          if (event.type === 'tool/ptc-dispatch') {
+            if (data.name !== VERIFY_TOOL_NAME) return null
+            if (typeof data.subCallId !== 'string' || data.subCallId.length === 0) return null
+            return { id: data.subCallId, role: 'update' }
+          }
+          return null
+        },
+        start(_context, match) {
+          const data = match.event.data
+          if (match.event.type === 'tool/ptc-dispatch-start') {
+            const anchor = ptcAnchor(match.event, data)
+            return {
+              ...(anchor.turn === undefined ? {} : { turn: anchor.turn }),
+              callId: data.subCallId,
+              anchorSeq: anchor.anchorSeq,
+              settled: false,
+            }
+          }
+          return {
+            turn: data.turn,
+            callId: data.callId,
+            anchorSeq: match.event.seq + 0.06,
+            settled: false,
+          }
+        },
+        update(context, match) {
+          // Another match for the same call must not move the original anchor
+          // or reset the row's identity. The settling event only records that
+          // the call ended, keeping the anchor and callId unchanged.
+          const state = context.state
+          if (state === undefined) return state
+          if (
+            (match.event.type === 'tool/result' || match.event.type === 'tool/ptc-dispatch') &&
+            state.settled !== true
+          ) {
+            return { ...state, settled: true }
+          }
+          return state
+        },
+        buildViewNode(context) {
+          const state = context.state
+          if (state === undefined || context.start === undefined || state.anchorSeq === undefined) {
+            return null
+          }
+          const turn = state.turn ?? locationTurn(context.start.location)
+          return {
+            key: context.key,
+            kind: ACTION_NODE_KIND,
+            id: context.id,
+            target: 'chat',
+            anchorSeq: state.anchorSeq,
+            location: context.start.location,
+            visibility: 'visible',
+            groupTree: 'turn',
+            data: {
+              ...(turn === undefined ? {} : { turn }),
+              callId: state.callId,
+              action: true,
+              settled: state.settled === true,
+            },
+          }
+        },
+      }
+    }
+
+    const FORTISLOOP_STATUS_DEFINITIONS = [
+      ...REVIEW_SLOT_KINDS.map((_, index) => createReviewNodeDefinition(index + 1)),
+      createActionNodeDefinition(),
+    ]
+    const FORTISLOOP_STATUS_KINDS = [...REVIEW_SLOT_KINDS, ACTION_NODE_KIND]
 
     function FortisLoopStatus(props) {
       const sessionId = props.sessionId
       const t = props.t
       const node = props.node
       const hasNode = node !== null && node !== undefined && typeof node === 'object'
-      const data = hasNode ? node.data : undefined
-      const nodeTurn =
-        data !== null && typeof data === 'object' && typeof data.turn === 'number' ? data.turn : undefined
+      const data = hasNode && node.data !== null && typeof node.data === 'object' ? node.data : undefined
+      const actionCallId =
+        data !== undefined &&
+        data.action === true &&
+        typeof data.callId === 'string' &&
+        data.callId.length > 0
+          ? data.callId
+          : undefined
+      const action = hasNode && actionCallId !== undefined
+      const actionSettled = action && data.settled === true
+      const nodeTurn = data !== undefined && typeof data.turn === 'number' ? data.turn : undefined
       const slot =
-        data !== null &&
-        typeof data === 'object' &&
+        !action &&
+        data !== undefined &&
         typeof data.slot === 'number' &&
         Number.isSafeInteger(data.slot) &&
         data.slot >= 1 &&
@@ -603,9 +881,13 @@ window.__ModuleLoader__.load({
           : undefined
       const turn = nodeTurn ?? turnNumberOf(props.turn)
       // A closed-turn entry comes from the turnTail slot rather than a live node.
-      const closed = hasNode ? data.closed === true : true
-      const inline = hasNode && slot !== undefined
-      const [history, setHistory] = React.useState([])
+      // Action rows stay inline; they stop polling once their lookup is terminal
+      // or once the tool returned without a resolvable status. While the tool is
+      // still in progress, a first read that predates the reviewing publication
+      // must keep polling instead of hiding the row forever.
+      const closed = action ? false : hasNode ? data.closed === true : true
+      const inline = action || (hasNode && slot !== undefined)
+      const [snapshot, setSnapshot] = React.useState({ status: null, history: [] })
       const [expanded, setExpanded] = React.useState(false)
       const [expandedActivities, setExpandedActivities] = React.useState({})
 
@@ -623,12 +905,23 @@ window.__ModuleLoader__.load({
         let inFlight = false
         let timer
         const controller = new AbortController()
+        const stopPolling = () => {
+          if (timer !== undefined) {
+            clearInterval(timer)
+            timer = undefined
+          }
+        }
         const load = async () => {
           if (inFlight) return
           inFlight = true
           try {
             const next = await readHistory(sessionId, turn, controller.signal)
-            if (active) setHistory((previous) => (sameHistory(previous, next) ? previous : next))
+            if (!active) return
+            setSnapshot((previous) => (sameSnapshot(previous, next) ? previous : next))
+            if (action) {
+              const view = actionOutcomeFor(next, actionCallId)
+              if (view === null ? actionSettled : view.rowState !== 'reviewing') stopPolling()
+            }
           } catch (error) {
             if (!active || (error !== null && typeof error === 'object' && error.name === 'AbortError'))
               return
@@ -639,7 +932,7 @@ window.__ModuleLoader__.load({
           }
         }
         void load()
-        if (!closed) {
+        if (action || !closed) {
           timer = setInterval(() => {
             void load()
           }, POLL_MS)
@@ -649,19 +942,24 @@ window.__ModuleLoader__.load({
           if (timer !== undefined) clearInterval(timer)
           controller.abort()
         }
-      }, [sessionId, turn, closed])
+      }, [sessionId, turn, closed, action, actionCallId, actionSettled])
 
-      if (!Array.isArray(history) || history.length === 0) return null
-      if (hasNode && !inline) return null
       let view = null
-      if (inline) {
-        const reviewIndex = reviewIndexAt(history, slot)
-        view = reviewIndex < 0 ? null : outcomeFor(history, reviewIndex)
+      if (action) {
+        view = actionOutcomeFor(snapshot, actionCallId)
       } else {
-        view = tailView(history)
+        const history = snapshot.history
+        if (!Array.isArray(history) || history.length === 0) return null
+        if (hasNode && !inline) return null
+        if (inline) {
+          const reviewIndex = reviewIndexAt(history, slot)
+          view = reviewIndex < 0 ? null : outcomeFor(history, reviewIndex)
+        } else {
+          view = tailView(history)
+        }
       }
       if (view === null) return null
-      if (closed && view.rowState === 'reviewing') return null
+      if (!action && closed && view.rowState === 'reviewing') return null
       const text = statusText(view.status, t)
       if (text === null) return null
       const activities = view.activities
@@ -727,7 +1025,11 @@ window.__ModuleLoader__.load({
         {
           'data-fortisloop-status': view.rowState,
           'data-fortisloop-turn': turn,
-          ...(inline ? { 'data-fortisloop-slot': slot } : {}),
+          ...(action
+            ? { 'data-fortisloop-action': actionCallId }
+            : inline
+              ? { 'data-fortisloop-slot': slot }
+              : {}),
           style: ROWS_STYLE,
         },
         h('style', { key: 'style' }, ACTIVITY_CSS),
@@ -743,7 +1045,7 @@ window.__ModuleLoader__.load({
           ctx.uiConversation.events.register(definition)
         }
         ctx.slots.inject('conversation.chat.node', () => {
-          const disposers = REVIEW_SLOT_KINDS.map((kind) =>
+          const disposers = FORTISLOOP_STATUS_KINDS.map((kind) =>
             ctx.slots.register(
               {
                 name: 'conversation.chat.node',

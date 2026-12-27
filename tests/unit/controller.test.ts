@@ -178,13 +178,14 @@ describe('FortisLoopController verification protocol', () => {
       ])
       expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', expected])
       expect(h.logs[1]).not.toHaveProperty('detail')
-      // Same stop and a later boundary are both no-ops for a terminal task.
+      // BLOCKED is terminal for passive stops. A PASS without a reliable
+      // fingerprint cannot be cached and must be reverified at a new stop.
       await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), outcome, { boundarySeq: 600 }))
-      expect(h.verifyCalls).toHaveLength(1)
+      expect(h.verifyCalls).toHaveLength(_label === 'PASS' ? 2 : 1)
     },
   )
 
-  it('puts an ERROR verdict in the plugin-side error state with no injection or retry', async () => {
+  it('puts an ERROR verdict in the plugin-side error state, never injects, and allows a later passive retry', async () => {
     const h = makeHarness()
     const outcome: VerifyResult = { kind: 'error', code: 'invalid-verdict' }
     await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), outcome))
@@ -196,7 +197,8 @@ describe('FortisLoopController verification protocol', () => {
     expect(status?.detail).not.toContain('Summary')
     expect(h.logs.at(-1)).toMatchObject({ state: 'error', code: 'invalid-verdict' })
     await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), PASS, { boundarySeq: 600 }))
-    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')).toMatchObject({ state: 'passed' })
     expect(h.steers).toEqual([])
   })
 
