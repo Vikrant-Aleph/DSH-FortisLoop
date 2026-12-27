@@ -42,3 +42,7 @@
 - 提示段依赖 Host 可选的 `systemPrompt` 服务；缺少该服务时插件仍可运行，但不会注入此段。本次只在仓库依赖与宿主测试环境（`@deepseek-ai/dsh-*` 0.3.0-rc.5）实证，未在声明支持范围内的其他 DSH 版本或真实 GUI 中实机验证。
 - 宿主测试以提示标记与关键短语断言规则文本，未做整段逐字快照；提示词中“验收不可用或未定论时暂停、沉默不视为通过”是规则 1 等待验收结果的保守补充，不引入系统级行为。既有 lint 尚有 40 个非阻塞 warning + 1 info（含 host 测试 7 个不在新增行的既有非空断言警告），本次未处理。
 - 验证后只清理本次生成的 `coverage/` 内除 `coverage-summary.json` 外全部内容与 `tests/.tmp`；`.tmp/` 内 15 个既有 `IMPLEMENTATION-*.md` 保留。未安装依赖、未访问网络、未执行 Git 写操作、未 push/tag/release、未改版本；`git status` 仍只为上述 9 个已修改追踪文件与未追踪的任务目录。提示词为软约束，不保证模型执行。
+
+## 交付去向（发布后追加）
+
+- T-0006 的操作送审提示已随 `v0.1.0-beta.6` 交付并发布（发布提交 `b47d577801718f2dfe7598e792d89da5814a5741`，附注标签 `v0.1.0-beta.6`，GitHub Release [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)）。该版本同时包含多 Agent 协作被动验收门控；最终验证、独立预发布审查 PASS、发布证据与残余限制见 [T-0007 实施报告](../T-0007-release-0.1.0-beta.6/IMPLEMENTATION-007.md)。本段仅追加交付去向，不改写上方 2026-12-27 的当时核验事实。

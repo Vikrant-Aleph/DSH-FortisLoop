@@ -8,4 +8,4 @@
 | T-0004 | [修正排障文档与依赖体积并发布 0.1.0-beta.4](T-0004-release-0.1.0-beta.4/TASK.md) |
 | T-0005 | [修正版本归因文档并发布 0.1.0-beta.5](T-0005-release-0.1.0-beta.5/TASK.md) |
 | T-0006 | [不可逆操作前送审与操作后修改先确认](T-0006-action-review/TASK.md) |
-| T-0007 | [发布准备 0.1.0-beta.6](T-0007-release-0.1.0-beta.6/TASK.md) |
+| T-0007 | [多 Agent 被动验收门控与发布 0.1.0-beta.6](T-0007-release-0.1.0-beta.6/TASK.md) |
