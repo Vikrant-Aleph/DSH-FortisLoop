@@ -381,7 +381,11 @@ async function waitUntil(check: () => boolean, attempts = 400): Promise<void> {
   throw new Error('condition not reached')
 }
 
-function setupEnabled(events: readonly EventLike[] = verifyEvents('review-1'), cwd?: string) {
+function setupEnabled(
+  events: readonly EventLike[] = verifyEvents('review-1'),
+  cwd?: string,
+  options: { config?: Record<string, unknown>; llm?: unknown } = {},
+) {
   const host = new FakeHost()
   const tools = makeTools()
   const systemPrompt = makeSystemPrompt(host)
@@ -399,7 +403,9 @@ function setupEnabled(events: readonly EventLike[] = verifyEvents('review-1'), c
   host.services.set('connection', connection.service)
   host.services.set('agents', agents.service)
   host.services.set('subagents', subagents.service)
-  apply(host.ctx as never)
+  if (options.llm !== undefined) host.services.set('llm', options.llm)
+  if (options.config === undefined) apply(host.ctx as never)
+  else apply(host.ctx as never, options.config as never)
   const tool = tools.registered[0] as ToolDefinition
   return { host, tools, systemPrompt, connection, main, agents, rootFor, gate, subagents, tool }
 }
@@ -1039,6 +1045,208 @@ describe('verify_task execute contract', () => {
     await expect(ptcExecution).rejects.toThrow(/cancelled or invalidated/)
     expect(ptcHarness.host.infoLines().join('\n')).not.toContain('state=passed')
     await ptcHarness.host.unload()
+  })
+})
+
+describe('acceptance verifier settings', () => {
+  const rootSelection = { provider: 'parent-provider', model: 'parent-model', reasoningEffort: 'high' }
+
+  function liveConfig(initialModel?: { provider: string; model: string }) {
+    const state: { model?: { provider: string; model: string }; effort?: string } = {
+      ...(initialModel === undefined ? {} : { model: initialModel }),
+    }
+    return {
+      state,
+      config: {
+        acceptanceModel: { get: () => state.model },
+        acceptanceReasoningEffort: { get: () => state.effort },
+      },
+    }
+  }
+
+  function makeLlm(
+    onsupported?: (config: { provider: string; model: string; reasoningEffort?: string }) => unknown,
+  ) {
+    const calls: { provider: string; model: string; reasoningEffort?: string }[] = []
+    return {
+      calls,
+      service: {
+        resolveCallConfig: async (config: { provider: string; model: string; reasoningEffort?: string }) => {
+          calls.push({ ...config })
+          return onsupported === undefined ? config : onsupported(config)
+        },
+      },
+    }
+  }
+
+  function verifyEventsWithFile(): readonly EventLike[] {
+    return new Events(1)
+      .turnStart(1)
+      .user('Fix the file.')
+      .assistant(1, 1, 'Working.', {
+        toolCalls: [
+          {
+            id: 'call-write',
+            name: 'write',
+            arguments: JSON.stringify({ file_path: 'a.txt' }),
+          },
+        ],
+      })
+      .toolCall(1, 1, 'call-write', 'write', JSON.stringify({ file_path: 'a.txt' }))
+      .assistant(1, 2, 'Verify.', {
+        toolCalls: [{ id: 'review-1', name: VERIFY_TASK_TOOL_NAME, arguments: '{}' }],
+      })
+      .toolCall(1, 2, 'review-1', VERIFY_TASK_TOOL_NAME, '{}')
+      .build()
+  }
+
+  function appendVerificationControl(main: { session: { events: EventLike[] } }, text: string): void {
+    const lastSeq = main.session.events[main.session.events.length - 1]?.seq ?? 0
+    main.session.events.push(
+      {
+        type: 'tool/result',
+        seq: lastSeq + 1,
+        data: {
+          turn: 1,
+          step: 2,
+          message: {
+            toolCallId: 'review-1',
+            content: [{ type: 'text', text: JSON.stringify(PASS) }],
+            isError: false,
+          },
+        },
+      },
+      {
+        type: 'assistant/message',
+        seq: lastSeq + 2,
+        data: { turn: 1, step: 3, message: { content: [{ type: 'text', text }] } },
+      },
+    )
+  }
+
+  it('passes both explicit overrides to the verifier from both entry points without changing the parent', async () => {
+    const live = liveConfig({ provider: 'target-provider', model: 'target-model' })
+    live.state.effort = 'off'
+    const enabled = setupEnabled(undefined, undefined, { config: live.config })
+    enabled.main.agent['model'] = { current: () => rootSelection }
+    const parentBefore = enabled.main.agent['model']
+
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    expect(enabled.subagents.state.activations[0]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'off',
+    })
+    expect(enabled.main.agent['model']).toBe(parentBefore)
+    expect(enabled.main.agent['model']).toMatchObject({ current: expect.any(Function) })
+
+    appendVerificationControl(enabled.main, 'Finished.')
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(enabled.subagents.state.activations).toHaveLength(2)
+    expect(enabled.subagents.state.activations[1]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'off',
+    })
+    await enabled.host.unload()
+  })
+
+  it('omits agentOptions entirely when neither setting is configured', async () => {
+    const enabled = setupEnabled()
+    enabled.main.agent['model'] = { current: () => rootSelection }
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    const spec = enabled.subagents.state.activations[0] ?? {}
+    expect(spec).not.toHaveProperty('agentOptions')
+    await enabled.host.unload()
+  })
+
+  it('keeps the selected provider/model while inheriting the parent explicit effort for an unset effort', async () => {
+    const live = liveConfig({ provider: 'target-provider', model: 'target-model' })
+    const llm = makeLlm()
+    const enabled = setupEnabled(undefined, undefined, { config: live.config, llm: llm.service })
+    enabled.main.agent['model'] = { current: () => rootSelection }
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(llm.calls).toEqual([
+      { provider: 'target-provider', model: 'target-model', reasoningEffort: 'high' },
+    ])
+    expect(enabled.subagents.state.activations[0]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'high',
+    })
+    await enabled.host.unload()
+  })
+
+  it('falls back only to the selected model native default when it rejects inherited effort', async () => {
+    const live = liveConfig({ provider: 'target-provider', model: 'target-model' })
+    const llm = makeLlm((config) => {
+      if (config.reasoningEffort === 'high') {
+        throw Object.assign(new Error('unsupported'), { code: 'UNSUPPORTED_REASONING_EFFORT' })
+      }
+      return { ...config, reasoningEffort: 'low' }
+    })
+    const enabled = setupEnabled(undefined, undefined, { config: live.config, llm: llm.service })
+    enabled.main.agent['model'] = { current: () => rootSelection }
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(llm.calls).toEqual([
+      { provider: 'target-provider', model: 'target-model', reasoningEffort: 'high' },
+    ])
+    const agentOptions = enabled.subagents.state.activations[0]?.['agentOptions'] as Record<string, unknown>
+    expect(agentOptions).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: undefined,
+    })
+    expect(Object.hasOwn(agentOptions, 'reasoningEffort')).toBe(true)
+    await enabled.host.unload()
+  })
+
+  it('does not reuse a cached PASS after a live verifier change, without resetting budget or status', async () => {
+    const root = await makeTempRoot()
+    await writeFile(path.join(root, 'a.txt'), 'before', 'utf8')
+    const live = liveConfig()
+    const llm = makeLlm()
+    const enabled = setupEnabled(verifyEventsWithFile(), root, { config: live.config, llm: llm.service })
+    enabled.main.agent['model'] = { current: () => rootSelection }
+
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    appendVerificationControl(enabled.main, 'First control window.')
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    // The reliable, unchanged evidence still reuses the cached PASS.
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+
+    live.state.model = { provider: 'target-provider', model: 'target-model' }
+    appendVerificationControl(enabled.main, 'Second control window.')
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(enabled.subagents.state.activations).toHaveLength(2)
+    expect(enabled.subagents.state.activations[1]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'high',
+    })
+    const metricLines = enabled.host
+      .infoLines()
+      .filter((line) => line.startsWith('FortisLoop review metrics'))
+    expect(metricLines).toHaveLength(2)
+    expect(metricLines[1]).toContain('attempt=2')
+    const statusLines = enabled.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))
+    expect(statusLines).toHaveLength(4)
+    expect(statusLines.filter((line) => line.includes('state=passed'))).toHaveLength(2)
+    await enabled.host.unload()
   })
 })
 

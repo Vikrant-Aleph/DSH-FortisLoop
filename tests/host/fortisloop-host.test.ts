@@ -14,6 +14,8 @@ import {
   LlmAdapter,
   createUserMessage,
   type GenerateOptions,
+  type LlmResolvedModelInfo,
+  type ReasoningEffortId,
   type StreamChunk,
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
@@ -264,8 +266,32 @@ class ScriptedModelAdapter extends LlmAdapter {
     private readonly clarifyFirst = false,
     private readonly simulateReasoningBudget = false,
     private readonly childToolProbe = false,
+    private readonly reasoningModels: readonly string[] = [],
   ) {
     super()
+  }
+
+  override resolveModel(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<LlmResolvedModelInfo> {
+    if (this.reasoningModels.includes(model)) {
+      return Promise.resolve({
+        provider,
+        id: model,
+        name: model,
+        reasoning: {
+          efforts: [
+            { id: brandString<ReasoningEffortId>('off'), name: 'Off' },
+            { id: brandString<ReasoningEffortId>('low'), name: 'Low' },
+            { id: brandString<ReasoningEffortId>('high'), name: 'High' },
+          ],
+          defaultEffort: brandString<ReasoningEffortId>('low'),
+        },
+      })
+    }
+    return super.resolveModel(provider, model, signal)
   }
 
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -420,7 +446,13 @@ interface ScenarioOptions {
   clarifyFirst?: boolean
   simulateReasoningBudget?: boolean
   childToolProbe?: boolean
-  config?: { enabled?: boolean }
+  reasoningModels?: readonly string[]
+  rootReasoningEffort?: string
+  config?: {
+    enabled?: boolean
+    acceptanceModel?: { provider: string; model: string }
+    acceptanceReasoningEffort?: string
+  }
   withConnection?: boolean
 }
 
@@ -463,6 +495,7 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
       options.clarifyFirst === true,
       options.simulateReasoningBudget === true,
       options.childToolProbe === true,
+      options.reasoningModels ?? [],
     )
     ctx.llm.registerAdapter([PROVIDER], adapter)
     await ctx.plugin(subagentPlugin.default as never, undefined as never)
@@ -478,7 +511,13 @@ async function runScenario(options: ScenarioOptions): Promise<ScenarioResult> {
     const harness: AgentLoopTestHarness = await mountAgentLoopTestHarness(ctx)
     const agent = await harness.create(
       brandString<SessionId>(SESSION_ID),
-      { provider: PROVIDER, model: MODEL },
+      {
+        provider: PROVIDER,
+        model: MODEL,
+        ...(options.rootReasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: brandString<ReasoningEffortId>(options.rootReasoningEffort) }),
+      },
       { cwd: process.cwd() },
     )
     const sendUser = (text: string) => {
@@ -998,5 +1037,122 @@ describe('packed plugin in the real DSH Agent Loop', () => {
           activity.text?.includes('echo fortisloop-verification-tool-probe') === true,
       ),
     ).toBe(true)
+  })
+
+  it('passes an explicit acceptance provider/model and effort (including off) to the real verifier child only', async () => {
+    const REVIEW_MODEL = 'review-only-model'
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      rootReasoningEffort: 'high',
+      reasoningModels: [MODEL, REVIEW_MODEL],
+      config: {
+        acceptanceModel: { provider: PROVIDER, model: REVIEW_MODEL },
+        acceptanceReasoningEffort: 'off',
+      },
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.mainCalls).toHaveLength(1)
+    expect(result.mainCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: MODEL,
+      reasoningEffort: 'high',
+    })
+    expect(result.reviewCalls).toHaveLength(1)
+    expect(result.reviewCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: REVIEW_MODEL,
+      reasoningEffort: 'off',
+    })
+    expect(result.reviewCalls.every((call) => call.model === REVIEW_MODEL)).toBe(true)
+    expect(result.mainCalls.every((call) => call.model === MODEL)).toBe(true)
+    expect(result.statusLogLines).toEqual([
+      'FortisLoop turn=1 state=reviewing session=cart-session',
+      'FortisLoop turn=1 state=passed session=cart-session',
+    ])
+  })
+
+  it('keeps a selected model/provider while inheriting the parent effort that the target supports', async () => {
+    const REVIEW_MODEL = 'review-inherit-effort-model'
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      rootReasoningEffort: 'high',
+      reasoningModels: [MODEL, REVIEW_MODEL],
+      config: { acceptanceModel: { provider: PROVIDER, model: REVIEW_MODEL } },
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.reviewCalls).toHaveLength(1)
+    expect(result.reviewCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: REVIEW_MODEL,
+      reasoningEffort: 'high',
+    })
+    expect(result.mainCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: MODEL,
+      reasoningEffort: 'high',
+    })
+  })
+
+  it('uses the selected model native default when it does not support the inherited parent effort', async () => {
+    const PLAIN_MODEL = 'review-plain-model'
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      rootReasoningEffort: 'high',
+      reasoningModels: [MODEL],
+      config: { acceptanceModel: { provider: PROVIDER, model: PLAIN_MODEL } },
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.reviewCalls).toHaveLength(1)
+    expect(result.reviewCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: PLAIN_MODEL,
+    })
+    expect(result.reviewCalls[0]?.reasoningEffort).toBeUndefined()
+    expect(result.mainCalls[0]).toMatchObject({
+      provider: PROVIDER,
+      model: MODEL,
+      reasoningEffort: 'high',
+    })
+    expect(result.statusLogLines).toEqual([
+      'FortisLoop turn=1 state=reviewing session=cart-session',
+      'FortisLoop turn=1 state=passed session=cart-session',
+    ])
+  })
+
+  it('fails closed without a verifier request when an explicit effort is unsupported', async () => {
+    const PLAIN_MODEL = 'review-unsupported-explicit-model'
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      config: {
+        acceptanceModel: { provider: PROVIDER, model: PLAIN_MODEL },
+        acceptanceReasoningEffort: 'high',
+      },
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.mainCalls).toHaveLength(1)
+    expect(result.mainCalls[0]).toMatchObject({ provider: PROVIDER, model: MODEL })
+    expect(result.reviewCalls).toEqual([])
+    expect(result.statusLogLines).toEqual([
+      'FortisLoop turn=1 state=reviewing session=cart-session',
+      'FortisLoop turn=1 state=error code=request-failed session=cart-session',
+    ])
+  })
+
+  it('fails closed without falling back when the explicitly selected provider/model is unavailable', async () => {
+    const result = await runScenario({
+      userText: 'Explain why the cart total is wrong. Just analyze it.',
+      config: {
+        acceptanceModel: { provider: 'missing-acceptance-provider', model: 'missing-acceptance-model' },
+        acceptanceReasoningEffort: 'high',
+      },
+      steps: [{ kind: 'text', text: 'Shipping is added before the zero-quantity check.' }],
+    })
+    expect(result.mainCalls).toHaveLength(1)
+    expect(result.mainCalls[0]).toMatchObject({ provider: PROVIDER, model: MODEL })
+    expect(result.reviewCalls).toEqual([])
+    expect(result.statusLogLines).toEqual([
+      'FortisLoop turn=1 state=reviewing session=cart-session',
+      'FortisLoop turn=1 state=error code=request-failed session=cart-session',
+    ])
   })
 })

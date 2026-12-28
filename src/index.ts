@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
@@ -22,7 +22,12 @@ import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 
 import { createActivityCollector } from './core/activity.js'
-import { type ResolvedConfig, resolveConfig } from './core/config.js'
+import {
+  type AcceptanceModelOverride,
+  parseVerifierSettings,
+  type ResolvedConfig,
+  resolveConfig,
+} from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
 import { isAnswerTask, isMainAgentHeader, isSubagentMessageSourceKind } from './core/evidence.js'
 import { selectVerificationTaskEvents } from './core/evidence-unified.js'
@@ -54,6 +59,13 @@ import type {
 } from './core/types.js'
 import { redactSecrets } from './core/redact.js'
 import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
+import {
+  prepareVerifierSelection,
+  type ResolveVerifierCallConfig,
+  type VerifierCallConfig,
+  type VerifierRoute,
+  type VerifierSelectionPlan,
+} from './core/verifier-selection.js'
 
 /** Loader row name and diagnostics label. */
 export const name = 'fortisloop'
@@ -82,14 +94,31 @@ const TASK_WORKSPACE_FINGERPRINT_DOMAIN = 'fortisloop-task-workspace-v1'
 export interface Config {
   /** Defaults to true. False skips verification and feedback. */
   enabled?: boolean
+  /** Optional independent-verification route; absence follows the current Session. */
+  acceptanceModel?: Volatile<AcceptanceModelOverride | undefined>
+  /** Optional explicit effort (including `off`); absence follows the current Session. */
+  acceptanceReasoningEffort?: Volatile<string | undefined>
 }
 
+const acceptanceModelSchema = Schema.object({
+  provider: Schema.string().min(1).required(),
+  model: Schema.string().min(1).required(),
+})
+
 /** Cordis schema: validates the row and fills defaults before `apply` runs. */
-export const Config: Schema<Config> = Schema.object({
+export const Config = Schema.object({
   enabled: Schema.boolean()
     .default(true)
     .description('Enable independent completion checks. Defaults to true.'),
-})
+  acceptanceModel: (acceptanceModelSchema as Schema<AcceptanceModelOverride | undefined>)
+    .default(undefined)
+    .volatile()
+    .description('Independent verifier provider/model. Omit to follow the current Session.'),
+  acceptanceReasoningEffort: Schema.string()
+    .min(1)
+    .volatile()
+    .description('Independent verifier reasoning effort, including off. Omit to follow the current Session.'),
+}) as unknown as Schema<Config>
 
 type UnknownRecord = Record<string, unknown>
 
@@ -319,11 +348,77 @@ function userMessageText(message: unknown): string {
     .join('\n')
 }
 
-function currentRoute(agent: Agent): { provider: string; model: string } | undefined {
-  const header = agent.session.requestHeader()
-  const route = header?.config ?? agent.model.current()
-  if (route === undefined || route.provider.length === 0 || route.model.length === 0) return undefined
-  return { provider: route.provider, model: route.model }
+interface LlmServiceLike {
+  resolveCallConfig?: (config: VerifierCallConfig, signal?: AbortSignal) => Promise<VerifierCallConfig>
+}
+
+interface VolatileReader<T> {
+  get(): T | undefined
+}
+
+function liveReader<T>(value: unknown): VolatileReader<T> {
+  if (
+    value !== undefined &&
+    value !== null &&
+    typeof value === 'object' &&
+    typeof (value as { get?: unknown }).get === 'function'
+  ) {
+    return value as VolatileReader<T>
+  }
+  return { get: () => value as T | undefined }
+}
+
+/** The parent Session's current complete selection; pending choices win over the last request. */
+function currentParentRoute(agent: Agent): VerifierRoute | undefined {
+  try {
+    const current = agent.model.current()
+    if (current !== undefined && current.provider.length > 0 && current.model.length > 0) {
+      return {
+        provider: current.provider,
+        model: current.model,
+        ...(current.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: String(current.reasoningEffort) }),
+      }
+    }
+  } catch {
+    // Fall through to the request header for older/custom Agent facades.
+  }
+  try {
+    const headerRoute = agent.session.requestHeader()?.config
+    if (headerRoute !== undefined && headerRoute.provider.length > 0 && headerRoute.model.length > 0) {
+      return {
+        provider: headerRoute.provider,
+        model: headerRoute.model,
+        ...(headerRoute.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: String(headerRoute.reasoningEffort) }),
+      }
+    }
+  } catch {
+    // An unreadable selection will make the Host fail closed at spawn preflight.
+  }
+  return undefined
+}
+
+/** Effective effort from the parent's matching request header (includes adapter defaults). */
+function observedParentEffort(agent: Agent, route: VerifierRoute | undefined): string | undefined {
+  if (route === undefined) return undefined
+  try {
+    const headerRoute = agent.session.requestHeader()?.config
+    if (
+      headerRoute !== undefined &&
+      headerRoute.provider === route.provider &&
+      headerRoute.model === route.model &&
+      typeof headerRoute.reasoningEffort === 'string' &&
+      headerRoute.reasoningEffort.length > 0
+    ) {
+      return headerRoute.reasoningEffort
+    }
+  } catch {
+    // Header observation is advisory; the explicit/current selection still applies.
+  }
+  return undefined
 }
 
 /**
@@ -1026,6 +1121,7 @@ async function verifyWithHost(
   report: ActivityReporter,
   onMetrics: (metrics: ReviewMetrics) => void,
   reservedChildId: string,
+  verifierPlan: VerifierSelectionPlan,
   isolation?: VerifierIsolation,
 ): Promise<VerifyResult> {
   if (signal.aborted) return { kind: 'cancelled' }
@@ -1038,6 +1134,9 @@ async function verifyWithHost(
   ) {
     return { kind: 'error', code: 'request-failed' }
   }
+  // An invalid explicit route/effort must fail this verification without
+  // spawning a verifier on a different model.
+  if (!verifierPlan.ok) return { kind: 'error', code: 'request-failed' }
   // The id is reserved by the caller before startActivation; tracking it now
   // lets the dedicated helper isolate the child's very first assembled prompt.
   let isolationTracked = false
@@ -1047,7 +1146,10 @@ async function verifyWithHost(
   }
 
   const startedAt = Date.now()
-  const route = currentRoute(agent)
+  const route =
+    verifierPlan.route === undefined
+      ? undefined
+      : { provider: verifierPlan.route.provider, model: verifierPlan.route.model }
   const usages: ChildUsageRecord[] = []
   let requestCount = 0
   const internal = new AbortController()
@@ -1084,6 +1186,7 @@ async function verifyWithHost(
         // The verifier system prompt is injected only in the reserved child's
         // scope by the isolation helper; this message is untrusted input data.
         prompt: [{ type: 'text', text: buildVerifierUserMessage(snapshot) }],
+        ...(verifierPlan.agentOptions === undefined ? {} : { agentOptions: verifierPlan.agentOptions }),
       })
       .then(
         (value) => ({ kind: 'activation' as const, value }),
@@ -1496,6 +1599,8 @@ function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean): voi
  */
 export function apply(ctx: Context, config?: Config): void {
   const resolved: ResolvedConfig = resolveConfig(config)
+  const acceptanceModel = liveReader<AcceptanceModelOverride>(config?.acceptanceModel)
+  const acceptanceReasoningEffort = liveReader<string>(config?.acceptanceReasoningEffort)
   const logger = ctx.logger('fortisloop')
   const controller = new FortisLoopController({
     config: resolved,
@@ -1569,6 +1674,52 @@ export function apply(ctx: Context, config?: Config): void {
     }
   }
 
+  /**
+   * Read both live settings and resolve one attempt's independent verifier
+   * route. Invalid selections become a non-spawning ERROR plan; they never
+   * fall back to the parent or another provider/model.
+   */
+  const prepareVerifier = async (agent: Agent, signal: AbortSignal): Promise<VerifierSelectionPlan> => {
+    const parsed = parseVerifierSettings({
+      acceptanceModel: acceptanceModel.get(),
+      acceptanceReasoningEffort: acceptanceReasoningEffort.get(),
+    })
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        error: parsed.error,
+        verifierKey: JSON.stringify({ v: 1, invalidSettings: true }),
+      }
+    }
+    const parent = currentParentRoute(agent)
+    const observed = observedParentEffort(agent, parent)
+    const llm = optionalService<LlmServiceLike>(ctx, 'llm')
+    const method = llm?.resolveCallConfig
+    const resolveCallConfig: ResolveVerifierCallConfig | undefined =
+      typeof method === 'function'
+        ? (callConfig, attemptSignal) => method.call(llm, callConfig, attemptSignal)
+        : undefined
+    try {
+      return await prepareVerifierSelection({
+        settings: parsed.settings,
+        ...(parent === undefined ? {} : { parent }),
+        ...(observed === undefined ? {} : { parentObservedEffort: observed }),
+        ...(resolveCallConfig === undefined ? {} : { resolveCallConfig }),
+        signal,
+      })
+    } catch {
+      return {
+        ok: false,
+        error: 'verification selection could not be prepared',
+        verifierKey: JSON.stringify({
+          v: 1,
+          selectionPreparationFailed: true,
+          configured: parsed.settings,
+        }),
+      }
+    }
+  }
+
   /** Shared passive/active review hooks: one attempt counter and one reserved verifier child. */
   const makeReviewHooks = (review: {
     readonly agent: Agent
@@ -1580,6 +1731,7 @@ export function apply(ctx: Context, config?: Config): void {
     readonly projectRoot: string | undefined
     readonly workspace: WorkspaceState
     readonly verifierState: { childId: string | undefined }
+    readonly verifierPlan: VerifierSelectionPlan
   }) => {
     const verify = (
       snapshot: EvidenceSnapshot,
@@ -1612,6 +1764,7 @@ export function apply(ctx: Context, config?: Config): void {
           }
         },
         reservedChildId,
+        review.verifierPlan,
         verifierIsolation,
       )
     }
@@ -1849,6 +2002,13 @@ export function apply(ctx: Context, config?: Config): void {
         )
       }
 
+      const verifierPlan = await prepareVerifier(agent, exec.signal)
+      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted || seqAt() !== boundarySeq) {
+        throw new Error(
+          'verify_task was cancelled or the task evidence changed while resolving verification settings; call verify_task again. No verification verdict was issued; this is NOT a PASS.',
+        )
+      }
+
       const verifierState: { childId: string | undefined } = { childId: undefined }
       const hooks = makeReviewHooks({
         agent,
@@ -1860,6 +2020,7 @@ export function apply(ctx: Context, config?: Config): void {
         projectRoot,
         workspace,
         verifierState,
+        verifierPlan,
       })
       const outcomes = finalOutcomes.get(agent)
       const readArtifact = makeArtifactReader(agent)
@@ -1876,6 +2037,7 @@ export function apply(ctx: Context, config?: Config): void {
         ...(projectRoot === undefined ? {} : { projectRoot }),
         ...(outcomes === undefined ? {} : { outcomes }),
         ...(readArtifact === undefined ? {} : { readArtifact }),
+        verifierKey: verifierPlan.verifierKey,
         verify: hooks.verify,
         isCurrent: hooks.isCurrent,
       })
@@ -2013,6 +2175,10 @@ export function apply(ctx: Context, config?: Config): void {
           if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || seqNow() !== boundarySeq) {
             return
           }
+          const verifierPlan = await prepareVerifier(agent, payload.signal)
+          if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || seqNow() !== boundarySeq) {
+            return
+          }
           const verifierState: { childId: string | undefined } = { childId: undefined }
           const hooks = makeReviewHooks({
             agent,
@@ -2024,6 +2190,7 @@ export function apply(ctx: Context, config?: Config): void {
             projectRoot,
             workspace,
             verifierState,
+            verifierPlan,
           })
           try {
             await controller.handleTurnStopping({
@@ -2038,6 +2205,7 @@ export function apply(ctx: Context, config?: Config): void {
               ...(projectRoot === undefined ? {} : { projectRoot }),
               ...(outcomes === undefined ? {} : { outcomes }),
               ...(readArtifact === undefined ? {} : { readArtifact }),
+              verifierKey: verifierPlan.verifierKey,
               verify: hooks.verify,
               steer: (text) => {
                 if (!accepting || lifecycle.signal.aborted) {

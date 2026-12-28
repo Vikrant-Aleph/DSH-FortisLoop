@@ -13,7 +13,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from './render-diagrams.mjs'
-import { validateSvg } from './verify-pack.mjs'
+import { validateSvg, validateWebp } from './verify-pack.mjs'
 
 const CURRENT_GUIDES = [
   ['README.en.md', 'README.md'],
@@ -150,7 +150,7 @@ export const STALE_ACTIVITY_PATTERNS = [
 
 /**
  * Retired pre-release, unreleased-build, and npm-distribution wording. The
- * current guides document the formal v0.1.0 release and its assets;
+ * current guides document the current stable release and its assets;
  * historical prereleases are still described by name, but must not be
  * presented as the current build. The package is published to npm, so claims
  * that it is absent from npm or distributed only through GitHub Releases are
@@ -247,6 +247,33 @@ export const STALE_VERIFY_TASK_PATTERNS = [
   /未发布（Unreleased）/,
 ]
 
+/**
+ * Retired "only enabled" and "always current-session model" claims. Current
+ * guides document the two optional acceptance overrides and inheritance only
+ * when a field is unset. Historical changelogs are not scanned.
+ */
+export const STALE_SETTINGS_PATTERNS = [
+  /唯一的配置项/,
+  /唯一的设置是/,
+  /\bthe only setting is\b/i,
+  /目前只有\s*`?enabled`?/i,
+  /\bcurrently only\s+`?enabled`?/i,
+  /无需填写模型(?:或密钥)?/,
+  /\bYou do not need to provide a model(?: or API key)?/i,
+  /只接受布尔值/,
+  /\bOnly a boolean is accepted\b/i,
+  /每次验收[^\n]{0,40}都使用当前会话的提供方和模型/,
+  /\bEach review \(stop-time or `verify_task`\) uses the current session's provider and model\b/i,
+  /请求使用当前会话的提供方和模型/,
+  /\bRequests use the current session's provider and model\b/i,
+  /使用继承自当前会话的提供方和模型/,
+  /\busing the provider and model route inherited from the current session\b/i,
+  /不能指定候选、范围、模型或提示词/,
+  /\bcannot choose a candidate, scope, model, or prompt\b/i,
+  /不能指定模型、范围、候选/,
+  /\bcannot choose a model, scope, or candidate\b/i,
+]
+
 export const EN_INTRO =
   'Before the main Agent finishes a turn, FortisLoop independently checks your request against the available evidence. If you asked for regression tests and the Agent changed code after running them, the earlier results no longer count.'
 export const ZH_INTRO =
@@ -263,13 +290,13 @@ export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-fortisloop'
 export const README_BLOB_BASE_URL = `${OFFICIAL_REPOSITORY_URL}/blob/main/`
 export const README_RAW_BASE_URL = 'https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/'
 export const README_LOGO_URL = `${README_RAW_BASE_URL}assets/fortisloop.svg`
-const CURRENT_VERSION = '0.1.0'
+const CURRENT_VERSION = '0.1.1'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
 const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_VERSION = '0.1.0-beta.6'
+const PREVIOUS_VERSION = '0.1.0'
 const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
 const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
 
@@ -733,6 +760,26 @@ export function validateStaleVerifyTaskWording(root, files = STALE_STATUS_FILES)
   return issues
 }
 
+/** Return superseded "only enabled" or unconditional current-session model claims. */
+export function findStaleSettingsPhrases(text) {
+  const normalized = String(text).replace(/\r\n?/g, '\n')
+  return STALE_SETTINGS_PATTERNS.filter((pattern) => pattern.test(normalized)).map((pattern) =>
+    String(pattern),
+  )
+}
+
+export function validateStaleSettingsWording(root, files = STALE_STATUS_FILES) {
+  const issues = []
+  for (const file of files) {
+    if (!exists(root, file)) continue
+    const hits = findStaleSettingsPhrases(readText(root, file))
+    if (hits.length > 0) {
+      issue(issues, `${file} still contains superseded verification-settings wording: ${hits.join(', ')}`)
+    }
+  }
+  return issues
+}
+
 /** Return every Han character (U+3400–U+9FFF) in a text. */
 export function findHanCharacters(text) {
   return String(text).match(/[\u3400-\u9fff]/g) ?? []
@@ -904,7 +951,7 @@ const README_FACT_TOKENS = [
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
   'dsh-fortisloop',
-  'dsh-fortisloop@0.1.0',
+  `dsh-fortisloop@${CURRENT_VERSION}`,
   'v0.1.0-beta.6',
   'v0.1.0-beta.1',
   DSH_RANGE,
@@ -927,6 +974,9 @@ const README_FACT_TOKENS = [
   '`enabled`',
   '`true`',
   '`timeoutMs`',
+  '`acceptanceModel`',
+  '`acceptanceReasoningEffort`',
+  '`off`',
   'assets/fortisloop.svg',
   'docs/DETAIL',
   'docs/usage',
@@ -987,6 +1037,13 @@ const README_LANGUAGE_FACTS = {
     '添加插件',
     '立即启用',
     'npm 镜像',
+    '设置 → FortisLoop',
+    '跟随当前会话',
+    '验收模型',
+    '推理强度',
+    '按次',
+    '验收模型与推理强度',
+    '设置页',
   ],
   'README.en.md': [
     'no-argument `verify_task` tool',
@@ -1026,6 +1083,12 @@ const README_LANGUAGE_FACTS = {
     'Add plugin',
     'Enable now',
     'npm mirror',
+    'Settings → FortisLoop',
+    'follows the current session',
+    'acceptance model',
+    'reasoning effort',
+    'per call',
+    'settings page',
   ],
 }
 
@@ -1440,6 +1503,23 @@ const CONTRIBUTING_COMMON = [
   'Status:',
   'Attempt: n/8',
   '12,000',
+  'acceptanceModel',
+  'acceptanceReasoningEffort',
+  '.volatile()',
+  'tests/unit/acceptance-settings.test.ts',
+  'tests/unit/client-settings.test.ts',
+  'settings.section',
+  'configForms',
+  'modelDirectories',
+  'settings.mutate',
+  'whileServed',
+  'verifier-selection.ts',
+  'verifierKey',
+  'verifier-changed',
+  'prepareVerifierSelection',
+  'agentOptions',
+  'reasoningEffort: undefined',
+  "ctx.configForms.get('fortisloop')",
 ]
 
 const CONTRIBUTING_LANGUAGE = {
@@ -1455,6 +1535,7 @@ const CONTRIBUTING_LANGUAGE = {
     '同范围合流',
     '共享验收服务与预算',
     'goal/schedule/timeline 只读查询入口',
+    '验收模型/推理强度与设置页',
   ],
   'CONTRIBUTING.en.md': [
     'current host suite has 4 files',
@@ -1468,6 +1549,7 @@ const CONTRIBUTING_LANGUAGE = {
     'same-scope coalescing',
     'shared verification service and budget',
     'goal/schedule/timeline read-only query entry points',
+    'acceptance model/reasoning-effort and the settings page',
   ],
 }
 
@@ -1479,7 +1561,7 @@ const USAGE_COMMON = [
   OFFICIAL_REPOSITORY_URL,
   NPM_PACKAGE_URL,
   'dsh-fortisloop',
-  'dsh-fortisloop@0.1.0',
+  `dsh-fortisloop@${CURRENT_VERSION}`,
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
   '2026-12-28',
@@ -1505,6 +1587,9 @@ const USAGE_COMMON = [
   'npm registry',
   'enabled',
   'timeoutMs',
+  '`acceptanceModel`',
+  '`acceptanceReasoningEffort`',
+  '`off`',
   'reviewing',
   'passed',
   'incomplete',
@@ -1599,6 +1684,12 @@ const USAGE_LANGUAGE = {
     '添加插件',
     '立即启用',
     'npm 镜像',
+    '验收模型',
+    '推理强度',
+    '设置 → FortisLoop',
+    '跟随当前会话',
+    '全部清除',
+    '按次',
   ],
   'docs/usage.en.md': [
     'GitHub prerelease',
@@ -1637,6 +1728,13 @@ const USAGE_LANGUAGE = {
     'Add plugin',
     'Enable now',
     'npm mirror',
+    'Acceptance model',
+    'Reasoning effort',
+    'Settings → FortisLoop',
+    'Follow current session',
+    'Clear both',
+    'Saved but currently unavailable',
+    'per call',
   ],
 }
 
@@ -1889,6 +1987,26 @@ const ARCHITECTURE_COMMON = [
   'python -m pytest',
   'gh api',
   'goal/schedule/timeline',
+  'acceptanceModel',
+  'acceptanceReasoningEffort',
+  '.volatile()',
+  'parseVerifierSettings',
+  'resolveConfig',
+  'verifier-selection.ts',
+  'prepareVerifierSelection',
+  'prepareVerifier',
+  'agentOptions',
+  'reasoningEffort',
+  'reasoningEffort: undefined',
+  'verifierKey',
+  'verifier-changed',
+  'configForms',
+  'settings.section',
+  'settings.mutate',
+  'whileServed',
+  'acceptance-settings',
+  "ctx.configForms.get('fortisloop')",
+  'DSH ConfigEditor',
 ]
 
 const ARCHITECTURE_LANGUAGE = {
@@ -1907,6 +2025,9 @@ const ARCHITECTURE_LANGUAGE = {
     '截断本身不自动导致失败',
     '不主动读取项目指导',
     '绝不发布 `PASS`',
+    '验收模型与推理强度设置',
+    '显式设置的强度不再有继承回退',
+    '不换用会话模型',
   ],
   'docs/architecture.en.md': [
     'does not claim perfect semantic rewriting',
@@ -1923,6 +2044,9 @@ const ARCHITECTURE_LANGUAGE = {
     'Truncation does not itself fail a review',
     'does not proactively read project guidance',
     'never publishing `PASS`',
+    'Acceptance model and reasoning effort settings',
+    'An explicitly set effort has no inheritance fallback',
+    'does not switch to the session model',
   ],
 }
 
@@ -1955,6 +2079,9 @@ const DETAIL_COMMON = [
   '.cursorrules',
   'read/search/shell',
   'run_code',
+  'acceptanceModel',
+  'acceptanceReasoningEffort',
+  '`off`',
 ]
 
 const DETAIL_LANGUAGE = {
@@ -1973,6 +2100,9 @@ const DETAIL_LANGUAGE = {
     '按需 skill',
     '未知第三方工具',
     'goal/schedule/timeline 只读查询入口',
+    '设置 → FortisLoop',
+    '验收模型',
+    '推理强度',
   ],
   'docs/DETAIL.en.md': [
     'not a file, read-only, or project sandbox',
@@ -1988,6 +2118,9 @@ const DETAIL_LANGUAGE = {
     'on-demand skills',
     'unknown third-party tools',
     'goal/schedule/timeline read-only query entry points',
+    'Settings → FortisLoop',
+    'acceptance model',
+    'reasoning effort',
   ],
 }
 
@@ -2060,15 +2193,13 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   return issues
 }
 
-/** SVG, locale metadata, and package manifest checks tied to the delivered brand/docs. */
+/** SVG brand asset, WebP icon, locale metadata, and manifest checks for the delivered package. */
 export function validateMetadataAndAssets(root) {
   const issues = []
-  const svgTexts = []
-  for (const svg of ['assets/fortisloop.svg', 'icon.svg']) {
-    if (!exists(root, svg)) {
-      issue(issues, `${svg} is missing`)
-      continue
-    }
+  const svg = 'assets/fortisloop.svg'
+  if (!exists(root, svg)) {
+    issue(issues, `${svg} is missing`)
+  } else {
     const bytes = fs.statSync(path.join(root, svg)).size
     const text = fs.readFileSync(path.join(root, svg), 'utf8')
     try {
@@ -2076,7 +2207,7 @@ export function validateMetadataAndAssets(root) {
     } catch (error) {
       issue(issues, `${svg}: ${error.message}`)
     }
-    if (bytes > 256 * 1024) issue(issues, `${svg} exceeds the 256 KiB icon limit (${bytes} bytes)`)
+    if (bytes > 256 * 1024) issue(issues, `${svg} exceeds the 256 KiB asset limit (${bytes} bytes)`)
     for (const color of ['#2366A0', '#0A9782'])
       if (!text.includes(color)) issue(issues, `${svg} is missing brand color ${color}`)
     if (!/viewBox="25 31 560 560"/.test(text) || !/width="560"/.test(text) || !/height="560"/.test(text)) {
@@ -2094,10 +2225,23 @@ export function validateMetadataAndAssets(root) {
     if (/\b(?:href|src)\s*=\s*["'](?:https?:|data:|\/\/)/i.test(text) || /url\(\s*["']?https?:/i.test(text)) {
       issue(issues, `${svg} must not reference remote resources`)
     }
-    svgTexts.push(text)
   }
-  if (svgTexts.length === 2 && svgTexts[0] !== svgTexts[1]) {
-    issue(issues, 'assets/fortisloop.svg and icon.svg must contain the same DSH-FortisLoop SVG')
+
+  const icon = 'icon.webp'
+  if (!exists(root, icon)) {
+    issue(issues, `${icon} is missing`)
+  } else {
+    const bytes = fs.statSync(path.join(root, icon)).size
+    if (bytes > 256 * 1024) issue(issues, `${icon} exceeds the 256 KiB icon limit (${bytes} bytes)`)
+    try {
+      const info = validateWebp(fs.readFileSync(path.join(root, icon)), icon)
+      if (!info.hasAlpha) issue(issues, `${icon} must preserve its transparent alpha channel`)
+      if (info.width !== 1254 || info.height !== 1254) {
+        issue(issues, `${icon} must be 1254x1254; found ${info.width}x${info.height}`)
+      }
+    } catch (error) {
+      issue(issues, `${icon}: ${error.message}`)
+    }
   }
   for (const lang of ['en', 'zh']) {
     if (!exists(root, `locale/${lang}.json`)) {
@@ -2148,8 +2292,8 @@ export function validateMetadataAndAssets(root) {
     if (pkg.packageManager !== 'pnpm@11.28.5')
       issue(issues, 'package.json packageManager must be pnpm@11.28.5')
     if (pkg.license !== 'MIT') issue(issues, 'package.json license must be MIT')
-    if (pkg.exports?.['./icon'] !== './icon.svg')
-      issue(issues, 'package.json ./icon export must point to ./icon.svg')
+    if (pkg.exports?.['./icon'] !== './icon.webp')
+      issue(issues, 'package.json ./icon export must point to ./icon.webp')
     if (pkg.exports?.['./locale/*.json'] !== './locale/*.json')
       issue(issues, 'package.json locale export is missing')
     if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml')
@@ -2176,7 +2320,7 @@ export function validateMetadataAndAssets(root) {
       'eval/offline/results.json',
       'eval/offline-evaluate.mjs',
       'assets/fortisloop.svg',
-      'icon.svg',
+      'icon.webp',
       'LICENSE',
     ]) {
       if (!Array.isArray(pkg.files) || !pkg.files.includes(required))
@@ -2198,7 +2342,7 @@ export function validateMetadataAndAssets(root) {
 export function validateDocs(root) {
   const issues = []
   for (const file of DOC_FILES) if (!exists(root, file)) issue(issues, `${file} is missing`)
-  for (const file of ['assets/fortisloop.svg', 'icon.svg', 'locale/en.json', 'locale/zh.json']) {
+  for (const file of ['assets/fortisloop.svg', 'icon.webp', 'locale/en.json', 'locale/zh.json']) {
     if (!exists(root, file)) issue(issues, `${file} is missing`)
   }
   for (const readme of ['README.en.md', 'README.md']) {
@@ -2213,6 +2357,7 @@ export function validateDocs(root) {
   issues.push(...validateStaleActivityWording(root))
   issues.push(...validateStaleReleaseWording(root))
   issues.push(...validateStaleVerifyTaskWording(root))
+  issues.push(...validateStaleSettingsWording(root))
   issues.push(...validateEnglishDocsHaveNoHan(root))
   return issues
 }
@@ -2223,7 +2368,7 @@ function printHelp() {
       'Usage: node scripts/validate-docs.mjs',
       '',
       'Checks the README contract, bilingual pairs, relative links and anchors, locale metadata,',
-      'package manifest facts, and the bundled SVGs. It does not render Mermaid; run',
+      'package manifest facts, the SVG brand asset, and the WebP icon. It does not render Mermaid; run',
       'node scripts/render-diagrams.mjs (pnpm docs:render) for that.',
       '',
     ].join('\n'),

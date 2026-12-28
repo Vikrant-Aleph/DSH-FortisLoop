@@ -6,7 +6,8 @@
  * `pnpm pack:check` runs this after `pnpm build`. The script packs into a
  * temporary directory, unpacks the tar headers in memory, and checks the
  * filename, manifest metadata, required/forbidden files, exports, the ESM
- * import graph starting at dist/index.js, and both SVG assets. `--tarball
+ * import graph starting at dist/index.js, the SVG brand asset, and the WebP
+ * plugin icon. `--tarball
  * <path>` verifies an existing tarball instead of packing a new one.
  */
 
@@ -22,7 +23,7 @@ import { gunzipSync } from 'node:zlib'
 import { PACKAGE_NAME, parseReleaseVersion } from './release-lib.mjs'
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const MAX_SVG_BYTES = 256 * 1024
+const MAX_ASSET_BYTES = 256 * 1024
 
 const REQUIRED_PACKAGE_FILES = [
   'package.json',
@@ -40,7 +41,7 @@ const REQUIRED_PACKAGE_FILES = [
   'CONTRIBUTING.md',
   'CONTRIBUTING.en.md',
   'assets/fortisloop.svg',
-  'icon.svg',
+  'icon.webp',
   'README.md',
   'README.en.md',
   'CHANGELOG.md',
@@ -257,6 +258,78 @@ export function validateSvg(text, label = 'SVG') {
   return rootName
 }
 
+/**
+ * Validate the RIFF/WebP container of a plugin icon and read its canvas and
+ * alpha metadata. This checks structure rather than decoding pixels; callers
+ * that require transparency should inspect the returned `hasAlpha` flag.
+ */
+export function validateWebp(data, label = 'WebP') {
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data)
+  if (buffer.length < 12) throw new Error(`${label} is shorter than a RIFF header`)
+  if (buffer.toString('ascii', 0, 4) !== 'RIFF') throw new Error(`${label} must start with a RIFF header`)
+  if (buffer.toString('ascii', 8, 12) !== 'WEBP') throw new Error(`${label} RIFF form must be WEBP`)
+  const riffSize = buffer.readUInt32LE(4)
+  if (riffSize !== buffer.length - 8) {
+    throw new Error(`${label} RIFF size ${riffSize} does not match its ${buffer.length - 8}-byte payload`)
+  }
+
+  let offset = 12
+  let width = 0
+  let height = 0
+  let extended = false
+  let alphaFlag = false
+  let alphaChunk = false
+  let hasImage = false
+  let chunks = 0
+  while (offset < buffer.length) {
+    if (offset + 8 > buffer.length) throw new Error(`${label} has a truncated chunk header`)
+    const id = buffer.toString('ascii', offset, offset + 4)
+    const size = buffer.readUInt32LE(offset + 4)
+    const start = offset + 8
+    const end = start + size
+    if (end > buffer.length) throw new Error(`${label} chunk ${id} extends past the RIFF payload`)
+    chunks += 1
+    if (id === 'VP8X') {
+      if (extended) throw new Error(`${label} has more than one VP8X chunk`)
+      if (size !== 10) throw new Error(`${label} VP8X chunk must be 10 bytes`)
+      extended = true
+      alphaFlag = (buffer[start] & 0x10) !== 0
+      width = buffer.readUIntLE(start + 4, 3) + 1
+      height = buffer.readUIntLE(start + 7, 3) + 1
+    } else if (id === 'ALPH') {
+      alphaChunk = true
+    } else if (id === 'VP8 ') {
+      if (size < 10) throw new Error(`${label} VP8 chunk is too short for a key frame`)
+      if ((buffer[start] & 1) !== 0 || buffer.subarray(start + 3, start + 6).toString('hex') !== '9d012a') {
+        throw new Error(`${label} VP8 chunk does not start with a key frame`)
+      }
+      hasImage = true
+      if (!extended) {
+        width = buffer.readUInt16LE(start + 6) & 0x3fff
+        height = buffer.readUInt16LE(start + 8) & 0x3fff
+      }
+    } else if (id === 'VP8L') {
+      if (size < 5 || buffer[start] !== 0x2f) throw new Error(`${label} VP8L chunk is missing its signature`)
+      hasImage = true
+      if (!extended) {
+        const bits = buffer.readUInt32LE(start + 1)
+        width = (bits & 0x3fff) + 1
+        height = ((bits >>> 14) & 0x3fff) + 1
+        alphaFlag = ((bits >>> 28) & 1) !== 0
+      }
+    } else if (id === 'ANMF') {
+      hasImage = true
+    }
+    offset = end + (size & 1)
+    if (offset > buffer.length) throw new Error(`${label} chunk ${id} is missing its padding byte`)
+  }
+  if (chunks === 0) throw new Error(`${label} has no image chunks`)
+  if (alphaChunk && !alphaFlag) throw new Error(`${label} has an ALPH chunk but no VP8X alpha flag`)
+  if (!hasImage) throw new Error(`${label} has no image data`)
+  if (width <= 0 || height <= 0) throw new Error(`${label} has no canvas dimensions`)
+  return { width, height, hasAlpha: alphaFlag }
+}
+
 function collectExportTargets(value, targets) {
   if (typeof value === 'string') {
     targets.add(value)
@@ -419,16 +492,29 @@ export function validatePackedEntries(entries, rootPackage) {
     }
   }
 
-  for (const relative of ['icon.svg', 'assets/fortisloop.svg']) {
-    const data = files.get(`package/${relative}`)
-    if (data === undefined) continue
-    if (data.length > MAX_SVG_BYTES) {
+  const brandSvg = files.get('package/assets/fortisloop.svg')
+  if (brandSvg !== undefined) {
+    if (brandSvg.length > MAX_ASSET_BYTES) {
       problems.push(
-        `package/${relative} is ${data.length} bytes, above the ${MAX_SVG_BYTES}-byte (256 KiB) limit`,
+        `package/assets/fortisloop.svg is ${brandSvg.length} bytes, above the ${MAX_ASSET_BYTES}-byte (256 KiB) limit`,
       )
     }
     try {
-      validateSvg(data.toString('utf8'), `package/${relative}`)
+      validateSvg(brandSvg.toString('utf8'), 'package/assets/fortisloop.svg')
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const icon = files.get('package/icon.webp')
+  if (icon !== undefined) {
+    if (icon.length > MAX_ASSET_BYTES) {
+      problems.push(
+        `package/icon.webp is ${icon.length} bytes, above the ${MAX_ASSET_BYTES}-byte (256 KiB) limit`,
+      )
+    }
+    try {
+      const info = validateWebp(icon, 'package/icon.webp')
+      if (!info.hasAlpha) problems.push('package/icon.webp must preserve an alpha channel')
     } catch (error) {
       problems.push(error instanceof Error ? error.message : String(error))
     }

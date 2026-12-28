@@ -8,12 +8,13 @@
 
 ## <a id="compatibility"></a>选择安装包与版本兼容性
 
-当前正式版是 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）。[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 已发布到 npm（当前正式版 0.1.0），推荐在 DSH 的 **插件 → 添加插件** 中按包名安装；GitHub Release 仍作为离线或固定资产的备选保留。`v0.1.0-beta.1` 至 `v0.1.0-beta.6` 是此前的 GitHub 预发布版，机制或兼容范围与正式版不同，只在复现旧行为时使用。
+当前正式版是 [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28）。[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 已发布到 npm（当前正式版 0.1.1），推荐在 DSH 的 **插件 → 添加插件** 中按包名安装；GitHub Release 仍作为离线或固定资产的备选保留。上一正式版是 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）。`v0.1.0-beta.1` 至 `v0.1.0-beta.6` 是更早的 GitHub 预发布版，机制或兼容范围与正式版不同，只在复现旧行为时使用。
 
 | 来源 | DSH 要求 | 验收机制与适用场景 |
 | --- | --- | --- |
-| [v0.1.0 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 推荐安装。独立 `spawn` 子 Agent 验收，主动与被动共用验收服务与 `FortisLoop` 状态行；含无参数 `verify_task`、同范围合流、可靠 `PASS` 复用、阶段与入口无关的前置/操作后复验，以及多 Agent 协作下的门控。 |
-| [v0.1.0-beta.6 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 上一预发布版。独立子 Agent 被动验收、多 Agent 门控，以及只提示主 Agent 自行调用普通独立子 Agent 的操作送审；**不含** `verify_task` 和共享验收服务的主动验收。 |
+| [v0.1.1 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 推荐安装。在 v0.1.0 的独立验收、`verify_task`、共享验收服务与多 Agent 门控基础上，新增验收模型与推理强度设置（未设字段跟随当前会话、支持显式 `off`、热生效及旧 `PASS` 失效）和透明 WebP 插件图标。 |
+| [v0.1.0 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 上一正式版。独立 `spawn` 子 Agent 验收，主动与被动共用验收服务与 `FortisLoop` 状态行；含无参数 `verify_task`、同范围合流、可靠 `PASS` 复用、阶段与入口无关的前置/操作后复验，以及多 Agent 协作下的门控。 |
+| [v0.1.0-beta.6 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | `v0.1.0` 的最后一个预发布版。独立子 Agent 被动验收、多 Agent 门控，以及只提示主 Agent 自行调用普通独立子 Agent 的操作送审；**不含** `verify_task` 和共享验收服务的主动验收。 |
 | [v0.1.0-beta.5 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.5)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 相同独立子 Agent 机制，修正了 `0.1.0-beta.4` 的版本归因文档。 |
 | [v0.1.0-beta.4 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.4)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 相同机制，包含排障修正、按需 Mermaid CLI 与 `node_modules` 优化。 |
 | [v0.1.0-beta.3 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.3)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | 相同机制，但保留旧排障说明并包含完整 Mermaid CLI 开发依赖。 |
@@ -39,7 +40,7 @@
 - **轮次（turn）**：一条真实用户输入驱动的主 Agent 执行区间；每轮的验收和自动反馈上限独立计算，轮次结束即释放任务计数。新轮次不因切换验收入口、`verify_task` 的 `PASS` 或不可逆操作而重置。
 - **任务（task）**：当前仍然有效的需求与澄清上下文；澄清的已答/待答记录按会话跨轮保留，必要时从较早的需求轮次恢复原任务范围。
 - **Profile / `$DSH_HOME/profiles/<name>/cordis.patch.yml`**：DSH 的配置档案与插件配置入口；`desktop` 用于桌面应用，`web` 用于普通网页/命令行档案，两者独立。
-- **`subagents` / `spawn`**：DSH 的子 Agent 服务及进程内启动提供方。每次真实验收由它创建全新子 Agent，子 Agent 继承主 Agent 的预设与模型路由及宿主允许的工具边界；隔离作用域只隐藏控制工具和已知写入/管理操作/代理委派/媒体生成等工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。
+- **`subagents` / `spawn`**：DSH 的子 Agent 服务及进程内启动提供方。每次真实验收由它创建全新子 Agent，子 Agent 默认继承主 Agent 的预设、模型路线与推理强度及宿主允许的工具边界；FortisLoop 设置可为验收单独覆盖模型和推理强度。隔离作用域只隐藏控制工具和已知写入/管理操作/代理委派/媒体生成等工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。
 - **`verify_task`**：仅主 root Agent 可用的无参数验收工具；Native 工具调用与主 Agent 的 PTC 程序内调用均可，普通子 Agent、侧聊和 verifier 子 Agent 看不到它。
 - **`agent.steer()`**：停止时入口向同一个主 Agent 追加源类型为 `fortisloop-review` 的消息；它不是新的用户授权，也不计入需求。
 - **阶段（stage）**：`completion`（交付核对）、`pre-action`（不可逆操作前的授权与就绪核对）或 `post-action`（操作后的增量复验），由需求和实际执行证据推断，与入口无关。
@@ -49,27 +50,27 @@
 
 安装会影响所选配置档案中的所有会话。只安装可信来源的插件：宿主插件在 DSH 进程中运行。启用后，验收可能向会话的模型提供方发送工具输出和文件内容，详见[费用与隐私](#cost-and-privacy)。
 
-验收需要可用的会话模型路由；每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。隔离作用域只隐藏 `verify_task` 控制工具以及已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的权限与只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。`verify_task` 另需可选的 `tools` 服务；缺 `tools` 时不注册工具，主 Agent 的短提示安全回退为不承诺该工具。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
+验收需要可用的模型路由：默认使用当前会话的提供方、模型与推理强度，也可在 **设置 → FortisLoop** 中单独覆盖验收模型和推理强度（见[配置](#configuration)）。每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。隔离作用域只隐藏 `verify_task` 控制工具以及已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的权限与只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。`verify_task` 另需可选的 `tools` 服务；缺 `tools` 时不注册工具，主 Agent 的短提示安全回退为不承诺该工具。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
 
-### 在 DSH 中安装 v0.1.0（推荐）
+### 在 DSH 中安装 v0.1.1（推荐）
 
-`dsh-fortisloop` 已发布到 npm，当前正式版为 0.1.0。在桌面应用或网页界面中，将插件安装到当前选择的档案（profile）：
+`dsh-fortisloop` 已发布到 npm，当前正式版为 0.1.1。在桌面应用或网页界面中，将插件安装到当前选择的档案（profile）：
 
 1. 打开 **插件** 页面。
 2. 点击 **添加插件**。
-3. 在输入框中填写包名 `dsh-fortisloop`；如需固定版本，填写 `dsh-fortisloop@0.1.0`。使用 npm 镜像时，先在对话框中选择对应的安装源。
+3. 在输入框中填写包名 `dsh-fortisloop`；如需固定版本，填写 `dsh-fortisloop@0.1.1`。使用 npm 镜像时，先在对话框中选择对应的安装源。
 4. 点击 **安装**（或按 Enter）。
 5. 安装完成后按界面提供选择 **立即启用** 或 **完成**，并按界面提示重启 DSH。
 
 这一步需要联网，并能访问 npm registry（或你选择的镜像）。也可以改用命令行安装 npm 包，把 `web` 换成实际使用的非桌面档案：`dsh plugin --profile web add dsh-fortisloop`；没有 `dsh` 命令时使用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`。`desktop` 档案请使用桌面应用的插件页。
 
-### 备选：从 GitHub 安装 v0.1.0 压缩包
+### 备选：从 GitHub 安装 v0.1.1 压缩包
 
-从 [v0.1.0 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 下载 `dsh-fortisloop-0.1.0.tgz` 和 `dsh-fortisloop-0.1.0.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
+从 [v0.1.1 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) 下载 `dsh-fortisloop-0.1.1.tgz` 和 `dsh-fortisloop-0.1.1.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.0.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.0.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.1.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
 ```
 
 将 `Hash` 与校验文件开头的 SHA-256 逐位比较（忽略大小写）。不一致就不要安装。匹配后，**桌面或网页界面**可打开 **插件 → 添加插件**，填入下载的 `.tgz` 的绝对路径，安装后点 **立即启用**；直接关闭对话框会让插件保持关闭。**命令行**按[安装压缩包](#cli-install)操作。按界面提示决定是否重启。
@@ -97,11 +98,11 @@ pnpm build
 在所选压缩包的目录中运行。下文用 `web` 举例，其他普通配置档案请把所有命令中的 `web` 换成同一个档案名。
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.0.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz
 dsh --profile web --dump-config
 ```
 
-POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
+POSIX shell 用 `./dsh-fortisloop-0.1.1.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
 
 安装成功后，启动或重启相应的 DSH 进程（例如 `dsh web`）。
 
@@ -133,7 +134,7 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对
 
 ### <a id="proactive-vs-passive"></a>主动验收由 `verify_task` 做什么？
 
-**`verify_task` 与停止时验收共用同一个验收服务。** 它是仅主 root Agent 可用的唯一主动入口，没有参数：调用时提交当前任务，由插件选择范围、阶段与证据；不能指定候选、范围、模型或提示词。主 Agent 可通过标准 Native 工具调用，或在其 PTC 程序内调用；普通子 Agent、侧聊、verifier 子 Agent 看不到这个控制工具，调用会被拒绝。启用时静态工具说明承载完整使用指导，主 Agent 的短系统提示保留行为约束和不可逆操作后的确认规则；没有 `tools` 服务时不注册工具，提示回退为暂停且不承诺该工具；`enabled: false` 时不注册工具、不注入提示，不启动 verifier、不查询门控，也没有主动验收状态。
+**`verify_task` 与停止时验收共用同一个验收服务。** 它是仅主 root Agent 可用的唯一主动入口，调用本身没有参数：调用时提交当前任务，由插件选择范围、阶段与证据；不能按次指定候选、范围、模型、推理强度或提示词，验收使用的模型与推理强度来自 FortisLoop 设置或当前会话。主 Agent 可通过标准 Native 工具调用，或在其 PTC 程序内调用；普通子 Agent、侧聊、verifier 子 Agent 看不到这个控制工具，调用会被拒绝。启用时静态工具说明承载完整使用指导，主 Agent 的短系统提示保留行为约束和不可逆操作后的确认规则；没有 `tools` 服务时不注册工具，提示回退为暂停且不承诺该工具；`enabled: false` 时不注册工具、不注入提示，不启动 verifier、不查询门控，也没有主动验收状态。
 
 `verify_task` 启动后显示与停止时验收相同文案、同样可展开活动的 `FortisLoop` 行，写同一状态日志与 metrics，并和停止时验收共享每轮 8 次验收上限；状态历史带 `trigger: 'action'` 与发起调用的 `callId`（Native 为工具调用 ID，PTC 为 `subCallId`，形如 `<parentCallId>:ptc:<n>`）。停止时行缺省为 completion。结论通过工具结果以五字段返回：`verdict`、`summary`、`evidence`、`issues`、`clarifications`；每条 issue 保留 `type`、`requirement`、`finding`、`suggestion`，`PASS` 时 `issues` 与 `clarifications` 均为空数组。它不自动 steer，不改 `steerCount`，不发送停止时验收的自动修复反馈。`INCOMPLETE` 或 `UNVERIFIED` 时主 Agent 可自行修复或补证后再次调用；`NEEDS_CLARIFICATION` 复用同一澄清记录并等待用户回答，不自动 steer；`BLOCKED` 保留原义。
 
@@ -141,7 +142,7 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对
 
 **同范围合流。** 同一任务同一范围已有验收在途时，新的请求合流到该次验收：主动在途时，停止时入口等待共享结果，不重复启动、不重复写状态、不重复 steer；停止时验收在途时，`verify_task` 合流并抑制该次停止时回投的自动反馈，只把五字段结论返回给主动工具；两个主动请求同范围都收到同一结论。同一条验收记录保留真实发起方，合流优先向主动调用方投递。不同范围不合并。验收预算已用完后的新请求不合流（包括已有缓存），但已在途的第八次验收仍允许同范围合流。合流不消耗额外验收次数。
 
-**可靠 `PASS` 复用。** 最近一次 `PASS` 只在其核查范围与证据指纹仍有效时复用：需求版本、范围、工作区、相关执行证据、外部操作状态以及会话和项目根目录等指纹都必须可靠且未变，且仍通过 `isCurrent()` 复核、未被失效。指纹缺失、不可靠或变化，出现新执行证据，或用户要求的不可逆操作已有成功执行记录，都会重新验收。没有可靠工作区指纹时该次验收标记为不可缓存，只能在同一执行窗口（相同会话、项目、任务、需求、证据与边界）内合流，禁止跨边界复用 `PASS`，也不能只凭路径或截断文本复用。复用与合流都不计预算；复用不调用 verifier，也不发布新状态或日志。`PASS` 只覆盖本次核查范围与该时刻的证据，不是任务完成，也不批准其他操作或更广范围。
+**可靠 `PASS` 复用。** 最近一次 `PASS` 只在其核查范围与证据指纹仍有效时复用：需求版本、范围、工作区、相关执行证据、外部操作状态、验收所用模型与推理强度的标识以及会话和项目根目录等指纹都必须可靠且未变，且仍通过 `isCurrent()` 复核、未被失效。指纹缺失、不可靠或变化，出现新执行证据，验收所用模型或推理强度改变，或用户要求的不可逆操作已有成功执行记录，都会重新验收。没有可靠工作区指纹时该次验收标记为不可缓存，只能在同一执行窗口（相同会话、项目、任务、需求、证据与边界）内合流，禁止跨边界复用 `PASS`，也不能只凭路径或截断文本复用。复用与合流都不计预算；复用不调用 verifier，也不发布新状态或日志。`PASS` 只覆盖本次核查范围与该时刻的证据，不是任务完成，也不批准其他操作或更广范围。
 
 **未启动、错误与取消。** 权限不符、工具被禁用、已有同范围验收可合流之外的在途请求、预算耗尽、等待用户、轮次截断或门控暂缓时不启动：工具返回 `isError` 错误，不发布状态，不耗预算，也不批准任何操作。已启动后 verifier 出错（`request-failed`、`truncated-output`、`invalid-json`、`invalid-verdict`）发布带 `code` 的 `error` 终态行并返回 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态行并返回 `isError`，绝不发布 `PASS`。插件卸载或会话/Agent 销毁会立即清除当前状态与历史，不发布或复活 `error` 行，工具仍返回错误、不批准。已开始的尝试不退次数；`steer-failed` 只属于停止时入口。没有参数校验错误，也没有可指定候选或范围的参数。
 
@@ -174,9 +175,42 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对
 
 插件在会话内按问题文本去重。回答后若验收再次返回整批相同问题，不再重复提问；若只返回其中一部分，仍会追问这些未决项。其他业务结论会结束等待；通过、受阻、识别到新任务或取消任务时，旧任务的澄清记录会清除。`verify_task` 与停止时验收复用同一问题去重与已答/待答记录；`NEEDS_CLARIFICATION` 的问题通过工具结果交给主 Agent，等待回答时不自动 steer，回答后再次调用仍按同一记录去重，回答进入新一轮则重置该轮验收预算。过滤后若没有剩余问题，插件按 `invalid-verdict` 错误处理，不放宽 verifier 的 1 至 3 项问题校验。控制器还会把上一次非 `PASS` 结论的 issues 作为 `previousFindings` 带入下一次验收（`PASS` 或空 issues 清空）。
 
-## <a id="configuration"></a>配置：暂停或恢复验收
+## <a id="configuration"></a>配置：验收模型、推理强度与开关
 
-唯一的配置项是布尔值 `enabled`，默认为 `true`。没有配置、配置为 `null` 或 `{}` 时，首次加载和重启后都默认开启。要保留安装但暂停验收，可在 **插件** 中关闭插件包，或修改配置档案补丁 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
+当前配置包括：
+
+- `enabled`（布尔值，默认 `true`）：验收开关；未配置、`null` 或 `{}` 时首次加载和重启后都默认开启。它不在设置页显示。
+- `acceptanceModel`（`{ provider, model }`，可缺省）：覆盖验收模型；未设置时跟随当前会话的提供方和模型。
+- `acceptanceReasoningEffort`（非空字符串，可缺省）：覆盖推理强度；未设置时跟随当前会话的有效推理强度。显式 `off` 关闭推理，是有效设置，不等同于未设置。
+
+### 在设置页选择验收模型与推理强度
+
+在 DSH 中打开 **设置 → FortisLoop**。页面使用 DSH 官方设置表单读写当前档案的 `fortisloop` 配置，不新增插件接口，也不使用浏览器本地存储。
+
+- **验收模型**默认显示“跟随当前会话”。可以选择当前模型目录中任一已配置提供方的模型；选择会连同提供方一起保存。点击“清除”移除模型覆盖，保存后恢复跟随当前会话。
+- **推理强度**默认显示“跟随当前会话”。选项来自模型目录中该模型声明的强度，包括可能的 `off`（关闭 · 不进行推理）；具体可选值取决于模型。若所选模型不支持某个显式强度，页面会阻止保存并提示；未设置强度时仍可只改模型。
+- 两项独立：可以只覆盖模型、只覆盖强度或都覆盖。“清除”或“全部清除”后点击“保存”，会通过一次带版本号的设置更新写入。
+- 保存后，新启动的验收使用新设置，无需重启插件；正在运行的验收保持启动时的模型和推理强度。预算计数和状态历史不清空；旧 `PASS` 因验收所用模型或推理强度的标识变化而不再复用。跟随当前会话时，会话的模型或推理强度变化同样会使旧 `PASS` 失效。
+- 仅覆盖模型、未覆盖推理强度时，继续沿用当前会话的有效强度；目标模型支持则保持，不支持时只让目标模型使用自己的默认强度，不会因此拒绝所选模型或换回会话模型。
+- 显式设置的推理强度不受所选模型支持，或所选模型/提供方不可用或失效时，验收不会改用会话模型、其他提供方或降级强度：该次验收以 `request-failed` 错误结束（`error` 状态），不批准操作。页面会阻止不兼容的显式强度；运行时最终由 DSH 的模型适配器校验。
+- 设置页可能显示只读、加载中、没有可用模型、目录错误（可“重试”）、部分提供方加载失败或不支持所选强度等状态。保存失败会保留草稿；若设置已在别处更新，需要先放弃草稿再重试。之前保存但当前不可用的模型路线显示为“已保存但当前不可用”，运行时仍会按配置校验。
+- 设置页依赖 DSH 的设置表单与模型目录服务；宿主未提供这些服务或不服务 `fortisloop` 配置时不显示该页，其余验收行为不变，未设置的字段仍跟随当前会话。
+- 更换模型后，验收所需的任务内容、工具输出、工作区变化与文件内容等可能发送到你选择的提供方，而不是当前会话的提供方；请确认该提供方允许接收这些材料。详见[费用与隐私](#cost-and-privacy)。
+
+也可以直接编辑配置档案补丁，在 `fortisloop` 条目的 `config` 中设置这两项：
+
+```yaml
+- id: fortisloop
+  config:
+    acceptanceModel:
+      provider: <provider-id>
+      model: <model-id>
+    acceptanceReasoningEffort: high
+```
+
+示例中的 `<provider-id>` 与 `<model-id>` 请替换为实际的提供方和模型标识。两项都可省略；只设置其中一项时，另一项仍跟随当前会话。设置页和手写配置写入同一份配置；`acceptanceModel` 必须是非空 `provider` 与 `model` 字符串组成的对象，`acceptanceReasoningEffort` 必须是非空字符串，非法值不会被当作未设置，会在设置校验或验收启动时被拒绝。
+
+要暂停验收，可在 **插件** 中关闭插件包，或修改配置档案补丁 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
 
 ```yaml
 - id: fortisloop
@@ -185,6 +219,7 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对
 ```
 
 - 插件包已经插入 `fortisloop` 行。按 `id` 覆盖即可，不加顶层 `name`，不修改 `node_modules`。覆盖会替换这一行的整个 `config`。
+- 上面的暂停示例只写了 `enabled: false`，会替换整个 `config` 并清除通过设置页保存的验收模型与推理强度覆盖，使其恢复跟随当前会话。需要保留时，在同一个 `config` 中一并写上 `acceptanceModel` 和/或 `acceptanceReasoningEffort`。
 - 文件顶层必须是 YAML 列表。原来是 `[]` 就替换它，已有条目就合并或更新对应项。保存为不带 BOM 的 UTF-8；Windows PowerShell 5.1 的 `Set-Content -Encoding utf8` 会写入 BOM。
 - 配置热重载开启时，保存有效补丁即可生效；否则重启 DSH。要恢复验收，将 `false` 改回 `true`，并确认插件包和插件行都已启用。
 
@@ -196,6 +231,8 @@ POSIX shell 用 `./dsh-fortisloop-0.1.0.tgz`；从其他目录安装时用绝对
 | --- | --- |
 | 找不到插件，或安装后仍是旧流程 | 核对安装来源、宿主和档案名。安装到 `web` 不会改变桌面档案。命令行安装后重启对应进程；目录安装检查 `dist/index.js` 是否已重新构建。 |
 | 显示已安装但不运行 | 检查插件包、插件行和 `enabled` 三处开关。核对[构建与 DSH 版本](#compatibility)、启动诊断，以及当前会话模型路由、`subagents` 服务和 `spawn` provider 是否可用；子 Agent 还必须能继承主 Agent 的工具与运行权限，verifier 隔离所需的 `systemPrompt` 与 Agent 事件服务也必须可用。当前版本没有必选服务依赖（`inject = []`），缺少上述运行时条件时验收会显示 `request-failed`。`verify_task` 另需可选的 `tools` 服务；缺少时无工具，提示不回退为承诺该工具。若界面提示重启，重启后再验证。 |
+| 设置页只读、不可用或保存失败 | 页面需要宿主提供设置表单与模型目录服务，且当前档案可写。检查更高优先级补丁或启动参数是否覆盖该项；若提示设置已在别处更新，先放弃草稿再重试。保存失败会保留草稿，未显示“已保存”就不代表已生效。 |
+| 设置验收模型或推理强度后验收报 `request-failed` | 核对所选模型、提供方和显式推理强度是否仍可用并由该模型支持：配置选择包含提供方，显式强度不受支持或模型/提供方失效时插件不会改用会话模型或其他路线。可清除对应设置后保存，恢复跟随当前会话。 |
 | 有日志，网页没有状态行 | 确认网页连接服务和聊天界面可用。检查插件页的客户端同步提示，必要时重试同步或刷新页面。历史超出保留范围、会话已销毁或插件已重新加载时，旧行不能恢复。 |
 | 根 Agent 已结束但没有验收记录 | 多 Agent 协作时，相关子 Agent 及后代仍在工作、尚未完成启动或结算，或者根 Agent 还有未处理的子 Agent 结算消息，都会暂缓验收：不调用验收模型，也不消耗次数。等子 Agent 结束并由根 Agent 处理后再次准备结束。空闲驻留且只在等待输入的子 Agent 不算工作；若仍无记录，再核对[跳过条件](#limits)。 |
 | `verify_task` 没有显示行，或工具返回未启动错误 | 确认插件包与 `enabled` 已开启、可选 `tools` 服务可用，调用者是主 root Agent（Native 直接调用或主 Agent 的 PTC 程序调用均可）。若错误文本给出 busy、budget、gate、defer 等未启动原因，检查是否已有验收在途、正在等待用户回答、每轮 8 次验收预算耗尽，或后台子 Agent/根 inbox 尚未结算。`verify_task` 无参数；未启动不发状态、不耗预算、不批准。 |
@@ -247,7 +284,7 @@ FortisLoop main flow usage turn=1 requests=unknown latencyMs=unknown cacheReadTo
 
 ## <a id="cost-and-privacy"></a>费用与隐私
 
-每次验收（停止时或 `verify_task`）通过可选的 `subagents` 服务及其 `spawn` provider 启动一个全新的独立子 Agent，使用继承自当前会话的提供方和模型路由；它以主 Agent 为父级并拥有独立上下文，不重放主 Agent 的对话历史。它继承主 Agent 的工具与运行权限，隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的权限与只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。隔离作用域把固定的验收系统说明注入 verifier；首条用户消息只是序列化后的用户材料，DSH 自身的其余子 Agent 系统提示、工具定义与运行上下文另由宿主提供，但插件会精简 verifier 的项目指令、上下文与已知工作流工具。验收会增加用量和等待时间；主 Agent 为补充证据或修复问题而调用模型和工具，还会另有开销。多 Agent 协作时，停止前被动门控与 `verify_task` 启动前门控只查询宿主状态，不调用模型，也不发送额外材料。验收没有插件设置的超时或截止时间，旧配置键 `timeoutMs` 会被忽略。
+每次验收（停止时或 `verify_task`）通过可选的 `subagents` 服务及其 `spawn` provider 启动一个全新的独立子 Agent，默认使用当前会话的提供方、模型与推理强度；若在 **设置 → FortisLoop** 中覆盖了验收模型或推理强度，则使用所选设置。它以主 Agent 为父级并拥有独立上下文，不重放主 Agent 的对话历史。它继承主 Agent 的工具与运行权限，隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的权限与只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。隔离作用域把固定的验收系统说明注入 verifier；首条用户消息只是序列化后的用户材料，DSH 自身的其余子 Agent 系统提示、工具定义与运行上下文另由宿主提供，但插件会精简 verifier 的项目指令、上下文与已知工作流工具。验收会增加用量和等待时间；主 Agent 为补充证据或修复问题而调用模型和工具，还会另有开销。多 Agent 协作时，停止前被动门控与 `verify_task` 启动前门控只查询宿主状态，不调用模型，也不发送额外材料。验收没有插件设置的超时或截止时间，旧配置键 `timeoutMs` 会被忽略。如果选择了不同的验收提供方，任务材料会发送到该提供方；请先确认其数据处理条件。
 
 ### 哪些内容会发送给模型？
 
@@ -285,10 +322,10 @@ FortisLoop 状态日志包含轮次、状态、可选错误代码和会话 ID；
 - 选择需求时，插件先看当前轮的全部有效输入。只有它们都属于续写、修订、引用或澄清回答，才沿着这条链回溯到首个实质请求。主题相同不代表同一任务。写成独立新请求时，先前的约束和工具证据可能不会带入。可用“只”“再”“保留”“改回”等明确衔接，或重述重要条件。长需求会按约束句压缩，但可能丢失措辞细节；信息不足时阶段推断保守处理。
 - 插件按措辞与工具记录判断任务边界和阶段，不额外调用模型改写要求。“就按你说的”这类回答只有在能从紧邻的提问中识别出明确建议时，才会附上对应建议句。判断任务、修改、测试与外部操作的规则都可能误判；主 Agent 可能不调用 `verify_task`，或把自己的声明说成已完成。模型也可能漏掉错误或提出不必要的要求。验收通过不能证明结果一定正确。
 - 工具与命令识别是按已知工具和常见命令模式的启发式，不是通用脚本解析器；它覆盖 `python -m pytest`、带字段而默认为 POST 的 `gh api`、显式 `gh api -X POST` 等常见调用，但未识别的自定义脚本或包装命令按保守规则处理，不当作已识别的测试或修改证据。
-- `verify_task` 是唯一主动入口，无参数，只验证当前任务范围；不能指定模型、范围、候选，也不能替代停止时验收。普通子 Agent、侧聊与 verifier 不可见；主 Agent 可通过 Native 或自身 PTC 程序调用。预算用尽后不复用缓存；没有可靠工作区指纹时不跨执行边界复用 `PASS`，只允许同窗口合流。
+- `verify_task` 是唯一主动入口，调用本身无参数，只验证当前任务范围；不能按次指定模型、推理强度、范围或候选，验收模型与推理强度由 FortisLoop 设置或当前会话决定，也不能替代停止时验收。普通子 Agent、侧聊与 verifier 不可见；主 Agent 可通过 Native 或自身 PTC 程序调用。预算用尽后不复用缓存；没有可靠工作区指纹时不跨执行边界复用 `PASS`，只允许同窗口合流。
 - 需求、证据、工作区差异、交付或文件被裁剪/省略时，宿主会在 `truncated` 中标记对应类别。截断本身不自动导致失败；若关键需求或决定性证据缺失，verifier 应核对原始材料或补证，无法确认则 `UNVERIFIED`，其它证据充分时不必仅为截断重读。没有可靠工作区指纹时 `PASS` 不跨执行边界复用；`previousFindings` 只是上次未解决事项，不是新需求。
 - 已知宿主限制：0.4 的 `cua_run_code` 注册在 Agent 自身 scope 的 include 中，公开的 `tools.restrict` 只屏蔽继承工具，不能隐藏它的 schema；verifier 的 Standard/PTC 请求中仍可能出现该工具。插件在每个 verifier 作用域用 `tools.guard` 拒绝其执行，不宣称已移除 schema；shell、`pwsh` 与 PTC `run_code` 也仍可能执行写操作，实际能力由提示词和宿主权限共同约束。
-- 主动验收与停止时验收共享每轮 8 次验收上限，因此主动验收可能减少该轮留给停止时验收的次数；它从不消耗 7 条自动修复反馈，但本身也可能因预算耗尽而无法启动。主动验收依据根会话事件与工作区，不聚合子 Agent 自己的工具或测试记录；不会做项目级文件沙箱隔离。提示是软约束，插件不拦截实际工具调用或不可逆操作，模型可能不听从或绕过；只读提示不是沙箱，隔离后保留的 read/search/shell、按需 skill、未知第三方工具与 PTC `run_code` 仍可能越界或修改环境；goal、schedule、timeline 等只读查询入口也受宿主权限约束。`PASS` 只覆盖本次核查范围与该时刻的证据，不等于全部需求完成或结果正确；范围、需求、证据或外部操作状态变化后必须重新验收。
+- 主动验收与停止时验收共享每轮 8 次验收上限，因此主动验收可能减少该轮留给停止时验收的次数；它从不消耗 7 条自动修复反馈，但本身也可能因预算耗尽而无法启动。主动验收依据根会话事件与工作区，不聚合子 Agent 自己的工具或测试记录；不会做项目级文件沙箱隔离。提示是软约束，插件不拦截实际工具调用或不可逆操作，模型可能不听从或绕过；只读提示不是沙箱，隔离后保留的 read/search/shell、按需 skill、未知第三方工具与 PTC `run_code` 仍可能越界或修改环境；goal、schedule、timeline 等只读查询入口也受宿主权限约束。`PASS` 只覆盖本次核查范围与该时刻的证据，不等于全部需求完成或结果正确；范围、需求、证据、外部操作状态或验收所用模型与推理强度变化后必须重新验收。
 - 缺少 `tools` 服务时无 `verify_task`，短提示回退为不承诺该工具；缺少 `systemPrompt` 服务时没有主 Agent 短提示，但工具仍可能注册；DSH API 变化可能影响工具注册、PTC 调用、门控或客户端锚定，不提供绝对保证。宿主套件固定在 `0.3.0-rc.5`，其它声明兼容版本与真实 DSH Web GUI 的主动行展示未逐项实测。
 
 ## <a id="uninstall"></a>卸载

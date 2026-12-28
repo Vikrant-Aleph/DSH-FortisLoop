@@ -141,7 +141,7 @@ describe('package.json checks', () => {
     const pkg = await readPackageJson(REPO_ROOT)
     expect(pkg).toMatchObject({
       name: 'dsh-fortisloop',
-      version: '0.1.0',
+      version: CURRENT_VERSION,
       type: 'module',
       license: 'MIT',
       engines: {

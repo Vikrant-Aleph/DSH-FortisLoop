@@ -136,6 +136,10 @@ declare module '*/verify-pack.mjs' {
   }
   export function readTarballEntries(gzipBuffer: Uint8Array): PackedEntry[]
   export function validateSvg(text: string, label?: string): string
+  export function validateWebp(
+    data: Buffer | Uint8Array,
+    label?: string,
+  ): { width: number; height: number; hasAlpha: boolean }
   export function validatePackedEntries(
     entries: PackedEntry[],
     rootPackage: Record<string, unknown>,

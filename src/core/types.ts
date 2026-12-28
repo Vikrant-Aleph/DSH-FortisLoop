@@ -68,6 +68,7 @@ export type EvidenceReuseBlocker =
   | 'gate-changed'
   | 'unresolved-findings'
   | 'incomplete-pass-scope'
+  | 'verifier-changed'
 
 export type RequirementSource = 'original' | 'clarification' | 'correction'
 
@@ -152,6 +153,8 @@ export interface EvidenceFingerprint {
   evidenceRevision: string
   /** Present only when the adapter supplied a reliable workspace fingerprint. */
   workspace?: string
+  /** Identity of the effective verifier route/effort that produced or is checking this PASS. */
+  verifierKey?: string
   boundarySeq: number
   gate: 'not-required' | 'satisfied' | 'unsatisfied'
   /** True only when every factor needed for safe cross-window reuse is actual and reliable. */
@@ -168,6 +171,7 @@ export interface EvidenceFingerprintInput {
   evidenceRevision: string
   gate: TestGate
   workspace?: WorkspaceState
+  verifierKey?: string
 }
 
 /** A prior PASS whose unchanged scope may be reused. */
@@ -411,6 +415,8 @@ export interface VerificationSnapshotInput {
   forceFull?: boolean | undefined
   /** Entry-point metadata only; never influences stage inference. */
   trigger?: ReviewTrigger | undefined
+  /** Effective verifier identity; changes invalidate a prior PASS without touching task state. */
+  verifierKey?: string | undefined
 }
 
 /** A compromised or timed-out verification is an ERROR; it is never a pass. */

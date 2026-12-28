@@ -2983,6 +2983,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   const sameIdentity =
     previousPass !== undefined &&
     previousPass.scope.taskKey === taskKey &&
+    previousPass.fingerprint.verifierKey === input.verifierKey &&
     input.sessionId !== undefined &&
     input.projectRoot !== undefined &&
     previousPass.fingerprint.sessionId === input.sessionId &&
@@ -3087,6 +3088,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     evidenceRevision,
     gate,
     ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+    ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
   })
   const truncated: EvidenceTruncation = {
     requirements: requirementTruncated,
@@ -3149,6 +3151,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
       boundarySeq: input.scope.boundarySeq,
       gate: gateState,
       focus: input.scope.focus,
+      ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
     }),
   )
   return {
@@ -3160,6 +3163,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
     requirementRevision: input.requirementRevision,
     evidenceRevision: input.evidenceRevision,
     ...(workspace === undefined ? {} : { workspace }),
+    ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
     boundarySeq: input.scope.boundarySeq,
     gate: gateState,
     cacheable,
@@ -3209,6 +3213,7 @@ export function canReusePass(
   }
   if (prevFp.gate !== fp.gate) blockers.add('gate-changed')
   if (fp.gate === 'unsatisfied') blockers.add('gate-changed')
+  if (prevFp.verifierKey !== fp.verifierKey) blockers.add('verifier-changed')
   if (scope.focus.unresolved.length > 0) blockers.add('unresolved-findings')
   if (prevScope.focus.unresolved.length > 0) blockers.add('unresolved-findings')
   if ((current.previousFindings?.length ?? 0) > 0) blockers.add('unresolved-findings')

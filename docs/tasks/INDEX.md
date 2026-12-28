@@ -13,3 +13,6 @@
 | T-0009 | [托管主动验收：双语文档、校验与未发布记录](T-0009-managed-action-review/TASK.md) |
 | T-0010 | [DSH 插件默认向后兼容的版本范围与本机安装](T-0010-forward-compatible-dsh-range/TASK.md) |
 | T-0011 | [正式发布 0.1.0：无参 verify_task 与统一验收服务](T-0011-verify-task/TASK.md) |
+| T-0012 | [验收模型与推理强度设置及 FortisLoop 设置页](T-0012-verifier-settings/TASK.md) |
+| T-0013 | [插件图标替换为透明 WebP 插画](T-0013-webp-plugin-icon/TASK.md) |
+| T-0014 | [发布 DSH-FortisLoop 0.1.1](T-0014-release-0.1.1/TASK.md) |

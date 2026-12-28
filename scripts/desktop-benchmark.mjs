@@ -177,6 +177,7 @@ function freezeCurrentSource(sourceRoot, destination) {
     'tsconfig.json',
     'tsconfig.build.json',
     'cordis.patch.yml',
+    'icon.webp',
     'icon.svg',
     'LICENSE',
   ]

@@ -113,6 +113,8 @@ interface ReviewInputBase {
   workspace?: WorkspaceState | undefined
   /** Legacy pre-execution candidate; unified `scope.stage` replaces it. */
   pendingAction?: PendingAction | undefined
+  /** Effective verifier identity; a change invalidates cached PASS without resetting task state. */
+  verifierKey?: string | undefined
   verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, report: ActivityReporter) => Promise<VerifyResult>
   /** Optional final freshness check; the adapter supplies the Agent/session identity check. */
   isCurrent?: (() => boolean | Promise<boolean>) | undefined
@@ -459,6 +461,7 @@ export class FortisLoopController {
             ? {}
             : { previousFindings: existingTask.previousFindings }),
           ...(input.readArtifact === undefined ? {} : { readArtifact: input.readArtifact }),
+          ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
           trigger: source,
           ...(answeredPending ? { continuationTurns: [...ledger.answerTurns] } : {}),
         })

@@ -165,6 +165,7 @@ export function preparePluginPackage({ sourceRoot, repoRoot = REPO_ROOT, staging
     'client',
     'locale',
     'docs',
+    'icon.webp',
     'icon.svg',
     'LICENSE',
   ]) {
@@ -177,7 +178,7 @@ export function preparePluginPackage({ sourceRoot, repoRoot = REPO_ROOT, staging
   // package. They do not affect host-side request assembly or verdict logic
   // and are recorded as fallback evidence.
   if (!fs.existsSync(path.join(staging, 'client', 'client.js'))) {
-    for (const name of ['client', 'locale', 'docs', 'icon.svg', 'LICENSE']) {
+    for (const name of ['client', 'locale', 'docs', 'icon.webp', 'icon.svg', 'LICENSE']) {
       if (copyIfPresent(repoRoot, staging, name)) assetFallbacks.push(name)
     }
   }

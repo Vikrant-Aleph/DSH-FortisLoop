@@ -8,6 +8,7 @@ import {
   readTarballEntries,
   validatePackedEntries,
   validateSvg,
+  validateWebp,
   verifyPack,
 } from '../../scripts/verify-pack.mjs'
 import { REPO_ROOT, VERIFY_PACK_SCRIPT, makeTempDir, removeDir } from './helpers.js'
@@ -43,6 +44,14 @@ afterEach(async () => {
 
 const VALID_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g><path d="M0 0h24v24H0z"/></g></svg>'
+const VALID_WEBP_ALPHA = Buffer.from(
+  'UklGRloAAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAgICAgICAAFZQOCAsAAAAsAEAnQEqAwACAAFAJiWgAnS6AASqAADxj/cdgbrxb/9zgf92T/+2T/1IAAA=',
+  'base64',
+)
+const VALID_WEBP_OPAQUE = Buffer.from(
+  'UklGRjgAAABXRUJQVlA4ICwAAACwAQCdASoDAAIAAUAmJaACdLoABKoAAPGP9x2BuvFv/3OB/3ZP/7ZP/UgAAA==',
+  'base64',
+)
 
 async function loadRootPackage(): Promise<RootPackage> {
   return JSON.parse(await readFile(path.join(REPO_ROOT, 'package.json'), 'utf8')) as RootPackage
@@ -72,7 +81,7 @@ function entriesFor(
     ['CONTRIBUTING.md', '# 贡献\n'],
     ['CONTRIBUTING.en.md', '# Contributing\n'],
     ['assets/fortisloop.svg', VALID_SVG],
-    ['icon.svg', VALID_SVG],
+    ['icon.webp', VALID_WEBP_ALPHA],
     ['README.md', '# 说明\n'],
     ['README.en.md', '# README\n'],
     ['CHANGELOG.md', '# 更新日志\n'],
@@ -233,6 +242,28 @@ describe('SVG XML-ish validation', () => {
   })
 })
 
+describe('WebP container validation', () => {
+  it('reads canvas dimensions and the alpha flag for extended and simple files', () => {
+    expect(validateWebp(VALID_WEBP_ALPHA, 'icon')).toEqual({ width: 3, height: 2, hasAlpha: true })
+    expect(validateWebp(VALID_WEBP_OPAQUE, 'icon')).toEqual({ width: 3, height: 2, hasAlpha: false })
+  })
+
+  it('rejects malformed headers, truncated chunks, and an ALPH chunk without its VP8X flag', () => {
+    expect(() => validateWebp(Buffer.from('not a webp'), 'icon')).toThrow(/shorter than a RIFF header/)
+    expect(() => validateWebp(Buffer.from('NOPE0000WEBP'), 'icon')).toThrow(/must start with a RIFF/)
+    expect(() => validateWebp(Buffer.from('RIFF\0\0\0\0WEBX'), 'icon')).toThrow(/RIFF form must be WEBP/)
+    expect(() => validateWebp(VALID_WEBP_OPAQUE.subarray(0, VALID_WEBP_OPAQUE.length - 4), 'icon')).toThrow(
+      /RIFF size/,
+    )
+    const truncated = Buffer.from(VALID_WEBP_OPAQUE)
+    truncated.writeUInt32LE(0xffff, 16)
+    expect(() => validateWebp(truncated, 'icon')).toThrow(/extends past the RIFF payload/)
+    const hiddenAlpha = Buffer.from(VALID_WEBP_ALPHA)
+    hiddenAlpha.writeUInt8(hiddenAlpha.readUInt8(20) & ~0x10, 20)
+    expect(() => validateWebp(hiddenAlpha, 'icon')).toThrow(/ALPH chunk but no VP8X alpha flag/)
+  })
+})
+
 describe('packed entry validation', () => {
   it('accepts a complete synthetic tarball whose dist entry imports a packed module', async () => {
     const root = await loadRootPackage()
@@ -242,6 +273,7 @@ describe('packed entry validation', () => {
     expect(result.files).toContain('dist/index.js')
     expect(result.files).toContain('dist/core/helper.js')
     expect(result.files).toContain('assets/fortisloop.svg')
+    expect(result.files).toContain('icon.webp')
     expect(result.files).toEqual([...result.files].sort())
   })
 
@@ -261,7 +293,7 @@ describe('packed entry validation', () => {
     'CONTRIBUTING.md',
     'CONTRIBUTING.en.md',
     'assets/fortisloop.svg',
-    'icon.svg',
+    'icon.webp',
     'README.md',
     'README.en.md',
     'CHANGELOG.md',
@@ -467,15 +499,15 @@ describe('packed entry validation', () => {
     )
   })
 
-  it('rejects SVG assets larger than 256 KiB or not well-formed XML', async () => {
+  it('rejects oversized or invalid icon assets and malformed SVG brand assets', async () => {
     const root = await loadRootPackage()
-    const huge = Buffer.concat([Buffer.from('<svg/>'), Buffer.alloc(256 * 1024, 0x20)])
+    const huge = Buffer.concat([VALID_WEBP_ALPHA, Buffer.alloc(256 * 1024, 0x20)])
     expect(huge.length).toBeGreaterThan(256 * 1024)
     const oversized = entriesFor(root).map((entry) =>
-      entry.name === 'package/icon.svg' ? { ...entry, size: huge.length, data: huge } : entry,
+      entry.name === 'package/icon.webp' ? { ...entry, size: huge.length, data: huge } : entry,
     )
     expect(() => validatePackedEntries(oversized, root)).toThrow(
-      /package\/icon\.svg is \d+ bytes, above the 262144-byte \(256 KiB\) limit/,
+      /package\/icon\.webp is \d+ bytes, above the 262144-byte \(256 KiB\) limit/,
     )
 
     const broken = entriesFor(root).map((entry) =>
@@ -485,6 +517,22 @@ describe('packed entry validation', () => {
     )
     expect(() => validatePackedEntries(broken, root)).toThrow(
       /package\/assets\/fortisloop\.svg closes <\/svg>/,
+    )
+
+    const opaque = entriesFor(root).map((entry) =>
+      entry.name === 'package/icon.webp'
+        ? { ...entry, size: VALID_WEBP_OPAQUE.length, data: VALID_WEBP_OPAQUE }
+        : entry,
+    )
+    expect(() => validatePackedEntries(opaque, root)).toThrow(
+      /package\/icon\.webp must preserve an alpha channel/,
+    )
+
+    const invalid = entriesFor(root).map((entry) =>
+      entry.name === 'package/icon.webp' ? { ...entry, data: Buffer.from('not a webp') } : entry,
+    )
+    expect(() => validatePackedEntries(invalid, root)).toThrow(
+      /package\/icon\.webp is shorter than a RIFF header/,
     )
   })
 })

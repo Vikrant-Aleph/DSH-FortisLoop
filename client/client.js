@@ -46,6 +46,12 @@ window.__ModuleLoader__.load({
     )
     const STATUS_PATH = 'api/fortisloop.status'
     const POLL_MS = 800
+    const SETTINGS_SECTION_ID = 'fortisloop'
+    const SETTINGS_NAMESPACE = 'fortisloop'
+    // Host Config fields. Leaving either absent in the user layer follows the
+    // current session; presence is the override, including reasoning "off".
+    const SETTINGS_MODEL_FIELD = 'acceptanceModel'
+    const SETTINGS_REASONING_FIELD = 'acceptanceReasoningEffort'
     const ACTIVITY_KINDS = new Set([
       'thinking',
       'read',
@@ -100,6 +106,45 @@ window.__ModuleLoader__.load({
         'activity.tools': 'Call tool',
         'activity.input': 'Input',
         'activity.output': 'Output',
+        'settings.nav': 'FortisLoop',
+        'settings.title': 'FortisLoop',
+        'settings.intro':
+          'Choose the model and reasoning effort used for acceptance checks. Unset fields follow the current session unless the deployment provides a value.',
+        'settings.model.label': 'Acceptance model',
+        'settings.model.hint':
+          "Leave unset to use the current session's model. Changing the model sends the task content and evidence required for acceptance to the selected provider.",
+        'settings.model.hintInherited':
+          'Leave unset to inherit the deployment value. Changing the model sends the task content and evidence required for acceptance to the selected provider.',
+        'settings.model.follow': 'Follow current session',
+        'settings.model.unavailable': 'Saved but currently unavailable',
+        'settings.reasoning.label': 'Reasoning effort',
+        'settings.reasoning.hint':
+          "Leave unset to follow the current session's reasoning effort; an overridden model that cannot use it falls back to that model's default. While the model follows the session, options come from all configured models.",
+        'settings.reasoning.hintInherited':
+          "Leave unset to inherit the deployment value; an overridden model that cannot use it falls back to that model's default. While the model follows the session, options come from all configured models.",
+        'settings.reasoning.follow': 'Follow current session',
+        'settings.reasoning.off': 'Off · reasoning disabled',
+        'settings.reasoning.unavailable': 'currently unavailable',
+        'settings.reasoning.unsupported': 'not supported by the selected model',
+        'settings.reasoning.none': 'No reasoning levels are advertised.',
+        'settings.override': 'Overridden',
+        'settings.clear': 'Clear',
+        'settings.clearAll': 'Clear both',
+        'settings.save': 'Save',
+        'settings.saving': 'Saving…',
+        'settings.saved': 'Saved.',
+        'settings.saveFailed': 'The deployment did not accept these values. Your draft was kept.',
+        'settings.discard': 'Discard changes',
+        'settings.conflict': 'Settings changed elsewhere. Discard your draft and try again.',
+        'settings.loading': 'Loading settings…',
+        'settings.unavailable': 'FortisLoop settings are not available right now.',
+        'settings.readOnly': 'This deployment stores settings read-only.',
+        'settings.catalog.loading': 'Loading models…',
+        'settings.catalog.error': 'Models could not be loaded',
+        'settings.catalog.partial': 'Some providers could not be loaded; their models are not shown.',
+        'settings.catalog.retry': 'Retry',
+        'settings.catalog.empty': 'No model provider currently advertises a model.',
+        'settings.invalid.reasoning': 'The selected reasoning effort is not supported by the selected model.',
       },
       zh: {
         reviewing: '正在验收…',
@@ -125,6 +170,45 @@ window.__ModuleLoader__.load({
         'activity.tools': '调用工具',
         'activity.input': '输入',
         'activity.output': '输出',
+        'settings.nav': 'FortisLoop',
+        'settings.title': 'FortisLoop',
+        'settings.intro':
+          '选择独立验收使用的模型和推理强度。未设置的项目跟随当前会话；若部署配置提供了值，则沿用部署配置。',
+        'settings.model.label': '验收模型',
+        'settings.model.hint':
+          '不设置时使用当前会话的模型。更换模型后，验收所需的任务内容与证据将发送给所选提供方。',
+        'settings.model.hintInherited':
+          '不设置时沿用部署配置。更换模型后，验收所需的任务内容与证据将发送给所选提供方。',
+        'settings.model.follow': '跟随当前会话',
+        'settings.model.unavailable': '已保存但当前不可用',
+        'settings.reasoning.label': '推理强度',
+        'settings.reasoning.hint':
+          '不设置时跟随当前会话的推理强度；若所选模型不支持该强度，则使用该模型的默认强度。模型跟随会话时，选项来自所有已配置的模型。',
+        'settings.reasoning.hintInherited':
+          '不设置时沿用部署配置；若所选模型不支持该强度，则使用该模型的默认强度。模型跟随会话时，选项来自所有已配置的模型。',
+        'settings.reasoning.follow': '跟随当前会话',
+        'settings.reasoning.off': '关闭 · 不进行推理',
+        'settings.reasoning.unavailable': '当前不可用',
+        'settings.reasoning.unsupported': '所选模型不支持',
+        'settings.reasoning.none': '当前没有可选的推理强度。',
+        'settings.override': '已覆盖',
+        'settings.clear': '清除',
+        'settings.clearAll': '全部清除',
+        'settings.save': '保存',
+        'settings.saving': '正在保存…',
+        'settings.saved': '已保存。',
+        'settings.saveFailed': '部署未接受这些值，草稿已保留。',
+        'settings.discard': '放弃更改',
+        'settings.conflict': '设置已在其他位置更新。请放弃草稿后重试。',
+        'settings.loading': '正在加载设置…',
+        'settings.unavailable': 'FortisLoop 设置当前不可用。',
+        'settings.readOnly': '此部署的设置是只读的。',
+        'settings.catalog.loading': '正在加载模型…',
+        'settings.catalog.error': '无法加载模型',
+        'settings.catalog.partial': '部分提供方未能加载，其模型未显示。',
+        'settings.catalog.retry': '重试',
+        'settings.catalog.empty': '当前没有模型提供方提供可用模型。',
+        'settings.invalid.reasoning': '所选模型不支持所选的推理强度。',
       },
     }
 
@@ -1037,6 +1121,953 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const SETTINGS_CSS = `
+      .fl-set { display: flex; flex-direction: column; gap: 24px; width: 100%; min-width: 0; max-width: 720px; color: var(--dsw-alias-label-primary); }
+      .fl-set-heading { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+      .fl-set-title { margin: 0; font-size: 18px; line-height: 28px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .fl-set-intro { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
+      .fl-set-card { min-width: 0; padding: 0 16px; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }
+      .fl-set-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; }
+      .fl-set-field + .fl-set-field, .fl-set-field + .fl-set-footer { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+      .fl-set-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .fl-set-label { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .fl-set-badges { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+      .fl-set-tag { padding: 1px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xs); font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+      .fl-set-clear { border: none; background: none; padding: 0; font: inherit; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+      .fl-set-clear:disabled { opacity: 0.6; cursor: default; }
+      @media (hover: hover) { .fl-set-clear:hover:not(:disabled) { color: var(--dsw-alias-label-primary); } }
+      .fl-set-select { box-sizing: border-box; width: 100%; max-width: 360px; height: 32px; padding: 0 32px 0 10px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); appearance: none; background-color: var(--dsw-alias-bg-layer-1); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 12px 12px; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+      .fl-set-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+      .fl-set-select:disabled { opacity: 0.6; cursor: default; }
+      .fl-set-hint, .fl-set-warning, .fl-set-error, .fl-set-success { margin: 0; font-size: 12px; line-height: 1.5; }
+      .fl-set-hint { color: var(--dsw-alias-label-tertiary); }
+      .fl-set-warning { color: var(--dsw-alias-state-warn-label); }
+      .fl-set-error { color: var(--dsw-alias-state-error-primary); }
+      .fl-set-success { color: var(--dsw-alias-state-success-primary); }
+      .fl-set-catalog { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .fl-set-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 16px 0; }
+      .fl-set-footer-status { display: flex; flex: 1; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+      .fl-set-button { appearance: none; box-sizing: border-box; height: 34px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--dsw-radius-md); font: inherit; font-size: 13px; line-height: 1.5; cursor: pointer; }
+      .fl-set-button:disabled { opacity: 0.4; cursor: default; }
+      .fl-set-button:focus-visible, .fl-set-clear:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+      .fl-set-save { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-3); }
+      .fl-set-secondary { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }
+      @media (hover: hover) { .fl-set-secondary:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } }
+    `
+
+    function settingsObject(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
+    }
+
+    function settingsHasOwn(value, key) {
+      return value !== null && typeof value === 'object' && Object.hasOwn(value, key)
+    }
+
+    function settingsText(value, fallback) {
+      return typeof value === 'string' && value.length > 0 ? value : fallback
+    }
+
+    function settingsModelOf(value) {
+      const model = settingsObject(value)
+      if (model === undefined) return null
+      const provider = settingsText(model.provider, '')
+      const id = settingsText(model.model, '')
+      return provider.length > 0 && id.length > 0 ? { provider, model: id } : null
+    }
+
+    function settingsReasoningOf(value) {
+      return typeof value === 'string' && value.length > 0 ? value : null
+    }
+
+    function settingsSameModel(left, right) {
+      if (left === null || right === null) return left === right
+      return left.provider === right.provider && left.model === right.model
+    }
+
+    function settingsRouteKey(route) {
+      return route === null ? '' : JSON.stringify([route.provider, route.model])
+    }
+
+    function settingsRouteFromKey(key) {
+      if (key === '') return null
+      try {
+        const parsed = JSON.parse(key)
+        return Array.isArray(parsed) &&
+          parsed.length === 2 &&
+          settingsText(parsed[0], '').length > 0 &&
+          settingsText(parsed[1], '').length > 0
+          ? { provider: parsed[0], model: parsed[1] }
+          : undefined
+      } catch (_invalidRoute) {
+        return undefined
+      }
+    }
+
+    function settingsHostState(snapshot) {
+      const user = settingsObject(snapshot?.user)
+      const value = settingsObject(snapshot?.value)
+      const base = settingsObject(snapshot?.base)
+      const modelOverridden = settingsHasOwn(user, SETTINGS_MODEL_FIELD)
+      const reasoningOverridden = settingsHasOwn(user, SETTINGS_REASONING_FIELD)
+      return {
+        modelOverridden,
+        reasoningOverridden,
+        userModel: modelOverridden ? settingsModelOf(user?.[SETTINGS_MODEL_FIELD]) : null,
+        userReasoning: reasoningOverridden ? settingsReasoningOf(user?.[SETTINGS_REASONING_FIELD]) : null,
+        model: settingsModelOf(value?.[SETTINGS_MODEL_FIELD]),
+        reasoning: settingsReasoningOf(value?.[SETTINGS_REASONING_FIELD]),
+        baseModel: settingsModelOf(base?.[SETTINGS_MODEL_FIELD]),
+        baseReasoning: settingsReasoningOf(base?.[SETTINGS_REASONING_FIELD]),
+      }
+    }
+
+    function settingsCatalogGroups(value, modelDirectories) {
+      const catalog = settingsObject(value)
+      const rawGroups = catalog !== undefined && Array.isArray(catalog.groups) ? catalog.groups : []
+      let groups = rawGroups
+      if (typeof modelDirectories?.pickerGroups === 'function') {
+        try {
+          groups = modelDirectories.pickerGroups(rawGroups)
+        } catch (_pickerFailure) {
+          groups = rawGroups
+        }
+      }
+      if (!Array.isArray(groups)) groups = rawGroups
+      return groups.flatMap((group) => {
+        if (
+          settingsObject(group) === undefined ||
+          typeof group.id !== 'string' ||
+          group.id.length === 0 ||
+          !Array.isArray(group.models)
+        ) {
+          return []
+        }
+        const models = group.models.flatMap((model) => {
+          if (settingsObject(model) === undefined || typeof model.id !== 'string' || model.id.length === 0) {
+            return []
+          }
+          const rawReasoning = settingsObject(model.reasoning)
+          const efforts =
+            rawReasoning !== undefined && Array.isArray(rawReasoning.efforts)
+              ? rawReasoning.efforts.flatMap((effort) => {
+                  if (
+                    settingsObject(effort) === undefined ||
+                    typeof effort.id !== 'string' ||
+                    effort.id.length === 0
+                  ) {
+                    return []
+                  }
+                  return [{ id: effort.id, name: settingsText(effort.name, effort.id) }]
+                })
+              : undefined
+          return [
+            {
+              id: model.id,
+              name: settingsText(model.name, model.id),
+              ...(efforts === undefined ? {} : { reasoning: { efforts } }),
+            },
+          ]
+        })
+        return [{ id: group.id, name: settingsText(group.name, group.id), models }]
+      })
+    }
+
+    function settingsFindModel(groups, route) {
+      if (route === null) return undefined
+      return groups
+        .find((group) => group.id === route.provider)
+        ?.models.find((model) => model.id === route.model)
+    }
+
+    function settingsEffortCandidates(groups, modelRoute) {
+      const efforts = new Map()
+      const add = (effort) => {
+        efforts.set(effort.id, effort)
+      }
+      if (modelRoute !== null) {
+        for (const effort of settingsFindModel(groups, modelRoute)?.reasoning?.efforts ?? []) add(effort)
+      } else {
+        for (const group of groups) {
+          for (const model of group.models) {
+            for (const effort of model.reasoning?.efforts ?? []) add(effort)
+          }
+        }
+      }
+      return [...efforts.values()]
+    }
+
+    function settingsReasoningInvalid(groups, modelRoute, reasoning) {
+      if (reasoning === null) return false
+      if (modelRoute !== null) {
+        const model = settingsFindModel(groups, modelRoute)
+        // A saved route whose provider or model is no longer advertised keeps
+        // its stored pair; Host resolution reports the exact failure at use.
+        if (model === undefined) return false
+        return !(model.reasoning?.efforts ?? []).some((effort) => effort.id === reasoning)
+      }
+      const candidates = settingsEffortCandidates(groups, null)
+      if (candidates.length === 0) return false
+      return !candidates.some((effort) => effort.id === reasoning)
+    }
+
+    class FortisLoopSettingsController {
+      constructor(form, modelDirectories) {
+        this.form = form
+        this.modelDirectories = modelDirectories
+        this.catalogState = modelDirectories?.catalogState
+        this.listeners = new Set()
+        this.disposed = false
+        this.saving = false
+        this.failed = false
+        this.conflict = false
+        this.saved = false
+        this.savedRevision = undefined
+        this.draftModel = undefined
+        this.draftReasoning = undefined
+        this.draftRevision = undefined
+        this.unsubscribeForm = undefined
+        this.unsubscribeCatalog = undefined
+      }
+
+      subscribe(listener) {
+        if (this.disposed || typeof listener !== 'function') return () => {}
+        this.listeners.add(listener)
+        if (this.unsubscribeForm === undefined) {
+          this.unsubscribeForm =
+            typeof this.form.subscribe === 'function'
+              ? this.form.subscribe(() => this.onFormChange())
+              : () => {}
+          this.unsubscribeCatalog =
+            typeof this.catalogState?.subscribe === 'function'
+              ? this.catalogState.subscribe(() => this.publish())
+              : () => {}
+          // The mounted page is the only reason this plugin asks for the shared
+          // catalog; an unopened settings page keeps no subscriptions.
+          try {
+            const pending = this.modelDirectories?.readCatalog?.()
+            if (pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
+          } catch (_catalogFailure) {
+            // The shared catalog state reports discovery failures to the page.
+          }
+        }
+        return () => {
+          this.listeners.delete(listener)
+          if (this.listeners.size > 0 || this.disposed) return
+          this.unsubscribeForm?.()
+          this.unsubscribeCatalog?.()
+          this.unsubscribeForm = undefined
+          this.unsubscribeCatalog = undefined
+        }
+      }
+
+      publish() {
+        if (this.disposed) return
+        for (const listener of [...this.listeners]) listener()
+      }
+
+      dispose() {
+        if (this.disposed) return
+        this.disposed = true
+        this.unsubscribeForm?.()
+        this.unsubscribeCatalog?.()
+        this.listeners.clear()
+      }
+
+      catalogSnapshot() {
+        if (typeof this.catalogState?.getSnapshot !== 'function') {
+          return { status: 'error', value: undefined, partial: false }
+        }
+        const snapshot = this.catalogState.getSnapshot()
+        const value = settingsObject(snapshot?.value)
+        return {
+          status: snapshot?.status === 'ready' || snapshot?.status === 'error' ? snapshot.status : 'loading',
+          value,
+          partial: Array.isArray(value?.failures) && value.failures.length > 0,
+        }
+      }
+
+      hasDraft() {
+        return this.draftModel !== undefined || this.draftReasoning !== undefined
+      }
+
+      desiredModel(host) {
+        if (this.draftModel !== undefined) return this.draftModel === null ? host.baseModel : this.draftModel
+        return host.model
+      }
+
+      desiredReasoning(host) {
+        if (this.draftReasoning !== undefined) {
+          return this.draftReasoning === null ? host.baseReasoning : this.draftReasoning
+        }
+        return host.reasoning
+      }
+
+      matchesHost() {
+        const host = settingsHostState(this.form.getSnapshot())
+        const modelPresent = this.draftModel !== undefined ? this.draftModel !== null : host.modelOverridden
+        const modelValue = this.draftModel !== undefined ? this.draftModel : host.userModel
+        const reasoningPresent =
+          this.draftReasoning !== undefined ? this.draftReasoning !== null : host.reasoningOverridden
+        const reasoningValue = this.draftReasoning !== undefined ? this.draftReasoning : host.userReasoning
+        return (
+          modelPresent === host.modelOverridden &&
+          (!modelPresent || settingsSameModel(modelValue, host.userModel)) &&
+          reasoningPresent === host.reasoningOverridden &&
+          (!reasoningPresent || reasoningValue === host.userReasoning)
+        )
+      }
+
+      getSnapshot() {
+        const form = this.form.getSnapshot()
+        const catalog = this.catalogSnapshot()
+        const groups = settingsCatalogGroups(catalog.value, this.modelDirectories)
+        const host = settingsHostState(form)
+        const model = this.desiredModel(host)
+        const reasoning = this.desiredReasoning(host)
+        const invalidReason = settingsReasoningInvalid(groups, model, reasoning) ? 'reasoning' : null
+        const ready = form.status === 'ready' && form.writable === true
+        const modelOverridden =
+          this.draftModel !== undefined ? this.draftModel !== null : host.modelOverridden
+        const reasoningOverridden =
+          this.draftReasoning !== undefined ? this.draftReasoning !== null : host.reasoningOverridden
+        const dirty = this.hasDraft()
+        return {
+          formStatus: form.status,
+          writable: form.writable === true,
+          catalogStatus: catalog.status,
+          catalogPartial: catalog.partial,
+          groups,
+          modelCount: groups.reduce((count, group) => count + group.models.length, 0),
+          baseModel: host.baseModel !== null,
+          baseReasoning: host.baseReasoning !== null,
+          model,
+          reasoning,
+          modelOverridden,
+          reasoningOverridden,
+          invalidReason,
+          saving: this.saving,
+          failed: this.failed,
+          conflict: this.conflict,
+          saved: this.saved,
+          dirty,
+          canSave: ready && !this.saving && !this.conflict && invalidReason === null && dirty,
+          canClearAll:
+            ready &&
+            !this.saving &&
+            (dirty ||
+              (this.draftModel === undefined && host.modelOverridden) ||
+              (this.draftReasoning === undefined && host.reasoningOverridden)),
+        }
+      }
+
+      beginDraft(snapshot) {
+        if (!this.hasDraft()) this.draftRevision = snapshot.revision
+      }
+
+      clearDraft() {
+        this.draftModel = undefined
+        this.draftReasoning = undefined
+        this.draftRevision = undefined
+        this.failed = false
+        this.conflict = false
+      }
+
+      afterEdit() {
+        if (!this.hasDraft()) {
+          this.conflict = false
+          this.draftRevision = undefined
+        }
+        this.failed = false
+        this.saved = false
+        this.savedRevision = undefined
+        this.publish()
+      }
+
+      editable(snapshot) {
+        return (
+          !this.disposed &&
+          !this.saving &&
+          !this.conflict &&
+          snapshot.status === 'ready' &&
+          snapshot.writable === true
+        )
+      }
+
+      stageModel(desired) {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        const host = settingsHostState(snapshot)
+        const currentPresent = this.draftModel !== undefined ? this.draftModel !== null : host.modelOverridden
+        const currentValue = this.draftModel !== undefined ? this.draftModel : host.userModel
+        if (
+          currentPresent === (desired !== null) &&
+          (desired === null || settingsSameModel(currentValue, desired))
+        ) {
+          return
+        }
+        const sameAsHost =
+          desired === null
+            ? !host.modelOverridden
+            : host.modelOverridden && settingsSameModel(desired, host.userModel)
+        this.beginDraft(snapshot)
+        this.draftModel = sameAsHost
+          ? undefined
+          : desired === null
+            ? null
+            : { provider: desired.provider, model: desired.model }
+        this.afterEdit()
+      }
+
+      stageReasoning(desired) {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        const host = settingsHostState(snapshot)
+        const currentPresent =
+          this.draftReasoning !== undefined ? this.draftReasoning !== null : host.reasoningOverridden
+        const currentValue = this.draftReasoning !== undefined ? this.draftReasoning : host.userReasoning
+        if (currentPresent === (desired !== null) && (desired === null || currentValue === desired)) return
+        const sameAsHost =
+          desired === null
+            ? !host.reasoningOverridden
+            : host.reasoningOverridden && desired === host.userReasoning
+        this.beginDraft(snapshot)
+        this.draftReasoning = sameAsHost ? undefined : desired
+        this.afterEdit()
+      }
+
+      selectModel(route) {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        if (route === null) {
+          this.stageModel(null)
+          return
+        }
+        if (settingsModelOf(route) === null) return
+        const host = settingsHostState(snapshot)
+        const known =
+          settingsFindModel(
+            settingsCatalogGroups(this.catalogSnapshot().value, this.modelDirectories),
+            route,
+          ) !== undefined ||
+          settingsSameModel(route, host.userModel) ||
+          settingsSameModel(route, host.model) ||
+          (this.draftModel !== undefined &&
+            this.draftModel !== null &&
+            settingsSameModel(route, this.draftModel))
+        if (!known) return
+        this.stageModel(route)
+      }
+
+      selectReasoning(effort) {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        if (effort === null) {
+          this.stageReasoning(null)
+          return
+        }
+        if (typeof effort !== 'string' || effort.length === 0) return
+        const host = settingsHostState(snapshot)
+        const model = this.desiredModel(host)
+        const known =
+          settingsEffortCandidates(
+            settingsCatalogGroups(this.catalogSnapshot().value, this.modelDirectories),
+            model,
+          ).some((candidate) => candidate.id === effort) ||
+          host.userReasoning === effort ||
+          host.reasoning === effort ||
+          (this.draftReasoning !== undefined && this.draftReasoning === effort)
+        if (!known) return
+        this.stageReasoning(effort)
+      }
+
+      clearAll() {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        const host = settingsHostState(snapshot)
+        this.beginDraft(snapshot)
+        this.draftModel = host.modelOverridden ? null : undefined
+        this.draftReasoning = host.reasoningOverridden ? null : undefined
+        if (!this.hasDraft()) {
+          this.draftRevision = undefined
+          this.conflict = false
+        }
+        this.failed = false
+        this.saved = false
+        this.savedRevision = undefined
+        this.publish()
+      }
+
+      discard() {
+        if (this.saving) return
+        this.clearDraft()
+        this.saved = false
+        this.savedRevision = undefined
+        this.publish()
+      }
+
+      retryCatalog() {
+        if (this.disposed) return
+        try {
+          const pending = this.modelDirectories?.refreshCatalog?.()
+          if (pending !== undefined && typeof pending.catch === 'function') pending.catch(() => {})
+        } catch (_refreshFailure) {
+          // The shared catalog state reports the failure; the page keeps its draft.
+        }
+        this.publish()
+      }
+
+      onFormChange() {
+        if (this.disposed) return
+        const snapshot = this.form.getSnapshot()
+        if (!this.saving) {
+          if (!this.hasDraft()) {
+            if (this.saved && snapshot.revision !== this.savedRevision) {
+              this.saved = false
+              this.savedRevision = undefined
+            }
+          } else if (snapshot.revision !== this.draftRevision) {
+            if (this.matchesHost()) {
+              this.clearDraft()
+              this.saved = false
+              this.savedRevision = undefined
+            } else {
+              this.conflict = true
+            }
+          }
+        }
+        this.publish()
+      }
+
+      async save() {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot)) return
+        const host = settingsHostState(snapshot)
+        const model = this.desiredModel(host)
+        const reasoning = this.desiredReasoning(host)
+        if (
+          settingsReasoningInvalid(
+            settingsCatalogGroups(this.catalogSnapshot().value, this.modelDirectories),
+            model,
+            reasoning,
+          )
+        ) {
+          this.publish()
+          return
+        }
+        const ops = []
+        if (this.draftModel !== undefined) {
+          ops.push(
+            this.draftModel === null
+              ? { op: 'unset', path: [SETTINGS_MODEL_FIELD] }
+              : {
+                  op: 'set',
+                  path: [SETTINGS_MODEL_FIELD],
+                  value: { provider: this.draftModel.provider, model: this.draftModel.model },
+                },
+          )
+        }
+        if (this.draftReasoning !== undefined) {
+          ops.push(
+            this.draftReasoning === null
+              ? { op: 'unset', path: [SETTINGS_REASONING_FIELD] }
+              : { op: 'set', path: [SETTINGS_REASONING_FIELD], value: this.draftReasoning },
+          )
+        }
+        if (ops.length === 0) return
+        const revision = this.draftRevision ?? snapshot.revision
+        if (this.hasDraft() && snapshot.revision !== revision) {
+          this.conflict = true
+          this.publish()
+          return
+        }
+        this.saving = true
+        this.failed = false
+        this.conflict = false
+        this.saved = false
+        this.savedRevision = undefined
+        this.publish()
+        let accepted = false
+        try {
+          accepted = await this.form.mutate(ops, revision)
+        } catch (_saveFailure) {
+          accepted = false
+        }
+        if (this.disposed) return
+        this.saving = false
+        const latest = this.form.getSnapshot()
+        if (latest.revision !== revision) this.conflict = true
+        if (accepted && this.matchesHost()) {
+          this.draftModel = undefined
+          this.draftReasoning = undefined
+          this.draftRevision = undefined
+          this.failed = false
+          this.conflict = false
+          this.saved = true
+          this.savedRevision = latest.revision
+        } else {
+          this.failed = true
+          this.saved = false
+          this.savedRevision = undefined
+        }
+        this.publish()
+      }
+    }
+
+    function settingsOption(key, value, label, disabled) {
+      return h(
+        'option',
+        {
+          key,
+          value,
+          ...(disabled === true ? { disabled: true } : {}),
+        },
+        label,
+      )
+    }
+
+    function settingsFieldHead(kind, labelKey, selectId, overridden, disabled, t, onClear) {
+      return h(
+        'div',
+        { key: 'head', className: 'fl-set-head' },
+        h('label', { key: 'label', className: 'fl-set-label', htmlFor: selectId }, t(labelKey)),
+        overridden
+          ? h(
+              'span',
+              { key: 'badges', className: 'fl-set-badges' },
+              h('span', { key: 'tag', className: 'fl-set-tag' }, t('settings.override')),
+              h(
+                'button',
+                {
+                  key: 'clear',
+                  type: 'button',
+                  className: 'fl-set-clear',
+                  disabled,
+                  [`data-fortisloop-settings-clear-${kind}`]: 'true',
+                  onClick: onClear,
+                },
+                t('settings.clear'),
+              ),
+            )
+          : null,
+      )
+    }
+
+    function FortisLoopSettings(props) {
+      const controller = props.controller
+      const fallbackT = (key) => DICTIONARIES.en[key] ?? key
+      const t = typeof props.t === 'function' ? props.t : fallbackT
+      const [, setVersion] = React.useState(0)
+      React.useEffect(() => {
+        if (controller === undefined || controller === null) return undefined
+        return controller.subscribe(() => setVersion((version) => version + 1))
+      }, [controller])
+      if (controller === undefined || controller === null) return null
+      const state = controller.getSnapshot()
+      const rootProps = {
+        className: 'fl-set',
+        'data-fortisloop-settings': state.formStatus,
+        'data-fortisloop-settings-catalog': state.catalogStatus,
+        'data-fortisloop-settings-dirty': state.dirty ? 'true' : 'false',
+      }
+      const status = (kind, tone, key, role = 'status', id) =>
+        h(
+          'p',
+          {
+            key: kind,
+            ...(id === undefined ? {} : { id }),
+            role,
+            className: `fl-set-${tone}`,
+            'data-fortisloop-settings-status': kind,
+          },
+          t(key),
+        )
+      const textButton = (key, attr, label, onClick, extra = {}) =>
+        h(
+          'button',
+          { key, type: 'button', className: 'fl-set-clear', [attr]: 'true', ...extra, onClick },
+          label,
+        )
+      const actionButton = (key, attr, className, label, disabled, onClick) =>
+        h('button', { key, type: 'button', className, disabled, [attr]: 'true', onClick }, label)
+      const heading = h(
+        'div',
+        { key: 'heading', className: 'fl-set-heading' },
+        h('h2', { className: 'fl-set-title' }, t('settings.title')),
+        h('p', { className: 'fl-set-intro' }, t('settings.intro')),
+      )
+      if (state.formStatus !== 'ready') {
+        const kind = state.formStatus === 'loading' ? 'loading' : 'unavailable'
+        return h(
+          'div',
+          rootProps,
+          h('style', { key: 'style' }, SETTINGS_CSS),
+          heading,
+          status(kind, 'hint', state.formStatus === 'loading' ? 'settings.loading' : 'settings.unavailable'),
+        )
+      }
+      const disabled = !state.writable || state.saving || state.conflict
+      const catalogFeedback = []
+      if (state.catalogStatus === 'loading') {
+        catalogFeedback.push(status('catalog-loading', 'hint', 'settings.catalog.loading'))
+      } else if (state.catalogStatus === 'error') {
+        catalogFeedback.push(
+          h(
+            'div',
+            { key: 'catalog-error', className: 'fl-set-catalog' },
+            status('catalog-error', 'error', 'settings.catalog.error'),
+            textButton(
+              'catalog-retry',
+              'data-fortisloop-settings-retry',
+              t('settings.catalog.retry'),
+              () => controller.retryCatalog(),
+              { disabled: state.saving },
+            ),
+          ),
+        )
+      } else if (state.modelCount === 0) {
+        catalogFeedback.push(status('catalog-empty', 'hint', 'settings.catalog.empty'))
+      }
+      if (state.catalogPartial) {
+        catalogFeedback.push(status('catalog-partial', 'warning', 'settings.catalog.partial'))
+      }
+
+      const modelOptions = []
+      const seenModelKeys = new Set()
+      if (!state.baseModel || state.model === null) {
+        modelOptions.push(settingsOption('follow', '', t('settings.model.follow')))
+        seenModelKeys.add('')
+      }
+      state.groups.forEach((group, groupIndex) => {
+        const options = []
+        for (const model of group.models) {
+          const route = { provider: group.id, model: model.id }
+          const key = settingsRouteKey(route)
+          if (seenModelKeys.has(key)) continue
+          seenModelKeys.add(key)
+          options.push(settingsOption(`model:${key}`, key, model.name))
+        }
+        if (options.length > 0) {
+          modelOptions.push(
+            h('optgroup', { key: `group:${groupIndex}:${group.id}`, label: group.name }, ...options),
+          )
+        }
+      })
+      if (state.model !== null) {
+        const key = settingsRouteKey(state.model)
+        if (!seenModelKeys.has(key)) {
+          modelOptions.push(
+            h(
+              'optgroup',
+              { key: 'unavailable-model', label: t('settings.model.unavailable') },
+              settingsOption(`unavailable-model:${key}`, key, `${state.model.provider}/${state.model.model}`),
+            ),
+          )
+        }
+      }
+
+      const efforts = settingsEffortCandidates(state.groups, state.model)
+      const reasoningOptions = []
+      const seenEfforts = new Set()
+      if (!state.baseReasoning || state.reasoning === null) {
+        reasoningOptions.push(settingsOption('follow', '', t('settings.reasoning.follow')))
+        seenEfforts.add('')
+      }
+      for (const effort of efforts) {
+        if (seenEfforts.has(effort.id)) continue
+        seenEfforts.add(effort.id)
+        reasoningOptions.push(
+          settingsOption(
+            `effort:${effort.id}`,
+            effort.id,
+            effort.id === 'off' ? t('settings.reasoning.off') : effort.name,
+          ),
+        )
+      }
+      if (state.reasoning !== null && !seenEfforts.has(state.reasoning)) {
+        const found = state.model === null ? undefined : settingsFindModel(state.groups, state.model)
+        const label = state.reasoning === 'off' ? t('settings.reasoning.off') : state.reasoning
+        const suffix = t(
+          found !== undefined ? 'settings.reasoning.unsupported' : 'settings.reasoning.unavailable',
+        )
+        reasoningOptions.push(
+          settingsOption(
+            `unavailable-effort:${state.reasoning}`,
+            state.reasoning,
+            `${label} · ${suffix}`,
+            true,
+          ),
+        )
+      }
+
+      const fields = [
+        h(
+          'div',
+          { key: 'model', className: 'fl-set-field' },
+          settingsFieldHead(
+            'model',
+            'settings.model.label',
+            'fl-settings-model',
+            state.modelOverridden,
+            disabled,
+            t,
+            () => controller.stageModel(null),
+          ),
+          h(
+            'select',
+            {
+              id: 'fl-settings-model',
+              className: 'fl-set-select',
+              'aria-label': t('settings.model.label'),
+              'aria-describedby': 'fl-settings-model-hint',
+              'data-fortisloop-settings-model': 'true',
+              value: settingsRouteKey(state.model),
+              disabled,
+              onChange: (event) => {
+                const route = settingsRouteFromKey(event.target.value)
+                if (route !== undefined) controller.selectModel(route)
+              },
+            },
+            ...modelOptions,
+          ),
+          h(
+            'p',
+            { id: 'fl-settings-model-hint', className: 'fl-set-hint' },
+            t(state.baseModel ? 'settings.model.hintInherited' : 'settings.model.hint'),
+          ),
+        ),
+      ]
+      const reasoningNodes = [
+        settingsFieldHead(
+          'reasoning',
+          'settings.reasoning.label',
+          'fl-settings-reasoning',
+          state.reasoningOverridden,
+          disabled,
+          t,
+          () => controller.stageReasoning(null),
+        ),
+        h(
+          'select',
+          {
+            key: 'select',
+            id: 'fl-settings-reasoning',
+            className: 'fl-set-select',
+            'aria-label': t('settings.reasoning.label'),
+            'aria-describedby':
+              state.invalidReason === null
+                ? 'fl-settings-reasoning-hint'
+                : 'fl-settings-reasoning-hint fl-settings-reasoning-invalid',
+            'aria-invalid': state.invalidReason === null ? undefined : true,
+            'data-fortisloop-settings-reasoning': 'true',
+            value: state.reasoning ?? '',
+            disabled,
+            onChange: (event) => {
+              const effort = event.target.value
+              controller.selectReasoning(effort === '' ? null : effort)
+            },
+          },
+          ...reasoningOptions,
+        ),
+        h(
+          'p',
+          { key: 'hint', id: 'fl-settings-reasoning-hint', className: 'fl-set-hint' },
+          t(state.baseReasoning ? 'settings.reasoning.hintInherited' : 'settings.reasoning.hint'),
+        ),
+      ]
+      if (efforts.length === 0 && state.catalogStatus === 'ready' && state.model !== null) {
+        reasoningNodes.push(h('p', { key: 'none', className: 'fl-set-hint' }, t('settings.reasoning.none')))
+      }
+      if (state.invalidReason !== null) {
+        reasoningNodes.push(
+          status('invalid', 'error', 'settings.invalid.reasoning', 'alert', 'fl-settings-reasoning-invalid'),
+        )
+      }
+      fields.push(h('div', { key: 'reasoning', className: 'fl-set-field' }, ...reasoningNodes))
+
+      const footerStatus = []
+      if (state.failed) footerStatus.push(status('save-failed', 'error', 'settings.saveFailed'))
+      if (state.conflict) footerStatus.push(status('conflict', 'error', 'settings.conflict'))
+      if (state.saved) footerStatus.push(status('saved', 'success', 'settings.saved'))
+      if ((state.dirty || state.conflict) && !state.saving) {
+        footerStatus.push(
+          textButton('discard', 'data-fortisloop-settings-discard', t('settings.discard'), () =>
+            controller.discard(),
+          ),
+        )
+      }
+      const footer = h(
+        'div',
+        { key: 'footer', className: 'fl-set-footer' },
+        h('div', { className: 'fl-set-footer-status' }, ...footerStatus),
+        actionButton(
+          'clear-all',
+          'data-fortisloop-settings-clear-all',
+          'fl-set-button fl-set-secondary',
+          t('settings.clearAll'),
+          !state.canClearAll,
+          () => controller.clearAll(),
+        ),
+        actionButton(
+          'save',
+          'data-fortisloop-settings-save',
+          'fl-set-button fl-set-save',
+          t(state.saving ? 'settings.saving' : 'settings.save'),
+          !state.canSave,
+          () => {
+            void controller.save()
+          },
+        ),
+      )
+
+      return h(
+        'div',
+        rootProps,
+        h('style', { key: 'style' }, SETTINGS_CSS),
+        heading,
+        state.writable ? null : status('readonly', 'hint', 'settings.readOnly'),
+        ...catalogFeedback,
+        h('div', { key: 'card', className: 'fl-set-card' }, ...fields, footer),
+      )
+    }
+
+    function registerFortisLoopSettings(ctx) {
+      let pendingForm
+      try {
+        pendingForm = ctx.configForms.get(SETTINGS_NAMESPACE)
+      } catch (_noSettingsForm) {
+        return
+      }
+      if (pendingForm === undefined || pendingForm === null) return
+      const controller = new FortisLoopSettingsController(pendingForm, ctx.modelDirectories)
+      ctx.effect(() => () => controller.dispose(), 'fortisloop: settings controller')
+      const t =
+        typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : (key) => DICTIONARIES.en[key] ?? key
+      const SettingsComponent = (props) =>
+        h(FortisLoopSettings, {
+          ...props,
+          controller,
+          t: typeof props.t === 'function' ? props.t : t,
+        })
+      ctx.effect(
+        () =>
+          ctx.configForms.whileServed([SETTINGS_NAMESPACE], () =>
+            ctx.slots.inject('settings.section', () =>
+              ctx.slots.register(
+                {
+                  name: 'settings.section',
+                  id: SETTINGS_SECTION_ID,
+                  order: 20,
+                  label: () => t('settings.nav'),
+                  locale: NS,
+                },
+                SettingsComponent,
+              ),
+            ),
+          ),
+        'fortisloop: settings page',
+      )
+    }
+
     return {
       inject: ['slots', 'locale', 'uiConversation'],
       apply(ctx) {
@@ -1070,6 +2101,15 @@ window.__ModuleLoader__.load({
             FortisLoopStatus,
           ),
         )
+        // Optional newer-Host surface: older DSH compositions keep the status
+        // rows untouched and simply do not compose this settings page.
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['configForms'], (configScope) => {
+            configScope.inject(['modelDirectories'], (settingsScope) => {
+              registerFortisLoopSettings(settingsScope)
+            })
+          })
+        }
       },
     }
   },

@@ -23,6 +23,8 @@ import {
   LlmAdapter,
   createUserMessage,
   type GenerateOptions,
+  type LlmResolvedModelInfo,
+  type ReasoningEffortId,
   type StreamChunk,
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
@@ -379,8 +381,32 @@ class ActionModelAdapter extends LlmAdapter {
   constructor(
     private readonly rootId: string,
     private readonly handler: RouteHandler,
+    private readonly reasoningModels: readonly string[] = [],
   ) {
     super()
+  }
+
+  override resolveModel(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<LlmResolvedModelInfo> {
+    if (this.reasoningModels.includes(model)) {
+      return Promise.resolve({
+        provider,
+        id: model,
+        name: model,
+        reasoning: {
+          efforts: [
+            { id: brandString<ReasoningEffortId>('off'), name: 'Off' },
+            { id: brandString<ReasoningEffortId>('low'), name: 'Low' },
+            { id: brandString<ReasoningEffortId>('high'), name: 'High' },
+          ],
+          defaultEffort: brandString<ReasoningEffortId>('low'),
+        },
+      })
+    }
+    return super.resolveModel(provider, model, signal)
   }
 
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -568,11 +594,22 @@ function registerScriptedTools(ctx: Context, order: string[]): void {
   ctx.tools.register(publishRelease)
 }
 
+interface RuntimeOptions {
+  config?: {
+    enabled?: boolean
+    acceptanceModel?: { provider: string; model: string }
+    acceptanceReasoningEffort?: string
+  }
+  reasoningModels?: readonly string[]
+  rootReasoningEffort?: string
+}
+
 async function createRuntime(
   rootId: string,
   handler: RouteHandler,
-  config?: { enabled?: boolean },
+  options: RuntimeOptions = {},
 ): Promise<ActionRuntime> {
+  const config = options.config
   const ctx = new Context()
   const logs: string[] = []
   ctx.logger.exporter({
@@ -588,7 +625,7 @@ async function createRuntime(
     await ctx.plugin(MemorySessionPersistence)
     const order: string[] = []
     registerScriptedTools(ctx, order)
-    const adapter = new ActionModelAdapter(rootId, handler)
+    const adapter = new ActionModelAdapter(rootId, handler, options.reasoningModels ?? [])
     ctx.llm.registerAdapter([PROVIDER], adapter)
     const lifecycle: LifecycleRecord[] = []
     ctx.on('subagent/start', (info) => {
@@ -629,7 +666,13 @@ async function createRuntime(
     const harness = await mountAgentLoopTestHarness(ctx)
     const root = await harness.create(
       brandString<SessionId>(rootId),
-      { provider: PROVIDER, model: MODEL },
+      {
+        provider: PROVIDER,
+        model: MODEL,
+        ...(options.rootReasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: brandString<ReasoningEffortId>(options.rootReasoningEffort) }),
+      },
       { cwd: process.cwd() },
     )
     return { ctx, adapter, root, logs, lifecycle, connection, order }
@@ -1380,7 +1423,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
           if (route === 'root' && index === 0) return textStream('插件禁用时的普通回答。')
           throw new Error(`unexpected ${route} request #${index + 1} for ${sessionId}`)
         },
-        { enabled: false },
+        { config: { enabled: false } },
       )
       const { root, adapter, ctx } = runtime
       const mainDeclared = ctx.tools.getAll(root).map((tool) => tool.name)
@@ -1698,6 +1741,99 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(runtime.lifecycle.filter((entry) => entry.id === childId).map((entry) => entry.type)).toEqual([
         'start',
         'end',
+      ])
+    } finally {
+      if (runtime !== undefined) await disposeRuntime(runtime)
+    }
+  })
+
+  it('passes acceptance model, provider and effort to the real verify_task verifier and its passive follow-up without changing the parent', async () => {
+    const rootId = 'action-root-settings-route'
+    const REVIEW_MODEL = 'action-review-model'
+    const actionCallId = 'call-settings-review'
+    const writeCallId = 'call-settings-write'
+    const task = '请核对当前工作并汇报完成情况。'
+    let runtime: ActionRuntime | undefined
+    try {
+      runtime = await createRuntime(
+        rootId,
+        (options, route, index, sessionId) => {
+          if (route === 'root') {
+            if (index === 0) {
+              return toolCallStream({
+                kind: 'tool',
+                callId: actionCallId,
+                name: ACTION_REVIEW_TOOL_NAME,
+                args: {},
+              })
+            }
+            if (index === 1) {
+              const result = toolResultInRequest(options, actionCallId)
+              if (result === undefined) {
+                throw new Error('the main request after verify_task did not carry its tool result')
+              }
+              if (result.isError !== false) {
+                throw new Error(`the verify_task result was an error: ${result.text}`)
+              }
+              if (parsedVerifyResult(result.text).verdict !== 'PASS') {
+                throw new Error(`the verify_task result did not report PASS: ${result.text}`)
+              }
+              return toolCallStream({
+                kind: 'tool',
+                callId: writeCallId,
+                name: 'write',
+                args: { path: 'settings-route.txt', content: 'done' },
+              })
+            }
+            if (index === 2) {
+              const result = toolResultInRequest(options, writeCallId)
+              if (result === undefined || result.isError !== false) {
+                throw new Error('the scripted write did not return a normal result')
+              }
+              return textStream('完成。')
+            }
+            throw new Error(`unexpected root request #${index + 1}`)
+          }
+          if (route === 'review') return textStream(JSON.stringify(PASS_RESULT))
+          throw new Error(`unexpected ${route} request #${index + 1} for ${sessionId}`)
+        },
+        {
+          config: {
+            acceptanceModel: { provider: PROVIDER, model: REVIEW_MODEL },
+            acceptanceReasoningEffort: 'off',
+          },
+          reasoningModels: [MODEL, REVIEW_MODEL],
+          rootReasoningEffort: 'high',
+        },
+      )
+      const activeRuntime = runtime
+      const { root, adapter } = activeRuntime
+      sendUser(root, task)
+      await waitFor(adapter, () => turnEnds(root).length >= 1, 'the main turn to end')
+      await waitFor(
+        adapter,
+        () => adapter.reviewCalls.length >= 2 && statusLogLines(activeRuntime).length >= 4,
+        'both the action and passive verifier requests',
+      )
+      expect(adapter.rootCalls).toHaveLength(3)
+      expect(
+        adapter.rootCalls.every(
+          (call) => call.provider === PROVIDER && call.model === MODEL && call.reasoningEffort === 'high',
+        ),
+      ).toBe(true)
+      expect(adapter.reviewCalls).toHaveLength(2)
+      for (const call of adapter.reviewCalls) {
+        expect(call).toMatchObject({
+          provider: PROVIDER,
+          model: REVIEW_MODEL,
+          reasoningEffort: 'off',
+        })
+      }
+      expect(statusLogLines(runtime)).toEqual([
+        `FortisLoop turn=1 state=reviewing trigger=action callId=${actionCallId} session=${rootId}`,
+        `FortisLoop turn=1 state=passed trigger=action callId=${actionCallId} session=${rootId}`,
+        `FortisLoop turn=1 state=reviewing session=${rootId}`,
+        `FortisLoop turn=1 state=passed session=${rootId}`,
       ])
     } finally {
       if (runtime !== undefined) await disposeRuntime(runtime)

@@ -28,6 +28,7 @@ import {
   findStaleActivityPhrases,
   findStaleBudgetPhrases,
   findStaleReleasePhrases,
+  findStaleSettingsPhrases,
   findStaleStatusPhrases,
   findStaleVerifierPhrases,
   findStaleVerifyTaskPhrases,
@@ -45,11 +46,13 @@ import {
   validateStaleActivityWording,
   validateStaleBudgetWording,
   validateStaleReleaseWording,
+  validateStaleSettingsWording,
   validateStaleStatusWording,
   validateStaleVerifierWording,
   validateStaleVerifyTaskWording,
 } from '../../scripts/validate-docs.mjs'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
+import { validateWebp } from '../../scripts/verify-pack.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n?/g, '\n')
@@ -60,13 +63,16 @@ const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const PUBLISHED_DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
-const CURRENT_VERSION = '0.1.0'
+const CURRENT_VERSION = '0.1.1'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
-const PREVIOUS_VERSION = '0.1.0-beta.6'
+const PREVIOUS_VERSION = '0.1.0'
 const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
+const LAST_PRERELEASE_VERSION = '0.1.0-beta.6'
+const LAST_PRERELEASE_TAG = `v${LAST_PRERELEASE_VERSION}`
 const CURRENT_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
 const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
+const LAST_PRERELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${LAST_PRERELEASE_TAG}`
 const VERIFIED_DSH_VERSIONS = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1', '0.4.0-rc.1']
 const DOC_WITH_META = [...DOC_FILES, 'locale/en.json', 'locale/zh.json']
 const HOST_TEST_FILES = [
@@ -99,7 +105,7 @@ function copyDocs(target: string): void {
     'CHANGELOG.en.md',
     'CHANGELOG.md',
     'package.json',
-    'icon.svg',
+    'icon.webp',
     'LICENSE',
   ]) {
     fs.copyFileSync(path.join(root, name), path.join(target, name))
@@ -513,7 +519,7 @@ describe('documentation contract', () => {
       const text = read(readme)
       expect(text, readme).toMatch(expected.published)
       for (const token of expected.ui) expect(text, `${readme}: ${token}`).toContain(token)
-      expect(text, readme).toContain('dsh-fortisloop@0.1.0')
+      expect(text, readme).toContain(`dsh-fortisloop@${CURRENT_VERSION}`)
       expect(text, readme).toContain('dsh plugin --profile web add dsh-fortisloop')
       expect(text, readme).toContain('npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop')
       expect(text, readme).toContain(`dsh plugin --profile web add .\\${CURRENT_TARBALL}`)
@@ -521,8 +527,8 @@ describe('documentation contract', () => {
       expect(findStaleReleasePhrases(text), readme).toEqual([])
       expect(text).not.toMatch(/\bnpm\s+install\b/)
     }
-    expect(read('README.en.md')).toContain('Version 0.1.0 is published to npm')
-    expect(read('README.md')).toContain('0.1.0 正式版已发布到 npm')
+    expect(read('README.en.md')).toContain(`Version ${CURRENT_VERSION} is published to npm`)
+    expect(read('README.md')).toContain(`${CURRENT_VERSION} 正式版已发布到 npm`)
   })
 
   it('documents the forward-compatible DSH range and keeps published-release history', () => {
@@ -535,6 +541,7 @@ describe('documentation contract', () => {
       expect(text, file).toContain('0.4.0-rc.1')
       expect(text, file).toContain('0.2.x')
       expect(text, file).toContain(PREVIOUS_TAG)
+      expect(text, file).toContain(LAST_PRERELEASE_TAG)
       expect(text, file).toContain('v0.1.0-beta.1')
     }
     for (const file of [
@@ -621,6 +628,7 @@ describe('documentation contract', () => {
       expect(findStaleActivityPhrases(text), file).toEqual([])
       expect(findStaleReleasePhrases(text), file).toEqual([])
       expect(findStaleVerifyTaskPhrases(text), file).toEqual([])
+      expect(findStaleSettingsPhrases(text), file).toEqual([])
     }
     expect(validateStaleBudgetWording(root)).toEqual([])
     expect(validateStaleVerifierWording(root)).toEqual([])
@@ -628,6 +636,7 @@ describe('documentation contract', () => {
     expect(validateStaleActivityWording(root)).toEqual([])
     expect(validateStaleReleaseWording(root)).toEqual([])
     expect(validateStaleVerifyTaskWording(root)).toEqual([])
+    expect(validateStaleSettingsWording(root)).toEqual([])
 
     expect(findStaleBudgetPhrases('up to eight verification reviews and seven steering messages')).toEqual([])
     expect(findStaleBudgetPhrases('最多八次验收和七条引导')).toEqual([])
@@ -682,6 +691,26 @@ describe('documentation contract', () => {
     expect(
       findStaleVerifyTaskPhrases(
         'verify_task is parameterless; it hides known workflow tools and keeps read/search/shell, on-demand skills, unknown third-party tools, and PTC run_code.',
+      ),
+    ).toEqual([])
+    expect(
+      findStaleSettingsPhrases(
+        "The only setting is the boolean enabled. You do not need to provide a model or API key; each review uses the current session's provider and model.",
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleSettingsPhrases(
+        '唯一的配置项是布尔值 enabled；无需填写模型或密钥，每次验收都使用当前会话的提供方和模型，不能指定候选、范围、模型或提示词。',
+      ),
+    ).not.toEqual([])
+    expect(
+      findStaleSettingsPhrases(
+        'The settings page can override acceptanceModel and acceptanceReasoningEffort; unset fields follow the current session and explicit off is valid.',
+      ),
+    ).toEqual([])
+    expect(
+      findStaleSettingsPhrases(
+        '验收模型与推理强度可在设置页分别选择，未设置时跟随当前会话，显式 off 有效；调用本身不能按次指定模型。',
       ),
     ).toEqual([])
 
@@ -740,7 +769,9 @@ describe('documentation contract', () => {
       expect(text).toContain(`${CURRENT_TARBALL}.sha256`)
       expect(text).toContain(CURRENT_RELEASE_URL)
       expect(text).toContain(PREVIOUS_RELEASE_URL)
+      expect(text).toContain(LAST_PRERELEASE_URL)
       expect(text).toContain(PREVIOUS_VERSION)
+      expect(text).toContain(LAST_PRERELEASE_VERSION)
       expect(text).toContain('git clone https://github.com/Vikrant-Aleph/DSH-FortisLoop.git')
       expect(text).toContain('cd DSH-FortisLoop')
       expect(text).toContain('pnpm install --frozen-lockfile')
@@ -765,11 +796,13 @@ describe('documentation contract', () => {
     }
     expect(read('README.en.md')).toContain('GitHub prereleases')
     expect(read('README.md')).toContain('GitHub 预发布版')
-    expect(read('README.en.md')).toContain('Install the 0.1.0 release (recommended: Add plugin in DSH)')
+    expect(read('README.en.md')).toContain(
+      `Install the ${CURRENT_VERSION} release (recommended: Add plugin in DSH)`,
+    )
     expect(read('README.en.md')).toContain('Alternative: install the npm package from the command line')
     expect(read('README.en.md')).toContain('Alternative: download the tarball from GitHub')
     expect(read('README.en.md')).toContain('Build from source')
-    expect(read('README.md')).toContain('安装 0.1.0 正式版（推荐：在 DSH 中添加插件）')
+    expect(read('README.md')).toContain(`安装 ${CURRENT_VERSION} 正式版（推荐：在 DSH 中添加插件）`)
     expect(read('README.md')).toContain('备选：通过命令行安装 npm 包')
     expect(read('README.md')).toContain('备选：从 GitHub 下载压缩包')
     expect(read('README.md')).toContain('从源码构建')
@@ -790,6 +823,7 @@ describe('documentation contract', () => {
       expect(text).toContain(OFFICIAL_REPOSITORY_URL)
       expect(text).toContain(CURRENT_RELEASE_URL)
       expect(text).toContain(PREVIOUS_TAG)
+      expect(text).toContain(LAST_PRERELEASE_TAG)
       expect(text).toContain('2026-12-28')
       expect(text).toContain('2026-12-27')
       expect(text).toContain('2026-12-26')
@@ -1103,8 +1137,8 @@ describe('documentation contract', () => {
       return (source.match(/^\s+it\('/gm) ?? []).length
     })
     const hostTestCount = hostCounts.reduce((total, count) => total + count, 0)
-    expect(hostCounts).toEqual([8, 6, 7, 2])
-    expect(hostTestCount).toBe(23)
+    expect(hostCounts).toEqual([13, 6, 8, 2])
+    expect(hostTestCount).toBe(29)
     expect(read('CONTRIBUTING.md')).toContain('当前宿主套件共 4 个文件')
     expect(read('CONTRIBUTING.md')).toContain(
       `4 个文件、${hostTestCount} 项全部通过（${hostTestCount}/${hostTestCount}，DSH \`0.3.0-rc.5\`）`,
@@ -1303,7 +1337,7 @@ describe('documentation contract', () => {
     }
   })
 
-  it('keeps locale metadata, plugin detail files, package files, and the new DSH-FortisLoop SVGs valid', () => {
+  it('keeps locale metadata, plugin details, package files, the brand SVG, and the WebP icon valid', () => {
     expect(validateMetadataAndAssets(root)).toEqual([])
     const en = readJson('locale/en.json') as { meta: Record<string, string> }
     const zh = readJson('locale/zh.json') as { meta: Record<string, string> }
@@ -1319,26 +1353,30 @@ describe('documentation contract', () => {
       expect(text.length).toBeLessThanOrEqual(10_000)
     }
     const canonicalSvg = fs.readFileSync(path.join(root, 'assets/fortisloop.svg'))
-    for (const rel of ['assets/fortisloop.svg', 'icon.svg']) {
-      expect(fs.statSync(path.join(root, rel)).size).toBeLessThanOrEqual(256 * 1024)
-      expect(fs.readFileSync(path.join(root, rel))).toEqual(canonicalSvg)
-      expect(
-        createHash('sha256')
-          .update(fs.readFileSync(path.join(root, rel)))
-          .digest('hex'),
-      ).toBe('6e703a5e2490158ab14f0dacadc6ec7422c69d5c0595d19ec2fc679468c36e6c')
-      const svg = read(rel)
-      expect(svg).toContain('#2366A0')
-      expect(svg).toContain('#0A9782')
-      expect(svg).toContain('width="560" height="560" viewBox="25 31 560 560"')
-      expect(svg).toContain('<title id="name">DSH-FortisLoop</title>')
-      expect(svg).toContain('role="img" aria-labelledby="name"')
-      for (const id of ['body', 'fin', 'ribbon-tail']) expect(svg).toContain(`id="${id}"`)
-      expect(svg).not.toMatch(/<(?:text|script|style|image|foreignObject)\b/i)
-      expect(svg).not.toMatch(/(?:href|src)\s*=\s*["']https?:/i)
-    }
+    expect(canonicalSvg.length).toBeLessThanOrEqual(256 * 1024)
+    expect(createHash('sha256').update(canonicalSvg).digest('hex')).toBe(
+      '6e703a5e2490158ab14f0dacadc6ec7422c69d5c0595d19ec2fc679468c36e6c',
+    )
+    const svg = read('assets/fortisloop.svg')
+    expect(svg).toContain('#2366A0')
+    expect(svg).toContain('#0A9782')
+    expect(svg).toContain('width="560" height="560" viewBox="25 31 560 560"')
+    expect(svg).toContain('<title id="name">DSH-FortisLoop</title>')
+    expect(svg).toContain('role="img" aria-labelledby="name"')
+    for (const id of ['body', 'fin', 'ribbon-tail']) expect(svg).toContain(`id="${id}"`)
+    expect(svg).not.toMatch(/<(?:text|script|style|image|foreignObject)\b/i)
+    expect(svg).not.toMatch(/(?:href|src)\s*=\s*["']https?:/i)
+
+    const icon = fs.readFileSync(path.join(root, 'icon.webp'))
+    expect(icon.length).toBeLessThanOrEqual(256 * 1024)
+    expect(createHash('sha256').update(icon).digest('hex')).toBe(
+      'a99076cca9bc6a9495c3a643c5ec36c9751fc33db015cbc3ed90fa4ad7cd3c2d',
+    )
+    expect(validateWebp(icon, 'icon.webp')).toEqual({ width: 1254, height: 1254, hasAlpha: true })
     const pkg = readJson('package.json')
-    expect((pkg.exports as Record<string, string>)['./icon']).toBe('./icon.svg')
+    expect((pkg.exports as Record<string, string>)['./icon']).toBe('./icon.webp')
+    expect(pkg.files).toContain('icon.webp')
+    expect(pkg.files).not.toContain('icon.svg')
     expect(pkg.license).toBe('MIT')
   })
 
@@ -1433,6 +1471,184 @@ describe('documentation contract', () => {
       issues = validateDocs(temp)
       expect(
         issues.some((problem) => problem.includes('README.md') && problem.includes('不自动 steer')),
+      ).toBe(true)
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('documents FortisLoop acceptance model and reasoning effort settings and their failure semantics', () => {
+    const checks: Record<string, string[]> = {
+      'README.md': [
+        '设置 → FortisLoop',
+        '验收模型与推理强度',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        '跟随当前会话',
+        '不会清空验收预算或状态',
+        '需要保留时',
+      ],
+      'README.en.md': [
+        'Settings → FortisLoop',
+        'acceptance model and reasoning effort',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        'follows the current session',
+        'do not clear the review budget or state',
+        'include `acceptanceModel`',
+      ],
+      'docs/usage.md': [
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        '`request-failed`',
+        '设置 → FortisLoop',
+        '跟随当前会话',
+        '仅覆盖模型',
+        '不会改用会话模型',
+        '不批准操作',
+        '只读',
+        '重试',
+        '全部清除',
+      ],
+      'docs/usage.en.md': [
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        '`request-failed`',
+        'Settings → FortisLoop',
+        'Follow current session',
+        'only the model',
+        'does not switch to the session model',
+        'approves nothing',
+        'read-only',
+        'Retry',
+        'Clear both',
+      ],
+      'docs/architecture.md': [
+        '验收模型与推理强度设置',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`.volatile()`',
+        '`parseVerifierSettings`',
+        '`prepareVerifierSelection`',
+        '`agentOptions`',
+        'reasoningEffort: undefined',
+        '`settings.mutate`',
+        'whileServed',
+        '`settings.section`',
+        '`verifierKey`',
+        '`verifier-changed`',
+        '不换用会话模型',
+        '不产生 verifier 模型流请求',
+      ],
+      'docs/architecture.en.md': [
+        'Acceptance model and reasoning effort settings',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`.volatile()`',
+        '`parseVerifierSettings`',
+        '`prepareVerifierSelection`',
+        '`agentOptions`',
+        'reasoningEffort: undefined',
+        '`settings.mutate`',
+        'whileServed',
+        '`settings.section`',
+        '`verifierKey`',
+        '`verifier-changed`',
+        'does not switch to the session model',
+        'produces no verifier model stream request',
+      ],
+      'docs/DETAIL.md': [
+        '设置 → FortisLoop',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        '旧 `PASS` 不再复用',
+      ],
+      'docs/DETAIL.en.md': [
+        'Settings → FortisLoop',
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`off`',
+        'invalidates old `PASS` reuse',
+      ],
+      'CONTRIBUTING.md': [
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`.volatile()`',
+        '`settings.section`',
+        '`configForms`',
+        '`modelDirectories`',
+        '`settings.mutate`',
+        'whileServed',
+        '`prepareVerifierSelection`',
+        '`verifierKey`',
+        '`verifier-changed`',
+        'tests/unit/acceptance-settings.test.ts',
+        'tests/unit/client-settings.test.ts',
+        '29 项全部通过',
+      ],
+      'CONTRIBUTING.en.md': [
+        '`acceptanceModel`',
+        '`acceptanceReasoningEffort`',
+        '`.volatile()`',
+        '`settings.section`',
+        '`configForms`',
+        '`modelDirectories`',
+        '`settings.mutate`',
+        'whileServed',
+        '`prepareVerifierSelection`',
+        '`verifierKey`',
+        '`verifier-changed`',
+        'tests/unit/acceptance-settings.test.ts',
+        'tests/unit/client-settings.test.ts',
+        '29 tests, all passing',
+      ],
+    }
+    for (const [file, tokens] of Object.entries(checks)) {
+      for (const token of tokens) expect(read(file), `${file}: ${token}`).toContain(token)
+    }
+  })
+
+  it('fails closed when the FortisLoop settings docs disappear or retired settings wording returns', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-settings-docs-test-'))
+    try {
+      copyDocs(temp)
+      expect(validateDocs(temp)).toEqual([])
+      const original = read('README.md')
+      const missing = original.split('设置 → FortisLoop').join('设置 → 其他')
+      fs.writeFileSync(path.join(temp, 'README.md'), missing, 'utf8')
+      let issues = validateDocs(temp)
+      expect(
+        issues.some((problem) => problem.includes('README.md') && problem.includes('设置 → FortisLoop')),
+      ).toBe(true)
+
+      const stale = `${original}\n\n唯一的配置项是布尔值 \`enabled\`，每次验收都使用当前会话的提供方和模型。\n`
+      fs.writeFileSync(path.join(temp, 'README.md'), stale, 'utf8')
+      issues = validateDocs(temp)
+      expect(
+        issues.some(
+          (problem) =>
+            problem.includes('README.md') && problem.includes('superseded verification-settings wording'),
+        ),
+      ).toBe(true)
+
+      const originalArchitecture = read('docs/architecture.md')
+      fs.writeFileSync(
+        path.join(temp, 'docs', 'architecture.md'),
+        originalArchitecture.split('`verifierKey`').join('`permissionKey`'),
+        'utf8',
+      )
+      fs.writeFileSync(path.join(temp, 'README.md'), original, 'utf8')
+      issues = validateDocs(temp)
+      expect(
+        issues.some(
+          (problem) =>
+            problem.includes('docs/architecture.md') && problem.includes('is missing "verifierKey"'),
+        ),
       ).toBe(true)
     } finally {
       fs.rmSync(temp, { recursive: true, force: true })

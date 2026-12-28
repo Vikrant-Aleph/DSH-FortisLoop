@@ -24,6 +24,8 @@ import {
 } from './helpers.js'
 
 const lines = (...items: string[]): string => items.join('\n')
+const LAST_PRERELEASE_VERSION = '0.1.0-beta.6'
+const LAST_PRERELEASE_RELEASE_DATE = '2026-12-27'
 
 function pair(english: string, chinese: string, enFile = 'EN.md', zhFile = 'ZH.md') {
   return { version: '0.1.0', english, chinese, englishFile: enFile, chineseFile: zhFile }
@@ -463,6 +465,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     'Unreleased',
     CURRENT_VERSION,
     PREVIOUS_VERSION,
+    LAST_PRERELEASE_VERSION,
     '0.1.0-beta.5',
     '0.1.0-beta.4',
     '0.1.0-beta.3',
@@ -472,24 +475,19 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   const releaseVersions = [
     CURRENT_VERSION,
     PREVIOUS_VERSION,
+    LAST_PRERELEASE_VERSION,
     '0.1.0-beta.5',
     '0.1.0-beta.4',
     '0.1.0-beta.3',
     '0.1.0-beta.2',
     '0.1.0-beta.1',
   ]
-  const historicalVersions = [
-    '0.1.0-beta.6',
-    '0.1.0-beta.5',
-    '0.1.0-beta.4',
-    '0.1.0-beta.3',
-    '0.1.0-beta.2',
-    '0.1.0-beta.1',
-  ]
+  const historicalVersions = releaseVersions.filter((version) => version !== CURRENT_VERSION)
   // SHA-256 of the frozen release-notes fixtures. Every published historical
-  // snapshot must stay byte-for-byte intact; 0.1.0 is the candidate snapshot
-  // generated from the current CHANGELOG pair.
+  // snapshot must stay byte-for-byte intact; 0.1.1 is the candidate snapshot
+  // generated from the current CHANGELOG pair, and 0.1.0 is now frozen history.
   const fixtureHashes: Record<string, string> = {
+    '0.1.1': 'f41a55d5d1b7682e23ec8b3cb934595639342e80086af098429bee624927c70f',
     '0.1.0': 'd28a03035d40c7e5734bfdab4d6401c1adac5ba0760ccba7de29bba3965fed81',
     '0.1.0-beta.1': '6a549a6d104fd5c519344bbaeb90ef7fb3d6504a50f918696c011ae5801773b0',
     '0.1.0-beta.2': 'bfd21f6d6501315f33ed3ad53404847d5225912e68fe164e841d3d1d650d66c7',
@@ -519,6 +517,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const dates: Record<string, string> = {
       [CURRENT_VERSION]: CURRENT_RELEASE_DATE,
       [PREVIOUS_VERSION]: PREVIOUS_RELEASE_DATE,
+      [LAST_PRERELEASE_VERSION]: LAST_PRERELEASE_RELEASE_DATE,
       '0.1.0-beta.5': '2026-12-27',
       '0.1.0-beta.4': '2026-12-27',
       '0.1.0-beta.3': '2026-12-27',
@@ -536,15 +535,12 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(en).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
     expect(zh).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
 
-    // The stable entry carries the delivered changes; Unreleased is empty again.
+    // 0.1.1 has moved its delivered changes out of Unreleased, so the
+    // placeholder is empty and the new release holds the settings and icon.
     const enUnreleased = findEntry(enEntries, 'Unreleased')
     const zhUnreleased = findEntry(zhEntries, 'Unreleased')
-    expect(enUnreleased.body).toBe('No unreleased changes.')
-    expect(zhUnreleased.body).toBe('暂无未发布变更。')
-    expect(bulletCount(enUnreleased.body)).toBe(0)
-    expect(bulletCount(zhUnreleased.body)).toBe(0)
-    expect(subheadingCount(enUnreleased.body)).toBe(0)
-    expect(subheadingCount(zhUnreleased.body)).toBe(0)
+    expect(enUnreleased.body).toBe('')
+    expect(zhUnreleased.body).toBe('')
 
     for (const version of releaseVersions) {
       expect(findEntry(enEntries, version).version).toBe(version)
@@ -554,11 +550,55 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const zhLatest = findEntry(zhEntries, CURRENT_VERSION)
     const enPrevious = findEntry(enEntries, PREVIOUS_VERSION)
     const zhPrevious = findEntry(zhEntries, PREVIOUS_VERSION)
+    const enLastPrerelease = findEntry(enEntries, LAST_PRERELEASE_VERSION)
+    const zhLastPrerelease = findEntry(zhEntries, LAST_PRERELEASE_VERSION)
 
     expect(enLatest.body).toContain('### Added')
     expect(zhLatest.body).toContain('### 新增')
     expect(enLatest.body).toContain('### Changed')
     expect(zhLatest.body).toContain('### 变更')
+    for (const fact of [
+      '**FortisLoop** page in DSH Settings',
+      'Acceptance model and reasoning-effort overrides',
+      'Each unset field follows the current session',
+      'clearing it restores inheritance',
+      "DSH's official settings forms",
+      'no new plugin RPC or local storage',
+      'apply to new reviews without restarting the plugin',
+      'In-flight reviews keep the model and effort they started with',
+      'review budgets and state are unchanged',
+      "only the target model's native default is used",
+      'makes the review end in an error without switching models or providers',
+      '`PASS` reuse also checks the model and reasoning effort the review actually used',
+      '`enabled` remains the configuration switch, defaulting to on and not shown on the settings page',
+      'Replaced the plugin icon with a transparent 1254×1254 WebP illustration',
+      'blue-haired detective with a gold magnifying glass',
+      'exported through `./icon` and shipped with the package',
+      'the README keeps its original blue-green brand artwork',
+    ]) {
+      expect(enLatest.body).toContain(fact)
+    }
+    for (const fact of [
+      'DSH 设置新增 **FortisLoop** 页',
+      '模型与推理强度',
+      '未设置的项目各自跟随当前会话',
+      '清除选择即恢复跟随',
+      'DSH 官方设置表单',
+      '不新增插件接口或本地存储',
+      '对新验收生效，无需重启插件',
+      '正在运行的验收保持启动时的模型与推理强度',
+      '验收预算与状态不变',
+      '只改用目标模型自己的默认强度',
+      '验收以错误结束，不自动切换模型或提供方',
+      '`PASS` 复用还会核对验收实际使用的模型和推理强度',
+      '`enabled` 仍是默认开启的配置开关，不在设置页显示',
+      '插件图标更换为带透明背景的 1254×1254 WebP 插画',
+      '蓝发小侦探与金色放大镜',
+      '通过 `./icon` 导出并随包发布',
+      'README 继续使用原有的蓝绿标志素材',
+    ]) {
+      expect(zhLatest.body).toContain(fact)
+    }
     for (const fact of [
       'only parameterless `verify_task` tool',
       'Standard tool call or from its own PTC program',
@@ -598,7 +638,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       'Published `v0.1.0-beta.6` and earlier assets keep their own historical ranges',
       'a declared range does not mean every future version was tested',
     ]) {
-      expect(enLatest.body).toContain(fact)
+      expect(enPrevious.body).toContain(fact)
     }
     for (const fact of [
       '唯一的无参 `verify_task` 工具',
@@ -639,7 +679,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       '已发布的 `v0.1.0-beta.6` 及更早资产继续保留各自历史区间',
       '版本准入不代表每个未来版本均已实测',
     ]) {
-      expect(zhLatest.body).toContain(fact)
+      expect(zhPrevious.body).toContain(fact)
     }
     for (const fact of [
       'In multi-Agent collaboration, overall verification now runs once when the root Agent ends the current user-task turn',
@@ -654,7 +694,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       'adding no model call or timed polling',
       'Settlement notices only continue the existing user task and are not treated as new user requirements',
     ]) {
-      expect(enPrevious.body).toContain(fact)
+      expect(enLastPrerelease.body).toContain(fact)
     }
     for (const fact of [
       '多 Agent 协作时，改为在根 Agent 结束当前用户任务轮次时统一整体验收',
@@ -669,13 +709,19 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       '被动门控只使用宿主事件与可选的子 Agent 状态查询，不增加模型调用或定时轮询',
       '结算通知只延续原用户任务，不当作新的用户需求',
     ]) {
-      expect(zhPrevious.body).toContain(fact)
+      expect(zhLastPrerelease.body).toContain(fact)
     }
 
     expect(enPrevious.body).toContain('### Added')
     expect(zhPrevious.body).toContain('### 新增')
-    expect(enPrevious.body).toContain('publishing a release, deploying, or sending externally')
-    expect(zhPrevious.body).toContain('发布版本、部署上线、对外发送')
+    expect(enPrevious.body).toContain('### Changed')
+    expect(zhPrevious.body).toContain('### 变更')
+    expect(enLastPrerelease.body).toContain('### Added')
+    expect(zhLastPrerelease.body).toContain('### 新增')
+    expect(enLastPrerelease.body).toContain('### Changed')
+    expect(zhLastPrerelease.body).toContain('### 变更')
+    expect(enLastPrerelease.body).toContain('publishing a release, deploying, or sending externally')
+    expect(zhLastPrerelease.body).toContain('发布版本、部署上线、对外发送')
     expect(findEntry(enEntries, '0.1.0-beta.4').body).toContain('### Changed')
     expect(findEntry(zhEntries, '0.1.0-beta.4').body).toContain('### 变更')
     expect(findEntry(enEntries, '0.1.0-beta.4').body).not.toContain('### Fixed')
@@ -684,10 +730,12 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(findEntry(enEntries, '0.1.0-beta.1').body).toContain('### Added')
     expect(findEntry(zhEntries, '0.1.0-beta.1').body).toContain('### 新增')
 
-    expect(bulletCount(enLatest.body)).toBe(5)
-    expect(bulletCount(zhLatest.body)).toBe(5)
-    expect(bulletCount(enPrevious.body)).toBe(2)
-    expect(bulletCount(zhPrevious.body)).toBe(2)
+    expect(bulletCount(enLatest.body)).toBe(3)
+    expect(bulletCount(zhLatest.body)).toBe(3)
+    expect(bulletCount(enPrevious.body)).toBe(5)
+    expect(bulletCount(zhPrevious.body)).toBe(5)
+    expect(bulletCount(enLastPrerelease.body)).toBe(2)
+    expect(bulletCount(zhLastPrerelease.body)).toBe(2)
     expect(bulletCount(findEntry(enEntries, '0.1.0-beta.4').body)).toBe(2)
     expect(bulletCount(findEntry(zhEntries, '0.1.0-beta.4').body)).toBe(2)
     expect(bulletCount(findEntry(enEntries, '0.1.0-beta.3').body)).toBe(6)
@@ -700,6 +748,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(subheadingCount(zhLatest.body)).toBe(2)
     expect(subheadingCount(enPrevious.body)).toBe(2)
     expect(subheadingCount(zhPrevious.body)).toBe(2)
+    expect(subheadingCount(enLastPrerelease.body)).toBe(2)
+    expect(subheadingCount(zhLastPrerelease.body)).toBe(2)
     expect(subheadingCount(findEntry(enEntries, '0.1.0-beta.4').body)).toBe(1)
     expect(subheadingCount(findEntry(zhEntries, '0.1.0-beta.4').body)).toBe(1)
     expect(subheadingCount(findEntry(enEntries, '0.1.0-beta.3').body)).toBe(2)
@@ -799,9 +849,13 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).toContain('### Changed')
     expect(result.notes).toContain('### 新增')
     expect(result.notes).toContain('### 变更')
-    expect(result.notes).toContain('`verify_task`')
-    expect(result.notes).toContain('Standard tool call or from its own PTC program')
-    expect(result.notes).toContain('Standard 与 PTC')
+    expect(result.notes).toContain('**FortisLoop** page in DSH Settings')
+    expect(result.notes).toContain('DSH 设置新增 **FortisLoop** 页')
+    expect(result.notes).toContain('Acceptance model and reasoning-effort overrides')
+    expect(result.notes).toContain('Replaced the plugin icon with a transparent 1254×1254 WebP illustration')
+    expect(result.notes).toContain('插件图标更换为带透明背景的 1254×1254 WebP 插画')
+    expect(result.notes).not.toContain('only parameterless `verify_task` tool')
+    expect(result.notes).not.toContain('唯一的无参 `verify_task` 工具')
     expect(result.notes).not.toContain('In multi-Agent collaboration')
     expect(result.notes).not.toContain('多 Agent 协作时')
     expect(result.notes).not.toContain('Corrected the version attribution')
@@ -813,14 +867,33 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('# 更新日志')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
-    expect(previous.notes).toContain('publishing a release, deploying, or sending externally')
-    expect(previous.notes).toContain('发布版本、部署上线、对外发送')
     expect(previous.notes).toContain('### Added')
     expect(previous.notes).toContain('### Changed')
     expect(previous.notes).toContain('### 新增')
     expect(previous.notes).toContain('### 变更')
-    expect(previous.notes).not.toContain('verify_task')
-    expect(previous.notes).toContain('multi-Agent')
+    expect(previous.notes).toContain('only parameterless `verify_task` tool')
+    expect(previous.notes).toContain('Standard tool call or from its own PTC program')
+    expect(previous.notes).toContain('Standard 与 PTC')
+    expect(previous.notes).not.toContain('FortisLoop** page in DSH Settings')
+    expect(previous.notes).not.toContain(
+      'Replaced the plugin icon with a transparent 1254×1254 WebP illustration',
+    )
+    expect(previous.notes).not.toContain('In multi-Agent collaboration')
+    expect(previous.notes).not.toContain('[Unreleased]')
+    const lastPrerelease = extractReleaseNotes({
+      version: LAST_PRERELEASE_VERSION,
+      english: en,
+      chinese: zh,
+    })
+    expect(lastPrerelease.notes).toBe(await readFile(fixturePath(LAST_PRERELEASE_VERSION), 'utf8'))
+    expect(lastPrerelease.notes).toContain('publishing a release, deploying, or sending externally')
+    expect(lastPrerelease.notes).toContain('发布版本、部署上线、对外发送')
+    expect(lastPrerelease.notes).toContain('### Added')
+    expect(lastPrerelease.notes).toContain('### Changed')
+    expect(lastPrerelease.notes).toContain('### 新增')
+    expect(lastPrerelease.notes).toContain('### 变更')
+    expect(lastPrerelease.notes).not.toContain('verify_task')
+    expect(lastPrerelease.notes).toContain('multi-Agent')
     const beta5 = extractReleaseNotes({ version: '0.1.0-beta.5', english: en, chinese: zh })
     expect(beta5.notes).toBe(await readFile(fixturePath('0.1.0-beta.5'), 'utf8'))
     expect(beta5.notes).toContain('Corrected the version attribution')
@@ -907,8 +980,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
-    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(5)
-    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(5)
+    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(3)
+    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(3)
     expect(result.english.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
     expect(result.chinese.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
     expect(result.english).toContain('### Added')
