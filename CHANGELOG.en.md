@@ -17,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - Acceptance model and reasoning-effort overrides apply to new reviews without restarting the plugin. In-flight reviews keep the model and effort they started with, and review budgets and state are unchanged. When only the model is overridden, the current session's effective reasoning effort is inherited; if the target model does not support it, only the target model's native default is used. An explicitly configured unsupported effort or an unavailable model/provider makes the review end in an error without switching models or providers. `PASS` reuse also checks the model and reasoning effort the review actually used, so a changed setting or session route prevents reusing an old `PASS`. `enabled` remains the configuration switch, defaulting to on and not shown on the settings page.
-- Replaced the plugin icon with a transparent 1254×1254 WebP illustration of a blue-haired detective with a gold magnifying glass, exported through `./icon` and shipped with the package; the README keeps its original blue-green brand artwork.
+- Replaced the plugin icon and README header icon with a transparent 1254×1254 WebP illustration of a blue-haired detective with a gold magnifying glass, exported through `./icon` and shipped with the package; removed the legacy `icon.svg` and `assets/fortisloop.svg`.
 
 ## [0.1.0] - 2026-12-28
 

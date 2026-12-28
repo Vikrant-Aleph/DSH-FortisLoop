@@ -487,7 +487,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   // snapshot must stay byte-for-byte intact; 0.1.1 is the candidate snapshot
   // generated from the current CHANGELOG pair, and 0.1.0 is now frozen history.
   const fixtureHashes: Record<string, string> = {
-    '0.1.1': 'f41a55d5d1b7682e23ec8b3cb934595639342e80086af098429bee624927c70f',
+    '0.1.1': '35d18bce4b0a921f912a47b6f6518eb64c52e45a4abf634957481aea5018d057',
     '0.1.0': 'd28a03035d40c7e5734bfdab4d6401c1adac5ba0760ccba7de29bba3965fed81',
     '0.1.0-beta.1': '6a549a6d104fd5c519344bbaeb90ef7fb3d6504a50f918696c011ae5801773b0',
     '0.1.0-beta.2': 'bfd21f6d6501315f33ed3ad53404847d5225912e68fe164e841d3d1d650d66c7',
@@ -571,10 +571,10 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       'makes the review end in an error without switching models or providers',
       '`PASS` reuse also checks the model and reasoning effort the review actually used',
       '`enabled` remains the configuration switch, defaulting to on and not shown on the settings page',
-      'Replaced the plugin icon with a transparent 1254×1254 WebP illustration',
+      'Replaced the plugin icon and README header icon with a transparent 1254×1254 WebP illustration',
       'blue-haired detective with a gold magnifying glass',
       'exported through `./icon` and shipped with the package',
-      'the README keeps its original blue-green brand artwork',
+      'removed the legacy `icon.svg` and `assets/fortisloop.svg`',
     ]) {
       expect(enLatest.body).toContain(fact)
     }
@@ -592,10 +592,10 @@ describe('checked-in release changelogs and release notes snapshot', () => {
       '验收以错误结束，不自动切换模型或提供方',
       '`PASS` 复用还会核对验收实际使用的模型和推理强度',
       '`enabled` 仍是默认开启的配置开关，不在设置页显示',
-      '插件图标更换为带透明背景的 1254×1254 WebP 插画',
+      '插件图标与 README 顶部图标更换为带透明背景的 1254×1254 WebP 插画',
       '蓝发小侦探与金色放大镜',
       '通过 `./icon` 导出并随包发布',
-      'README 继续使用原有的蓝绿标志素材',
+      '移除旧的 `icon.svg` 与 `assets/fortisloop.svg`',
     ]) {
       expect(zhLatest.body).toContain(fact)
     }
@@ -852,8 +852,10 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).toContain('**FortisLoop** page in DSH Settings')
     expect(result.notes).toContain('DSH 设置新增 **FortisLoop** 页')
     expect(result.notes).toContain('Acceptance model and reasoning-effort overrides')
-    expect(result.notes).toContain('Replaced the plugin icon with a transparent 1254×1254 WebP illustration')
-    expect(result.notes).toContain('插件图标更换为带透明背景的 1254×1254 WebP 插画')
+    expect(result.notes).toContain(
+      'Replaced the plugin icon and README header icon with a transparent 1254×1254 WebP illustration',
+    )
+    expect(result.notes).toContain('插件图标与 README 顶部图标更换为带透明背景的 1254×1254 WebP 插画')
     expect(result.notes).not.toContain('only parameterless `verify_task` tool')
     expect(result.notes).not.toContain('唯一的无参 `verify_task` 工具')
     expect(result.notes).not.toContain('In multi-Agent collaboration')
@@ -876,7 +878,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(previous.notes).toContain('Standard 与 PTC')
     expect(previous.notes).not.toContain('FortisLoop** page in DSH Settings')
     expect(previous.notes).not.toContain(
-      'Replaced the plugin icon with a transparent 1254×1254 WebP illustration',
+      'Replaced the plugin icon and README header icon with a transparent 1254×1254 WebP illustration',
     )
     expect(previous.notes).not.toContain('In multi-Agent collaboration')
     expect(previous.notes).not.toContain('[Unreleased]')

@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop icon: a two-tone blue-green ring mark">
+  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/icon.webp" width="56" height="56" alt="DSH-FortisLoop icon: a blue-haired detective with a gold magnifying glass">
 </p>
 
 # DSH-FortisLoop
@@ -32,36 +32,13 @@ When several Agents collaborate, FortisLoop runs its overall review only after t
 
 ## Installation
 
-Version 0.1.1 is published to npm (the current stable version is 0.1.1; see [dsh-fortisloop on npm](https://www.npmjs.com/package/dsh-fortisloop)). The recommended way is to open **Plugins → Add plugin** in DSH and enter the package name `dsh-fortisloop` (or `dsh-fortisloop@0.1.1` to pin the version). The Add plugin input also accepts a Git address, a tarball, or a local absolute path. You can also download the release assets from the [GitHub v0.1.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) or build from source. Version 0.1.1 requires DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility, activation, and current-release records.
+Version 0.1.1 is available from the [GitHub v0.1.1 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1). [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is also available through npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for its available versions. The recommended way to install this release is to download its assets from GitHub or build from source. Version 0.1.1 requires DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility, activation, and current-release records.
 
 The previous stable [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28) provides independent verification, `verify_task`, and the shared verification service, without this release's settings page or transparent WebP icon. The earlier [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from 0.1.1, and they are only for reproducing old behavior; see [prerelease comparison](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for a version-by-version account.
 
-### Install the 0.1.1 release (recommended: Add plugin in DSH)
+### Install the 0.1.1 release (recommended: download the GitHub tarball)
 
-Install the plugin into the profile currently selected in DSH from the Desktop app or Web UI:
-
-1. Open the **Plugins** page.
-2. Click **Add plugin**.
-3. Enter the package name `dsh-fortisloop` in the input; to pin the version, enter `dsh-fortisloop@0.1.1`. If you use an npm mirror, select the corresponding installation source in the dialog first.
-4. Click **Install** (or press Enter).
-5. After installation, choose **Enable now** or **Done** as offered.
-6. Restart DSH if the UI asks you to.
-
-This step needs network access to the npm registry (or the mirror you selected).
-
-### Alternative: install the npm package from the command line
-
-Install the npm package into the selected profile; replace `web` with the non-desktop profile you actually use:
-
-```powershell
-dsh plugin --profile web add dsh-fortisloop
-```
-
-If `dsh` is not available, use `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
-
-### Alternative: download the tarball from GitHub (offline or fixed asset)
-
-To install offline or to pin the release assets from the [v0.1.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1), download both files into the same directory:
+Download both files from the [v0.1.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) into the same directory:
 
 - `dsh-fortisloop-0.1.1.tgz`
 - `dsh-fortisloop-0.1.1.tgz.sha256`
@@ -76,13 +53,27 @@ Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
 Compare `Hash` with the 64-character value before the file name in the checksum file, character by character and ignoring case. Do not install if they differ. Release-page checksums apply only to assets downloaded from that page, not to packages built locally.
 
 - **Desktop or Web UI**: open **Plugins → Add plugin** and enter the absolute path of the downloaded `.tgz` on the host machine. After installing, choose **Enable now**; do not close the dialog immediately. Restart if the UI asks you to.
-- **Command line**: from the directory containing the package, run the following. Replace `web` with the non-desktop profile you actually use:
+- **Command line**: see the next section, "Alternative: install the 0.1.1 tarball from the command line".
+
+### Alternative: install the 0.1.1 tarball from the command line
+
+From the directory containing the package, run the following. Replace `web` with the non-desktop profile you actually use:
 
 ```powershell
 dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz
 ```
 
-If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz` after confirming that the CLI version is compatible.
+If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
+
+### Alternative: use the npm channel
+
+[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is also installable from npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for its available versions, which may lag behind GitHub Releases. To install the npm package into the selected profile, replace `web` with the non-desktop profile you actually use:
+
+```powershell
+dsh plugin --profile web add dsh-fortisloop
+```
+
+If `dsh` is not available, use `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` after confirming that the CLI version is compatible. You can also open **Plugins → Add plugin** in DSH, enter the package name `dsh-fortisloop`, and click **Install**; if you use an npm mirror, select the corresponding installation source in the dialog first. After installation, choose **Enable now** or **Done** as offered, and restart DSH if the UI asks you to. This step needs network access to the npm registry (or the mirror you selected). Use the Desktop app's Plugins page for the `desktop` profile.
 
 ### Build from source
 
@@ -96,7 +87,7 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: download the tarball from GitHub" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
+`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: install the 0.1.1 tarball from the command line" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
 
 ### Check that it runs
 

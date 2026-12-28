@@ -6,9 +6,8 @@
  * `pnpm pack:check` runs this after `pnpm build`. The script packs into a
  * temporary directory, unpacks the tar headers in memory, and checks the
  * filename, manifest metadata, required/forbidden files, exports, the ESM
- * import graph starting at dist/index.js, the SVG brand asset, and the WebP
- * plugin icon. `--tarball
- * <path>` verifies an existing tarball instead of packing a new one.
+ * import graph starting at dist/index.js, and the WebP plugin icon.
+ * `--tarball <path>` verifies an existing tarball instead of packing a new one.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -40,7 +39,6 @@ const REQUIRED_PACKAGE_FILES = [
   'docs/usage.en.md',
   'CONTRIBUTING.md',
   'CONTRIBUTING.en.md',
-  'assets/fortisloop.svg',
   'icon.webp',
   'README.md',
   'README.en.md',
@@ -492,19 +490,6 @@ export function validatePackedEntries(entries, rootPackage) {
     }
   }
 
-  const brandSvg = files.get('package/assets/fortisloop.svg')
-  if (brandSvg !== undefined) {
-    if (brandSvg.length > MAX_ASSET_BYTES) {
-      problems.push(
-        `package/assets/fortisloop.svg is ${brandSvg.length} bytes, above the ${MAX_ASSET_BYTES}-byte (256 KiB) limit`,
-      )
-    }
-    try {
-      validateSvg(brandSvg.toString('utf8'), 'package/assets/fortisloop.svg')
-    } catch (error) {
-      problems.push(error instanceof Error ? error.message : String(error))
-    }
-  }
   const icon = files.get('package/icon.webp')
   if (icon !== undefined) {
     if (icon.length > MAX_ASSET_BYTES) {

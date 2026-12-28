@@ -8,7 +8,7 @@
 
 ## <a id="compatibility"></a>选择安装包与版本兼容性
 
-当前正式版是 [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28）。[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 已发布到 npm（当前正式版 0.1.1），推荐在 DSH 的 **插件 → 添加插件** 中按包名安装；GitHub Release 仍作为离线或固定资产的备选保留。上一正式版是 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）。`v0.1.0-beta.1` 至 `v0.1.0-beta.6` 是更早的 GitHub 预发布版，机制或兼容范围与正式版不同，只在复现旧行为时使用。
+当前正式版是 [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28）。[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 也可从 npm 获取；npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop) 为准。推荐从 GitHub Release 下载并核对压缩包后安装。上一正式版是 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）。`v0.1.0-beta.1` 至 `v0.1.0-beta.6` 是更早的 GitHub 预发布版，机制或兼容范围与正式版不同，只在复现旧行为时使用。
 
 | 来源 | DSH 要求 | 验收机制与适用场景 |
 | --- | --- | --- |
@@ -52,19 +52,7 @@
 
 验收需要可用的模型路由：默认使用当前会话的提供方、模型与推理强度，也可在 **设置 → FortisLoop** 中单独覆盖验收模型和推理强度（见[配置](#configuration)）。每次验收通过 `subagents` 服务及 `spawn` provider 启动独立子 Agent，并继承主 Agent 的工具与运行权限。隔离作用域只隐藏 `verify_task` 控制工具以及已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的权限与只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。插件没有必选服务依赖（`inject = []`）；缺少子 Agent 服务或 provider 时，验收显示 `request-failed`，不会回退到其他请求路径。`verify_task` 另需可选的 `tools` 服务；缺 `tools` 时不注册工具，主 Agent 的短提示安全回退为不承诺该工具。网页状态行另需网页连接服务；无头模式没有状态行，可通过日志确认验收结果。如果已装过旧版或本地同名构建，请先核对来源；切换构建时保留原包和配置备份，按[卸载](#uninstall)移除旧包后再装目标包。
 
-### 在 DSH 中安装 v0.1.1（推荐）
-
-`dsh-fortisloop` 已发布到 npm，当前正式版为 0.1.1。在桌面应用或网页界面中，将插件安装到当前选择的档案（profile）：
-
-1. 打开 **插件** 页面。
-2. 点击 **添加插件**。
-3. 在输入框中填写包名 `dsh-fortisloop`；如需固定版本，填写 `dsh-fortisloop@0.1.1`。使用 npm 镜像时，先在对话框中选择对应的安装源。
-4. 点击 **安装**（或按 Enter）。
-5. 安装完成后按界面提供选择 **立即启用** 或 **完成**，并按界面提示重启 DSH。
-
-这一步需要联网，并能访问 npm registry（或你选择的镜像）。也可以改用命令行安装 npm 包，把 `web` 换成实际使用的非桌面档案：`dsh plugin --profile web add dsh-fortisloop`；没有 `dsh` 命令时使用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`。`desktop` 档案请使用桌面应用的插件页。
-
-### 备选：从 GitHub 安装 v0.1.1 压缩包
+### 从 GitHub 安装 v0.1.1 压缩包（推荐）
 
 从 [v0.1.1 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) 下载 `dsh-fortisloop-0.1.1.tgz` 和 `dsh-fortisloop-0.1.1.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
 
@@ -74,6 +62,10 @@ Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
 ```
 
 将 `Hash` 与校验文件开头的 SHA-256 逐位比较（忽略大小写）。不一致就不要安装。匹配后，**桌面或网页界面**可打开 **插件 → 添加插件**，填入下载的 `.tgz` 的绝对路径，安装后点 **立即启用**；直接关闭对话框会让插件保持关闭。**命令行**按[安装压缩包](#cli-install)操作。按界面提示决定是否重启。
+
+### 使用 npm 渠道（可选）
+
+[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 可从 npm 安装；版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop) 为准，可能晚于 GitHub Release。在桌面应用或网页界面中，打开 **插件 → 添加插件**，输入包名 `dsh-fortisloop` 后点击 **安装**；使用 npm 镜像时，先在对话框中选择对应的安装源。安装完成后按界面提示选择 **立即启用** 或 **完成**。也可以改用命令行安装 npm 上可用的版本，把 `web` 换成实际使用的非桌面档案：`dsh plugin --profile web add dsh-fortisloop`；没有 `dsh` 命令时使用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`。这一步需要联网并能访问 npm registry（或你选择的镜像）。`desktop` 档案请使用桌面应用的插件页。
 
 ### 从本地源码构建
 

@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop 图标：蓝绿双色的环形标志">
+  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/icon.webp" width="56" height="56" alt="DSH-FortisLoop 图标：蓝发小侦探与金色放大镜">
 </p>
 
 # DSH-FortisLoop
@@ -32,36 +32,13 @@ FortisLoop 可以把缺少的证据或具体缺口反馈给**同一个主 Agent*
 
 ## 安装方式
 
-0.1.1 正式版已发布到 npm（当前正式版 0.1.1，见 [npm 上的 dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop)）。推荐打开 DSH 的 **插件 → 添加插件**，输入包名 `dsh-fortisloop`（可写 `dsh-fortisloop@0.1.1` 指定版本）直接添加；添加插件的输入框也接受 Git 地址、压缩包或本地绝对路径。也可以从 [GitHub v0.1.1 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) 下载发布资产，或从源码构建。0.1.1 要求 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与当前版本的验证记录见[兼容性与验证范围](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
+0.1.1 正式版已发布为 [GitHub v0.1.1 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)。[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 也可从 npm 获取；npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop) 为准。推荐从 GitHub 版本页下载发布资产，或从源码构建。0.1.1 要求 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与当前版本的验证记录见[兼容性与验证范围](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
 上一正式版 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）提供独立验收、`verify_task` 与共享验收服务，不含本版的设置页和透明 WebP 图标。[v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27）以及更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.5` 都是 GitHub 预发布版，版本区间、验收机制或文档与 0.1.1 不同，只在复现旧行为时使用；逐版说明见[历史版本对照](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
-### 安装 0.1.1 正式版（推荐：在 DSH 中添加插件）
+### 安装 0.1.1 正式版（推荐：从 GitHub 下载压缩包）
 
-在桌面应用或网页界面中，将插件安装到当前选择的档案（profile）：
-
-1. 打开 **插件** 页面。
-2. 点击 **添加插件**。
-3. 在输入框中填写包名 `dsh-fortisloop`；如需固定版本，填写 `dsh-fortisloop@0.1.1`。使用 npm 镜像时，先在对话框中选择对应的安装源。
-4. 点击 **安装**（或按 Enter）。
-5. 安装完成后，按界面提供选择 **立即启用** 或 **完成**。
-6. 按界面提示重启 DSH。
-
-这一步需要联网，并能访问 npm registry（或你选择的镜像）。
-
-### 备选：通过命令行安装 npm 包
-
-在所选档案中安装 npm 包，把 `web` 换成实际使用的非桌面档案：
-
-```powershell
-dsh plugin --profile web add dsh-fortisloop
-```
-
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`，先确认所用 CLI 版本兼容。`desktop` 档案请使用桌面应用的插件页。
-
-### 备选：从 GitHub 下载压缩包（离线或固定资产）
-
-需要离线安装或固定使用 [v0.1.1 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) 的发布资产时，从版本页将以下两个文件下载到同一目录：
+从 [v0.1.1 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) 将以下两个文件下载到同一目录：
 
 - `dsh-fortisloop-0.1.1.tgz`
 - `dsh-fortisloop-0.1.1.tgz.sha256`
@@ -76,13 +53,27 @@ Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
 将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。版本页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
 
 - **桌面或网页界面**：打开 **插件 → 添加插件**，填入宿主机器上下载的 `.tgz` 绝对路径。安装后选择 **立即启用**，不要直接关闭对话框。按界面提示重启。
-- **命令行**：在压缩包所在目录运行以下命令。把 `web` 换成实际使用的非桌面档案：
+- **命令行**：见下一个“备选：通过命令行安装 0.1.1 压缩包”。
+
+### 备选：通过命令行安装 0.1.1 压缩包
+
+在压缩包所在目录运行以下命令，把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
 dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz`，先确认所用 CLI 版本兼容。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz`，先确认所用 CLI 版本兼容。`desktop` 档案请使用桌面应用的插件页。
+
+### 备选：使用 npm 渠道
+
+[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 也可从 npm 安装；npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop) 为准，可能晚于 GitHub Release。若要用 npm 包安装到所选档案，把 `web` 换成实际使用的非桌面档案：
+
+```powershell
+dsh plugin --profile web add dsh-fortisloop
+```
+
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`，先确认所用 CLI 版本兼容。也可以打开 DSH 的 **插件 → 添加插件**，输入包名 `dsh-fortisloop` 后点击 **安装**；使用 npm 镜像时，先在对话框中选择对应的安装源。安装完成后按界面提示选择 **立即启用** 或 **完成**，并按界面提示重启 DSH。这一步需要联网，并能访问 npm registry（或你选择的镜像）。`desktop` 档案请使用桌面应用的插件页。
 
 ### 从源码构建
 
@@ -96,7 +87,7 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用“备选：从 GitHub 下载压缩包”中的命令，把文件名换成生成的压缩包。保留这个目录及构建产物，修改源码后要重新构建。
+`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用“备选：通过命令行安装 0.1.1 压缩包”中的命令，把文件名换成生成的压缩包。保留这个目录及构建产物，修改源码后要重新构建。
 
 ### 确认已生效
 

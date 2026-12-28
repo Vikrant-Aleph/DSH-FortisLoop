@@ -8,7 +8,7 @@ When the main Agent is ready to finish an ordinary turn, FortisLoop starts an in
 
 ## <a id="compatibility"></a>Choose a build and check version compatibility
 
-The current release is [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) (2026-12-28). [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is published to npm (current stable version 0.1.1); the recommended install is by package name through **Plugins → Add plugin** in DSH. GitHub Releases remain an offline or fixed-asset alternative. The previous stable release is [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28). `v0.1.0-beta.1` through `v0.1.0-beta.6` are earlier GitHub prereleases with different machinery or compatibility ranges; use them only to reproduce old behavior.
+The current release is [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) (2026-12-28). [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is also available through npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for its available versions. The recommended install is to download and verify the tarball from GitHub Release. The previous stable release is [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28). `v0.1.0-beta.1` through `v0.1.0-beta.6` are earlier GitHub prereleases with different machinery or compatibility ranges; use them only to reproduce old behavior.
 
 | Source | DSH requirement | Review machinery and intended use |
 | --- | --- | --- |
@@ -52,19 +52,7 @@ Installation affects all sessions in the selected profile. Install only plugins 
 
 Verification needs a working model route: by default it uses the current session's provider, model, and reasoning effort, and you can separately override the acceptance model and reasoning effort in **Settings → FortisLoop** (see [Configuration](#configuration)). Each review starts an independent subagent through the `subagents` service and `spawn` provider, inheriting the main Agent's tools and run permissions. The isolation scope hides only the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation; the host's original permissions and read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell, on-demand skills, unknown third-party tools, and PTC `run_code` remain. The plugin has no required service dependencies (`inject = []`); if the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. `verify_task` additionally needs the optional `tools` service. Without `tools`, no tool is registered and the main Agent's short prompt safely falls back without promising it. The Web status row also needs the Web connection service; headless mode has no status row, and process logs confirm results. If an older version or a local build with the same name is already installed, check its source first; when switching builds, keep a backup of the old package and settings and follow [Uninstall](#uninstall) before installing the target package.
 
-### Install v0.1.1 in DSH (recommended)
-
-`dsh-fortisloop` is published to npm; the current stable version is 0.1.1. Install the plugin into the profile currently selected in DSH from the Desktop app or Web UI:
-
-1. Open the **Plugins** page.
-2. Click **Add plugin**.
-3. Enter the package name `dsh-fortisloop` in the input; to pin the version, enter `dsh-fortisloop@0.1.1`. If you use an npm mirror, select the corresponding installation source in the dialog first.
-4. Click **Install** (or press Enter).
-5. After installation, choose **Enable now** or **Done** as offered, and restart DSH if the UI asks you to.
-
-This step needs network access to the npm registry (or the mirror you selected). You can also install the npm package from the command line; replace `web` with the non-desktop profile you actually use: `dsh plugin --profile web add dsh-fortisloop`, or `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` if `dsh` is not available. Use the Desktop app's Plugins page for the `desktop` profile.
-
-### Alternative: install the v0.1.1 tarball from GitHub
+### Install the v0.1.1 tarball from GitHub (recommended)
 
 From the [v0.1.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1), download `dsh-fortisloop-0.1.1.tgz` and `dsh-fortisloop-0.1.1.tgz.sha256` into the same directory. In that download directory, verify them in PowerShell:
 
@@ -74,6 +62,10 @@ Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
 ```
 
 Compare `Hash` with the SHA-256 at the start of the checksum file, character by character and ignoring case. Do not install if they differ. When they match, in the **Desktop or Web UI** open **Plugins → Add plugin**, enter the absolute path of the downloaded `.tgz`, and after installing click **Enable now**. Closing the dialog immediately leaves the plugin disabled. For the **command line**, follow [Install a tarball](#cli-install). Follow the UI prompt about restarting.
+
+### Use the npm channel (optional)
+
+[dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is installable from npm; versions follow the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) and may lag behind GitHub Releases. In the Desktop or Web UI, open **Plugins → Add plugin**, enter the package name `dsh-fortisloop`, and click **Install**; if you use an npm mirror, select the corresponding installation source in the dialog first. After installation, choose **Enable now** or **Done** as offered. You can also install an available npm version from the command line; replace `web` with the non-desktop profile you actually use: `dsh plugin --profile web add dsh-fortisloop`, or `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` if `dsh` is not available. This step needs network access to the npm registry (or the mirror you selected). Use the Desktop app's Plugins page for the `desktop` profile.
 
 ### Build from local source
 

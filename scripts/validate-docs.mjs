@@ -13,7 +13,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from './render-diagrams.mjs'
-import { validateSvg, validateWebp } from './verify-pack.mjs'
+import { validateWebp } from './verify-pack.mjs'
 
 const CURRENT_GUIDES = [
   ['README.en.md', 'README.md'],
@@ -289,7 +289,7 @@ export const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-For
 export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-fortisloop'
 export const README_BLOB_BASE_URL = `${OFFICIAL_REPOSITORY_URL}/blob/main/`
 export const README_RAW_BASE_URL = 'https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/'
-export const README_LOGO_URL = `${README_RAW_BASE_URL}assets/fortisloop.svg`
+export const README_LOGO_URL = `${README_RAW_BASE_URL}icon.webp`
 const CURRENT_VERSION = '0.1.1'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
@@ -888,7 +888,7 @@ export function validateReadmeAbsoluteLinks(root, file) {
     const withoutAnchor = hashIndex === -1 ? destination : destination.slice(0, hashIndex)
     const rawTarget = withoutAnchor.split('?')[0]
     if (rawTarget === README_LOGO_URL) {
-      if (!exists(root, 'assets/fortisloop.svg')) {
+      if (!exists(root, 'icon.webp')) {
         issue(issues, `${file}: logo ${README_LOGO_URL} does not resolve to the bundled asset`)
       }
       continue
@@ -951,7 +951,6 @@ const README_FACT_TOKENS = [
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
   'dsh-fortisloop',
-  `dsh-fortisloop@${CURRENT_VERSION}`,
   'v0.1.0-beta.6',
   'v0.1.0-beta.1',
   DSH_RANGE,
@@ -977,7 +976,6 @@ const README_FACT_TOKENS = [
   '`acceptanceModel`',
   '`acceptanceReasoningEffort`',
   '`off`',
-  'assets/fortisloop.svg',
   'docs/DETAIL',
   'docs/usage',
   'docs/architecture',
@@ -1561,7 +1559,6 @@ const USAGE_COMMON = [
   OFFICIAL_REPOSITORY_URL,
   NPM_PACKAGE_URL,
   'dsh-fortisloop',
-  `dsh-fortisloop@${CURRENT_VERSION}`,
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
   '2026-12-28',
@@ -2193,40 +2190,9 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
   return issues
 }
 
-/** SVG brand asset, WebP icon, locale metadata, and manifest checks for the delivered package. */
+/** WebP icon, locale metadata, and manifest checks for the delivered package. */
 export function validateMetadataAndAssets(root) {
   const issues = []
-  const svg = 'assets/fortisloop.svg'
-  if (!exists(root, svg)) {
-    issue(issues, `${svg} is missing`)
-  } else {
-    const bytes = fs.statSync(path.join(root, svg)).size
-    const text = fs.readFileSync(path.join(root, svg), 'utf8')
-    try {
-      validateSvg(text, svg)
-    } catch (error) {
-      issue(issues, `${svg}: ${error.message}`)
-    }
-    if (bytes > 256 * 1024) issue(issues, `${svg} exceeds the 256 KiB asset limit (${bytes} bytes)`)
-    for (const color of ['#2366A0', '#0A9782'])
-      if (!text.includes(color)) issue(issues, `${svg} is missing brand color ${color}`)
-    if (!/viewBox="25 31 560 560"/.test(text) || !/width="560"/.test(text) || !/height="560"/.test(text)) {
-      issue(issues, `${svg} must use the 560x560 DSH-FortisLoop canvas at viewBox 25 31 560 560`)
-    }
-    if (!/<title id="name">DSH-FortisLoop<\/title>/.test(text))
-      issue(issues, `${svg} must carry the DSH-FortisLoop title (id name)`)
-    if (!/\brole="img"/.test(text) || !/\baria-labelledby="name"/.test(text))
-      issue(issues, `${svg} must expose role img and aria-labelledby name`)
-    for (const id of ['body', 'fin', 'ribbon-tail'])
-      if (!text.includes(`id="${id}"`)) issue(issues, `${svg} is missing the ${id} path`)
-    if (/<(?:text|script|style|image|foreignObject)\b/i.test(text)) {
-      issue(issues, `${svg} must not embed text, scripts, styles, or images`)
-    }
-    if (/\b(?:href|src)\s*=\s*["'](?:https?:|data:|\/\/)/i.test(text) || /url\(\s*["']?https?:/i.test(text)) {
-      issue(issues, `${svg} must not reference remote resources`)
-    }
-  }
-
   const icon = 'icon.webp'
   if (!exists(root, icon)) {
     issue(issues, `${icon} is missing`)
@@ -2319,7 +2285,6 @@ export function validateMetadataAndAssets(root) {
       ...ALL_DOC_FILES,
       'eval/offline/results.json',
       'eval/offline-evaluate.mjs',
-      'assets/fortisloop.svg',
       'icon.webp',
       'LICENSE',
     ]) {
@@ -2342,7 +2307,7 @@ export function validateMetadataAndAssets(root) {
 export function validateDocs(root) {
   const issues = []
   for (const file of DOC_FILES) if (!exists(root, file)) issue(issues, `${file} is missing`)
-  for (const file of ['assets/fortisloop.svg', 'icon.webp', 'locale/en.json', 'locale/zh.json']) {
+  for (const file of ['icon.webp', 'locale/en.json', 'locale/zh.json']) {
     if (!exists(root, file)) issue(issues, `${file} is missing`)
   }
   for (const readme of ['README.en.md', 'README.md']) {
@@ -2368,7 +2333,7 @@ function printHelp() {
       'Usage: node scripts/validate-docs.mjs',
       '',
       'Checks the README contract, bilingual pairs, relative links and anchors, locale metadata,',
-      'package manifest facts, the SVG brand asset, and the WebP icon. It does not render Mermaid; run',
+      'package manifest facts and the WebP icon. It does not render Mermaid; run',
       'node scripts/render-diagrams.mjs (pnpm docs:render) for that.',
       '',
     ].join('\n'),

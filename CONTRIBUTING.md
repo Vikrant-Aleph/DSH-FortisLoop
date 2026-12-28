@@ -100,7 +100,7 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 - [README](README.md)：保留标志（绝对 raw URL）、一级标题、标语、绝对语言切换和 MIT、DSH、Node 三个静态徽章。开篇依次为简介、安装方式、安装前后发生了什么。只保留四张本地化 Mermaid 图：两张区分默认循环和开启后的停止时循环，另一张说明主 Agent 直接调用无参数 `verify_task` 的主动验收（阶段与入口无关、共享验收服务与预算、同范围合流、可靠 `PASS` 复用、不自动 steer、仅主 Agent 可用、操作前 PASS 与操作后增量复验），第四张说明多 Agent 并行时的停止时验收（同一门控也约束 `verify_task` 启动）。正式版文档使用 `v0.1.1`、`dsh-fortisloop-0.1.1.tgz` 与 `.tgz.sha256`，上一正式版和历史预发布版另列。固定文案、图形与配色见 `scripts/validate-docs.mjs` 和 `tests/docs/contract.test.ts`，其中包含对「删除 `verify_task`/`trigger`/`callId`/可靠 `PASS` 复用/同范围合流/阶段事实」及「加入旧三参工具、未发布的主动验收、无行/无预算/无阶段说法」的 fail-closed 校验。
 - [使用指南](docs/usage.md)写安装、兼容性、配置、验收模型/推理强度与设置页、状态、`verify_task`、排障；[架构说明](docs/architecture.md)写统一验收服务、验收模型与推理强度设置、阶段/范围/指纹、verifier 指令隔离、协议、模板、数据边界与槽位细节。[插件详情](docs/DETAIL.md)只用文字，保持在 200 至 10,000 字符且不超过 1 MiB。用户可见变化与发布负责人协调，同步写入两份更新日志（当前无待发布变更时 `## [Unreleased]` 保留空占位；本次 0.1.1 已迁入 `## [0.1.1] - 2026-12-28`）；纯文档整理不记版本变更。已发布历史不得改写。
-- `assets/fortisloop.svg` 继续作为 README 标志素材：保留 560×560 画布、`viewBox="25 31 560 560"` 和无障碍标题，不加可见文本、脚本、样式或外部资源。插件图标为 `icon.webp`，须为带透明通道的 1254×1254 WebP 且不超过 256 KiB；同步核对 `package.json` 的 `./icon` 导出与 `files`、`scripts/verify-pack.mjs` 和相应测试。新增包内文档或资产时沿用同样的打包核对。
+- README 顶部图标和插件图标统一使用 `icon.webp`：须为带透明通道的 1254×1254 WebP 且不超过 256 KiB，通过 `./icon` 导出并随包发布。旧 `icon.svg` 与 `assets/fortisloop.svg` 已移除，不再随包分发。同步核对 `package.json` 的导出与 `files`、`scripts/verify-pack.mjs`、`scripts/validate-docs.mjs` 和相应测试；新增包内文档或资产时沿用同样的打包核对。
 
 先运行 `pnpm test:docs`，再运行 `pnpm docs:render`。检测不到浏览器时，将 `PUPPETEER_EXECUTABLE_PATH` 指向 Chrome 或 Edge 可执行文件。改图后用 `pnpm docs:render --out-dir docs/previews` 保留八张 PNG，检查深浅背景及不同尺寸下的可读性。只提交 README 中的 Mermaid 源码，不提交预览。
 

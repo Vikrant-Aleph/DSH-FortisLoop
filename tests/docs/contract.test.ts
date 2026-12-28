@@ -85,14 +85,10 @@ const HOST_TEST_FILES = [
 /** Copy the documentation contract inputs to an isolated directory for mutation tests. */
 function copyDocs(target: string): void {
   fs.mkdirSync(path.join(target, 'docs'), { recursive: true })
-  fs.mkdirSync(path.join(target, 'assets'), { recursive: true })
   fs.mkdirSync(path.join(target, 'locale'), { recursive: true })
   fs.cpSync(path.join(root, 'eval', 'offline'), path.join(target, 'eval', 'offline'), { recursive: true })
   for (const name of fs.readdirSync(path.join(root, 'docs'))) {
     if (name.endsWith('.md')) fs.copyFileSync(path.join(root, 'docs', name), path.join(target, 'docs', name))
-  }
-  for (const name of fs.readdirSync(path.join(root, 'assets'))) {
-    fs.copyFileSync(path.join(root, 'assets', name), path.join(target, 'assets', name))
   }
   for (const name of fs.readdirSync(path.join(root, 'locale'))) {
     fs.copyFileSync(path.join(root, 'locale', name), path.join(target, 'locale', name))
@@ -466,7 +462,7 @@ describe('documentation contract', () => {
     expect(zhLogo).toMatch(/\balt="DSH-FortisLoop 图标：/)
     for (const readme of [en, zh]) {
       expect(readme.indexOf(README_LOGO_URL)).toBeLessThan(readme.indexOf('# DSH-FortisLoop'))
-      expect(readme).not.toContain('src="assets/fortisloop.svg"')
+      expect(readme).not.toContain('src="assets/')
     }
   })
 
@@ -504,22 +500,21 @@ describe('documentation contract', () => {
     for (const readme of READMES) expect(read(readme)).not.toMatch(/\bnpm\s+install\b/)
   })
 
-  it('documents the npm package and the DSH Add plugin flow as the primary README install', () => {
+  it('documents the GitHub Release as the primary README install and the npm channel separately', () => {
     const facts = {
       'README.en.md': {
-        published: /published to npm/i,
+        current: `available from the [GitHub v${CURRENT_VERSION} Release]`,
         ui: ['Plugins → Add plugin', 'Add plugin', 'Enable now', 'npm registry', 'npm mirror'],
       },
       'README.md': {
-        published: /已发布到 npm/,
+        current: `已发布为 [GitHub v${CURRENT_VERSION} Release]`,
         ui: ['插件 → 添加插件', '添加插件', '立即启用', 'npm registry', 'npm 镜像'],
       },
     }
     for (const [readme, expected] of Object.entries(facts)) {
       const text = read(readme)
-      expect(text, readme).toMatch(expected.published)
+      expect(text, readme).toContain(expected.current)
       for (const token of expected.ui) expect(text, `${readme}: ${token}`).toContain(token)
-      expect(text, readme).toContain(`dsh-fortisloop@${CURRENT_VERSION}`)
       expect(text, readme).toContain('dsh plugin --profile web add dsh-fortisloop')
       expect(text, readme).toContain('npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop')
       expect(text, readme).toContain(`dsh plugin --profile web add .\\${CURRENT_TARBALL}`)
@@ -527,8 +522,10 @@ describe('documentation contract', () => {
       expect(findStaleReleasePhrases(text), readme).toEqual([])
       expect(text).not.toMatch(/\bnpm\s+install\b/)
     }
-    expect(read('README.en.md')).toContain(`Version ${CURRENT_VERSION} is published to npm`)
-    expect(read('README.md')).toContain(`${CURRENT_VERSION} 正式版已发布到 npm`)
+    expect(read('README.en.md')).toContain('npm package page')
+    expect(read('README.md')).toContain('npm 包页')
+    expect(read('README.en.md')).not.toContain(`Version ${CURRENT_VERSION} is published to npm`)
+    expect(read('README.md')).not.toContain(`${CURRENT_VERSION} 正式版已发布到 npm`)
   })
 
   it('documents the forward-compatible DSH range and keeps published-release history', () => {
@@ -797,14 +794,16 @@ describe('documentation contract', () => {
     expect(read('README.en.md')).toContain('GitHub prereleases')
     expect(read('README.md')).toContain('GitHub 预发布版')
     expect(read('README.en.md')).toContain(
-      `Install the ${CURRENT_VERSION} release (recommended: Add plugin in DSH)`,
+      `Install the ${CURRENT_VERSION} release (recommended: download the GitHub tarball)`,
     )
-    expect(read('README.en.md')).toContain('Alternative: install the npm package from the command line')
-    expect(read('README.en.md')).toContain('Alternative: download the tarball from GitHub')
+    expect(read('README.en.md')).toContain(
+      `Alternative: install the ${CURRENT_VERSION} tarball from the command line`,
+    )
+    expect(read('README.en.md')).toContain('Alternative: use the npm channel')
     expect(read('README.en.md')).toContain('Build from source')
-    expect(read('README.md')).toContain(`安装 ${CURRENT_VERSION} 正式版（推荐：在 DSH 中添加插件）`)
-    expect(read('README.md')).toContain('备选：通过命令行安装 npm 包')
-    expect(read('README.md')).toContain('备选：从 GitHub 下载压缩包')
+    expect(read('README.md')).toContain(`安装 ${CURRENT_VERSION} 正式版（推荐：从 GitHub 下载压缩包）`)
+    expect(read('README.md')).toContain('备选：通过命令行安装 0.1.1 压缩包')
+    expect(read('README.md')).toContain('备选：使用 npm 渠道')
     expect(read('README.md')).toContain('从源码构建')
     for (const readme of READMES) {
       const text = read(readme)
@@ -1282,14 +1281,14 @@ describe('documentation contract', () => {
       for (const { destination } of destinations) {
         expect(destination, `${readme}: ${destination}`).toMatch(/^https?:\/\//)
       }
-      expect(text, readme).not.toContain('src="assets/fortisloop.svg"')
+      expect(text, readme).not.toContain('src="assets/')
     }
 
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-readme-link-test-'))
     try {
       copyDocs(temp)
       const original = read('README.en.md')
-      const relative = `${original}\n\n[Relative docs](docs/usage.en.md)\n<img src="assets/fortisloop.svg" alt="Relative logo">\n`
+      const relative = `${original}\n\n[Relative docs](docs/usage.en.md)\n<img src="assets/logo.svg" alt="Relative logo">\n`
       fs.writeFileSync(path.join(temp, 'README.en.md'), relative, 'utf8')
       let issues = validateReadme(temp, 'README.en.md')
       expect(
@@ -1337,7 +1336,7 @@ describe('documentation contract', () => {
     }
   })
 
-  it('keeps locale metadata, plugin details, package files, the brand SVG, and the WebP icon valid', () => {
+  it('keeps locale metadata, plugin details, package files, and the WebP icon valid', () => {
     expect(validateMetadataAndAssets(root)).toEqual([])
     const en = readJson('locale/en.json') as { meta: Record<string, string> }
     const zh = readJson('locale/zh.json') as { meta: Record<string, string> }
@@ -1352,21 +1351,6 @@ describe('documentation contract', () => {
       expect(text.length).toBeGreaterThanOrEqual(200)
       expect(text.length).toBeLessThanOrEqual(10_000)
     }
-    const canonicalSvg = fs.readFileSync(path.join(root, 'assets/fortisloop.svg'))
-    expect(canonicalSvg.length).toBeLessThanOrEqual(256 * 1024)
-    expect(createHash('sha256').update(canonicalSvg).digest('hex')).toBe(
-      '6e703a5e2490158ab14f0dacadc6ec7422c69d5c0595d19ec2fc679468c36e6c',
-    )
-    const svg = read('assets/fortisloop.svg')
-    expect(svg).toContain('#2366A0')
-    expect(svg).toContain('#0A9782')
-    expect(svg).toContain('width="560" height="560" viewBox="25 31 560 560"')
-    expect(svg).toContain('<title id="name">DSH-FortisLoop</title>')
-    expect(svg).toContain('role="img" aria-labelledby="name"')
-    for (const id of ['body', 'fin', 'ribbon-tail']) expect(svg).toContain(`id="${id}"`)
-    expect(svg).not.toMatch(/<(?:text|script|style|image|foreignObject)\b/i)
-    expect(svg).not.toMatch(/(?:href|src)\s*=\s*["']https?:/i)
-
     const icon = fs.readFileSync(path.join(root, 'icon.webp'))
     expect(icon.length).toBeLessThanOrEqual(256 * 1024)
     expect(createHash('sha256').update(icon).digest('hex')).toBe(
@@ -1377,6 +1361,9 @@ describe('documentation contract', () => {
     expect((pkg.exports as Record<string, string>)['./icon']).toBe('./icon.webp')
     expect(pkg.files).toContain('icon.webp')
     expect(pkg.files).not.toContain('icon.svg')
+    expect(pkg.files).not.toContain('assets/fortisloop.svg')
+    expect(fs.existsSync(path.join(root, 'icon.svg'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'assets/fortisloop.svg'))).toBe(false)
     expect(pkg.license).toBe('MIT')
   })
 

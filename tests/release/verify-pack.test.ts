@@ -42,8 +42,6 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(removeDir))
 })
 
-const VALID_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g><path d="M0 0h24v24H0z"/></g></svg>'
 const VALID_WEBP_ALPHA = Buffer.from(
   'UklGRloAAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAgICAgICAAFZQOCAsAAAAsAEAnQEqAwACAAFAJiWgAnS6AASqAADxj/cdgbrxb/9zgf92T/+2T/1IAAA=',
   'base64',
@@ -80,7 +78,6 @@ function entriesFor(
     ['docs/usage.en.md', '# Usage\n'],
     ['CONTRIBUTING.md', '# 贡献\n'],
     ['CONTRIBUTING.en.md', '# Contributing\n'],
-    ['assets/fortisloop.svg', VALID_SVG],
     ['icon.webp', VALID_WEBP_ALPHA],
     ['README.md', '# 说明\n'],
     ['README.en.md', '# README\n'],
@@ -272,7 +269,6 @@ describe('packed entry validation', () => {
     expect(result.fileCount).toBe(entries.length)
     expect(result.files).toContain('dist/index.js')
     expect(result.files).toContain('dist/core/helper.js')
-    expect(result.files).toContain('assets/fortisloop.svg')
     expect(result.files).toContain('icon.webp')
     expect(result.files).toEqual([...result.files].sort())
   })
@@ -292,7 +288,6 @@ describe('packed entry validation', () => {
     'docs/usage.en.md',
     'CONTRIBUTING.md',
     'CONTRIBUTING.en.md',
-    'assets/fortisloop.svg',
     'icon.webp',
     'README.md',
     'README.en.md',
@@ -499,7 +494,7 @@ describe('packed entry validation', () => {
     )
   })
 
-  it('rejects oversized or invalid icon assets and malformed SVG brand assets', async () => {
+  it('rejects oversized or invalid icon assets', async () => {
     const root = await loadRootPackage()
     const huge = Buffer.concat([VALID_WEBP_ALPHA, Buffer.alloc(256 * 1024, 0x20)])
     expect(huge.length).toBeGreaterThan(256 * 1024)
@@ -508,15 +503,6 @@ describe('packed entry validation', () => {
     )
     expect(() => validatePackedEntries(oversized, root)).toThrow(
       /package\/icon\.webp is \d+ bytes, above the 262144-byte \(256 KiB\) limit/,
-    )
-
-    const broken = entriesFor(root).map((entry) =>
-      entry.name === 'package/assets/fortisloop.svg'
-        ? { ...entry, size: 12, data: Buffer.from('<svg><g></svg>') }
-        : entry,
-    )
-    expect(() => validatePackedEntries(broken, root)).toThrow(
-      /package\/assets\/fortisloop\.svg closes <\/svg>/,
     )
 
     const opaque = entriesFor(root).map((entry) =>
