@@ -33,7 +33,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 
 **权限。** 仅主 root Agent 可发现和调用 `verify_task`；Native 直接调用和主 Agent 的 PTC 程序内调用（`exec.parent` 存在）都允许。`scope.tools.guard` 与 `execute` 都复核 `exec.agent`、`isMainAgentHeader` 与 `subagents.rootOf(agent) === agent`（存在时）。对其它 Agent，插件通过 `agent.ctx.tools.restrict({ deny: ['verify_task'] })` 在注册表与 PTC SDK 中隐藏该控制工具，并在启用时对已有 Agent、在 `agent/created` 时对新 Agent 应用，作用域卸载时解除；verifier 子 Agent 在隔离作用域内额外 deny（见[指令隔离](#verifier-isolation)）。普通子 Agent、侧聊和 verifier 仍继承其余工具、运行权限、预设与默认模型路线；verifier 的模型和推理强度可由[验收设置](#acceptance-settings)单独覆盖，并另受隔离工具清单限制。插件不拦截实际工具调用或不可逆操作；提示是软约束，模型仍可能不调用或绕过。
 
-**调用与快照。** `execute` 先校验空参数与调用身份，再读取主会话 `snapshotEvents()`，用 `turnForVerifyTaskCall` 按 `exec.callId` 定位工具调用所在 turn：Native 调用查 `tool/call` 的 `callId`；PTC 子调用查 `tool/ptc-dispatch-start` 的 `subCallId`，经 `parentCallId`/`rootCallId` 找到外层 `run_code` 调用，必要时回退到前一个 `turn/start`。记录 `session.seq` 为 `boundarySeq`，先走与停止时相同的 `evaluatePassiveGate`。证据变化、参数错误、权限、取消、卸载或门控暂缓都不启动：不发状态、不耗预算、不写 metrics；工具返回 `isError` 错误文本，绝不批准。`handleVerifyTask` 还会拒绝 disabled、等待用户、截断轮次、无快照、预算耗尽（`not-started('budget')`）等情形。启动前读取并哈希工作区（见[范围与指纹](#scope-fingerprint)）。`verify_task` 的结果是五字段 `VerificationResult`，由 `VERIFY_TASK_OUTPUT_SCHEMA` 约束，不添加 outcome、候选或待执行字段；`PASS` 时 `issues` 与 `clarifications` 为空数组。每个 issue 保留 `type`、`requirement`、`finding`、`suggestion`；`NEEDS_CLARIFICATION` 的 `clarifications` 原样返回，供主 Agent 向用户提问。它不自动 steer，不改 `steerCount`。
+**调用与快照。** `execute` 先校验空参数与调用身份，再经 `readSessionEvents` 读取主会话事件（先 `snapshotEvents()`，仅当抛错、不可用或不完整时才在同一会话、同一已捕获边界内用 `readEvents()` 补取一次）；取数失败或取消时返回 `isError` 固定错误文本，不发布状态、不耗预算、不写 metrics。再用 `turnForVerifyTaskCall` 按 `exec.callId` 定位工具调用所在 turn：Native 调用查 `tool/call` 的 `callId`；PTC 子调用查 `tool/ptc-dispatch-start` 的 `subCallId`，经 `parentCallId`/`rootCallId` 找到外层 `run_code` 调用，必要时回退到前一个 `turn/start`。记录 `session.seq` 为 `boundarySeq`，先走与停止时相同的 `evaluatePassiveGate`。证据变化、参数错误、权限、取消、卸载或门控暂缓都不启动：不发状态、不耗预算、不写 metrics；工具返回 `isError` 错误文本，绝不批准。`handleVerifyTask` 还会拒绝 disabled、等待用户、截断轮次、无快照、预算耗尽（`not-started('budget')`）等情形。启动前读取并哈希工作区（见[范围与指纹](#scope-fingerprint)）。`verify_task` 的结果是五字段 `VerificationResult`，由 `VERIFY_TASK_OUTPUT_SCHEMA` 约束，不添加 outcome、候选或待执行字段；`PASS` 时 `issues` 与 `clarifications` 为空数组。每个 issue 保留 `type`、`requirement`、`finding`、`suggestion`；`NEEDS_CLARIFICATION` 的 `clarifications` 原样返回，供主 Agent 向用户提问。它不自动 steer，不改 `steerCount`。
 
 **状态与错误。** 状态历史沿用 `PublicStatus`：`verify_task` 触发写 `trigger: 'action'` 与 `callId`（Native 为工具调用 ID；PTC 为 `subCallId`，形如 `<parentCallId>:ptc:<n>`），停止时缺省为 completion。已启动后 verifier 错误发布带 `code` 的 `error` 终态并让工具返回 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`，绝不发布 `PASS`；插件卸载或会话/Agent 销毁立即清除当前状态与历史，不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始的尝试不退次数；`steer-failed` 只属于停止时入口。`verify_task` 没有新增错误码，也没有参数、候选、范围、模型、推理强度或提示词可选；验收模型与推理强度由[验收设置](#acceptance-settings)或当前会话决定。
 
@@ -61,7 +61,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 
 `ReviewScope` 包含 `taskKey`、`stage`、`mode`、完整的 `requirementIds`（不是子集）、`boundarySeq`、`sinceSeq` 与 `focus: { unresolved, added, affected }`。`focus` 只决定复验优先级与呈现顺序，阶段和范围从不缩小授权。`mode: incremental` 只允许复用仍有效的证据，每条需求仍须得到结论，不能沿用旧结论或旧 `PASS`。
 
-`IrreversibleState` 记录当前任务是否要求不可逆操作（`required`）、是否已有成功执行（`executed`）、需求中的操作类别 `kinds`、实际观察到的 `executedKinds`、证据序号与可选摘要。`pre-action` 不要求操作已经发生；用户要求的操作出现实际成功执行证据后进入 `post-action`，不依据助手声称。一次成功的标签推送只证明推送，不证明其后的 CI 或 Release 完成。`detectIrreversibleRequirement` 从真实需求推理所需操作类别，成功的工具结果才计入 `executed`。
+`IrreversibleState` 记录当前任务是否要求不可逆操作（`required`）、是否已有成功执行（`executed`）、需求中的操作类别 `kinds`、实际观察到的 `executedKinds`、证据序号与可选摘要。`pre-action` 不要求操作已经发生；用户要求的操作出现实际成功执行证据后进入 `post-action`，不依据助手声称。助手声称不可逆操作已完成或外部结果已存在、却无支持执行证据时，按实质缺证或矛盾处理，不得以 `pre-action` 的 `PASS` 背书；一次成功的标签推送只证明推送，不证明其后的 CI 或 Release 完成。`detectIrreversibleRequirement` 从真实需求推理所需操作类别，成功的工具结果才计入 `executed`。
 
 ### 需求如何跨轮延续
 
@@ -71,7 +71,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 
 ### 快照与发送字段
 
-内部 `EvidenceSnapshot` 保存 `evidence`、`gate`、`language`、`requirements`、`priorClarifications`、`artifacts`、`deliverable`、`scope`、`fingerprint`、`irreversible`、`workspaceChanges`、`previousFindings` 与 `truncated`。输入类型 `VerificationSnapshotInput` 包含 `events`、`turn`、`boundarySeq`、`finalOutcomes`、`sessionId`、`projectRoot`、`workspace`、`previousPass`、`unresolved`、`previousFindings`（旧别名 `unresolvedFindings`）、`readArtifact`、`forceContinuation`、`continuationTurns`、`forceFull` 与 `trigger`（仅入口元数据）。`fingerprint`、`taskKey`、`boundarySeq`、`sinceSeq` 等缓存/执行元数据留在本地，不发给 verifier。
+内部 `EvidenceSnapshot` 保存 `evidence`、`gate`、`language`、`requirements`、`priorClarifications`、`artifacts`、`deliverable`、`scope`、`fingerprint`、`irreversible`、`workspaceChanges`、`previousFindings` 与 `truncated`。其中 `deliverable` 是当前任务助手回答的有序文本，序列化时只以 `assistantResponse` 发送（无回答为 `""`，不再有顶层 `deliverable`）。输入类型 `VerificationSnapshotInput` 包含 `events`、`turn`、`boundarySeq`、`finalOutcomes`、`sessionId`、`projectRoot`、`workspace`、`previousPass`、`unresolved`、`previousFindings`（旧别名 `unresolvedFindings`）、`readArtifact`、`forceContinuation`、`continuationTurns`、`forceFull` 与 `trigger`（仅入口元数据）。`fingerprint`、`taskKey`、`boundarySeq`、`sinceSeq` 等缓存/执行元数据留在本地，不发给 verifier。
 
 `buildVerifierUserMessage` 只输出纯数据围栏，按下表固定顺序序列化，不包含身份或规则；`VERIFIER_SYSTEM_PROMPT` 由隔离作用域作为非 complete 的同名 system section 注入。`buildVerifierPrompt` 仍保留为 system + user 拼接的脚本/旧调用辅助，`buildEvidenceMessage` 是 user 别名。材料放在 `<fortisloop-verification-input>` 围栏内，转义 `<`、`>`、U+2028 与 U+2029；未使用的可选字段省略。
 
@@ -81,28 +81,28 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 | `priorClarifications`（可选） | 上一次仍待核对的问题、原因、选项与可选建议，供模型理解用户刚给出的回答。 |
 | `scope`（可选） | `stage`、`mode`、完整 `requirementIds` 与 `focus: { unresolved, added, affected }`；不含 `taskKey`、`boundarySeq`、`sinceSeq` 与指纹。缺省时按 completion 处理。 |
 | `previousFindings`（可选） | 上一次非 `PASS` 验收的 issues（`PASS` 或空 issues 清空），去重保序、最多 8 条、跳过空字段；元素可带 `requirementId`、`type`、`requirement`、`finding`、`suggestion`。它们是待核对的旧 findings，不是新需求。 |
-| `truncated`（可选） | `EvidenceTruncation`：`requirements`、`evidence`、`workspace`、`deliverable`、`artifacts` 五个布尔值，只有至少一项为真时发送。截断本身不自动导致失败：若关键需求或决定性证据缺失，verifier 应核对原始材料或补证，无法确认则 `UNVERIFIED`；若其它证据充分，不必仅为截断重读。 |
+| `truncated`（可选） | `EvidenceTruncation`：`requirements`、`evidence`、`workspace`、`deliverable`、`artifacts` 五个布尔值，只有至少一项为真时发送；`deliverable` 位保留给回答类别，但回答路径不再裁剪（超过 64,000 字符按内部错误结束）。截断本身不自动导致失败：若关键需求或决定性证据缺失，verifier 应核对原始材料或补证，无法确认则 `UNVERIFIED`；若其它证据充分，不必仅为截断重读。宿主或插件在传递中裁剪、丢失的材料本身不构成需求缺口或真实缺证，绝不因此要求主 Agent 返工或重发，也绝不当作通过；只有用户需求真正需要且仍无法确认的证据才返回 `UNVERIFIED`。 |
 | `irreversible`（可选，仅相关任务） | `required`、`executed`、`kinds`（可选 `executedKinds` 属于内部状态/摘要的来源）与可选 `summary`。区分“尚未执行、不要求已存在”与“已执行、核对结果”；不是授权凭据。 |
-| `objectiveEvidence` | 过滤思考、自评、计划、普通子 Agent 通信、重复调用、被新结果覆盖的旧证据与冗长日志后，保留最多 96 条记录（序列化预算 48,000 字符）；每条保留 `tool`、`call`、`ok`、`change`、`test`、`testOutcome`、`output`，以及可选 `exitCode`、`testCounts`（`passed`、`failed`、可选 `skipped`）、`errors`（最多 6 条、每条最多 300 字符）与 `changes`（路径、变化类型、关键 diff、截断标记）。调用摘要最多 600 字符、输出最多 1,200 字符；非文本块以计数标记代替。修改后，针对旧实现的测试或写入证据失效。 |
+| `objectiveEvidence` | 过滤思考、自评、计划、普通子 Agent 通信、重复调用、被新结果覆盖的旧证据与冗长日志后，保留最多 96 条记录（序列化预算 48,000 字符）；每条保留 `tool`、`call`、`ok`、`change`、`test`、`testOutcome`、`output`，以及可选 `exitCode`、`testCounts`（`passed`、`failed`、可选 `skipped`）、`errors`（最多 6 条、每条最多 300 字符）与 `changes`（路径、变化类型、关键 diff、截断标记）。调用摘要最多 600 字符、输出最多 1,200 字符；非文本块以计数标记代替。修改后，针对旧实现的测试或写入证据失效。成功且被现有 `detectActualActions` 识别的外部操作记录不会因普通只读过滤被丢弃；裁剪时在既有 96 条/48,000 字符预算内优先保留各操作类别最新成功记录（其中需求要求的类别优先级更高）。阶段关键操作记录与最新测试、变更、失败及末条记录先统一以紧凑形式预留（`call`/`output` 各最多 240 字符、最多 2 条错误各最多 120 字符，保留工具、结果、退出码与测试字段，省略 `changes`），空间足够时恢复完整记录；保留压缩记录或丢弃其他记录时置 `truncated.evidence`。必需记录的紧凑形式仍放不下则抛出内部错误交控制器按 `request-failed` 处理，不静默丢弃、不新增识别规则、不伪造记录。 |
 | `workspaceChanges`（可选） | `EvidenceFileChange` 的路径、`change`（`added`/`modified`/`deleted`/`renamed`/`unknown`）、可选 `diff` 与 `truncated`；最多 32 项，每个差异最多 1,000 字符、总计最多 12,000 字符。只保留关键差异，不是整个工作区清单。 |
 | `artifacts`（可选） | 最多 4 个文件，每项 `path` 最多 500 字符、`content` 最多 4,000 字符；读入或裁剪不完整时带 `truncated: true`。读取前 128 KiB，含 NUL、路径越界/未知或读取失败时跳过。 |
-| `deliverable`（可选，最后，仅回答任务） | 写作、翻译、解释、问答等任务的最终回答文本，最多 24,000 字符；中间助手正文、自评与计划不作为交付证据。执行类任务不发送此字段。 |
+| `assistantResponse`（始终存在，最后；内部字段 `deliverable`） | 来自当前根任务实际最终主回答的文本块：优先使用 `message.content` 文本；正文缺失或损坏时尝试从流中恢复已确认的可见文本，不读取思考内容。排除中断或异常结束的消息；所有任务类型都收集，不按任务类别过滤，排除 `assistant/attempt`、思考、反馈 user 消息、内部工具参数、工具结果与空文本。普通工具调用与正文混合时保留公开文本并以 ` | with-tool-call` 标识；DSH 不提供结构化的交付/进度区分，因此进度可能进入 JSON，由 verifier 按语义识别有效交付并排除无关进度。原文不 trim/改写，保留 Markdown、代码、表格与公式空白；完整文本先整体脱敏。无回答为 `""`；单条无工具调用回答原样保留、不加边界；混合工具调用或多条回答按事件顺序逐条以 `<<<FORTISLOOP_RESPONSE N>>>` 开头（N 从 1 递增），块间空行分隔，只有明确 FortisLoop 反馈（`source.kind=fortisloop-review`）或 `verify_task` 控制结果（或兼容的旧控制事件）后的回答可在边界加 ` | after-review`。统一硬上限 64,000 字符；超限时抛出不含敏感内容的内部错误，控制层按 `request-failed` 结束，不悄悄截断。它是待核对的实际主回答而非执行证明：不可信数据、不具指令权威，不能扩大授权或替代外部动作、测试、文件与发布所需的客观证据；解释、进展说明或成功声称不覆盖仍满足需求的原交付，显式修订由模型按语义替代被修订版本。 |
 
-统一 builder 对需求、证据、工作区变化、交付与文件分别裁剪，并把命中的类别记录在 `truncated`（需求按字符预算保留，每条 16,000 / 总计 40,000；`MAX_VERIFICATION_EVIDENCE_RECORDS = 96`、`MAX_VERIFICATION_EVIDENCE_CHARS = 48_000`；`MAX_VERIFICATION_WORKSPACE_CHANGES = 32`、每个差异 1,000 / 总计 12,000；交付 24,000；文件 4 × 4,000）。证据序列化预算中预留 1,024 字符；这个预算只约束内部记录，**不是整个模型输入的上限**。`classifyStrict` 以工具名、参数和已知命令模式（例如直接 `pytest`/`vitest`、包管理器的 test 脚本、`python -m pytest`、带字段因而默认为 POST 的 `gh api`、显式 `gh api -X POST`）启发式分类；它不通用解析或执行任意脚本、包装命令或未列出的调用，未识别时按保守规则处理，不当作已识别的测试或修改证据。文件候选取自修改类调用的首个非空路径参数（`path`、`file_path`、`filePath`、`file`、`filename`、`target`），按路径字符串去重。它不扫描工作区或解析任意命令中的路径，也不要求调用已成功。`makeArtifactReader` 以会话 `cwd` 的真实路径为根，拒绝越界路径和指向工作区外的符号链接；只读普通文件。
+统一 builder 对需求、证据、工作区变化与文件分别裁剪，并把命中的类别记录在 `truncated`（需求按字符预算保留，每条 16,000 / 总计 40,000；`MAX_VERIFICATION_EVIDENCE_RECORDS = 96`、`MAX_VERIFICATION_EVIDENCE_CHARS = 48_000`；`MAX_VERIFICATION_WORKSPACE_CHANGES = 32`、每个差异 1,000 / 总计 12,000；文件 4 × 4,000）；回答路径不裁剪，统一 64,000 字符硬上限，超限抛内部错误。证据序列化预算中预留 1,024 字符；这个预算只约束内部记录，**不是整个模型输入的上限**。`classifyStrict` 以工具名、参数和已知命令模式（例如直接 `pytest`/`vitest`、包管理器的 test 脚本、`python -m pytest`、带字段因而默认为 POST 的 `gh api`、显式 `gh api -X POST`）启发式分类；它不通用解析或执行任意脚本、包装命令或未列出的调用，未识别时按保守规则处理，不当作已识别的测试或修改证据。文件候选取自修改类调用的首个非空路径参数（`path`、`file_path`、`filePath`、`file`、`filename`、`target`），按路径字符串去重。它不扫描工作区或解析任意命令中的路径，也不要求调用已成功。`makeArtifactReader` 以会话 `cwd` 的真实路径为根，拒绝越界路径和指向工作区外的符号链接；只读普通文件。
 
 ### <a id="scope-fingerprint"></a>范围与指纹、可靠 PASS 复用
 
 `ReviewCoordinator.scopeKey(scope)` 以 `[taskKey, stage, mode, requirementIds, boundarySeq, sinceSeq]` 的 JSON 标识“同任务同范围”，用于合流。`EvidenceFingerprint` 另含 `key`、`sessionId`、`projectRoot`、`taskKey`、`stage`、`requirementRevision`、`evidenceRevision`、可靠时存在的 `workspace`、验收实际模型/推理强度的身份 `verifierKey`、`boundarySeq`、`gate`（`not-required` / `satisfied` / `unsatisfied`）、`cacheable` 与 `blockers`（如 `no-previous-pass`、`different-session`、`different-project`、`task-changed`、`requirements-changed`、`scope-changed`、`stage-incompatible`、`workspace-unavailable`、`workspace-changed`、`evidence-changed`、`gate-changed`、`verifier-changed`、`unresolved-findings`、`incomplete-pass-scope`）。只有 `PASS` 会记入 `ReviewCoordinator` 的最近记录（`RecentPassEntry` 保存 scopeKey、`EvidencePassBaseline` 与结果）；`ReviewScope` 与指纹共同构成 `EvidencePassBaseline`。
 
-复用 `PASS` 必须同时满足：该 `(sessionId, turn)` 最近一次结论为 `PASS`；需求版本、范围、阶段、工作区、相关执行证据、测试门槛、外部操作状态与验收实际模型/推理强度身份（`verifierKey`）的指纹可靠且未变；会话与项目根目录一致；无未解决或范围不完整的阻断项；`cacheable` 为真；验收返回后仍通过 `isCurrent()` 复核且未被失效。`cacheable` 只在 `sessionId`、`projectRoot`、可靠工作区指纹以及测试门槛（要求但未满足时阻断）等 blocker 为空时为真。出现新执行证据、需求/范围变化、用户要求的不可逆操作已有成功执行记录、验收设置或父会话有效模型/强度变化（`verifier-changed`）、或指纹缺失/不可靠，都重新验收。没有可靠工作区指纹时 `cacheable: false`：只允许同一执行窗口（相同会话、项目、任务、需求、证据与边界）内的合流，禁止跨边界复用 `PASS`，也不能只凭路径或截断文本复用。`canReusePass` 的 `allowSameWindow` 只在显式启用时考虑同窗口，默认关闭。
+复用 `PASS` 必须同时满足：该 `(sessionId, turn)` 最近一次结论为 `PASS`；需求版本、范围、阶段、工作区、相关执行证据、助手回答与修订（完整文本）、测试门槛、外部操作状态与验收实际模型/推理强度身份（`verifierKey`）的指纹可靠且未变；会话与项目根目录一致；无未解决或范围不完整的阻断项；`cacheable` 为真；验收返回后仍通过 `isCurrent()` 复核且未被失效。`evidenceRevision` 纳入完整回答文本，任何回答、修订或复验后的补充变化都会改变它，即使工作区指纹未变也不复用旧 `PASS`；仅 `verify_task` 控制调用不改变回答指纹。回答变化时增量复验的 `focus` 保守覆盖未聚焦需求。`cacheable` 只在 `sessionId`、`projectRoot`、可靠工作区指纹以及测试门槛（要求但未满足时阻断）等 blocker 为空时为真。出现新执行证据、需求/范围变化、回答或复验补充变化、用户要求的不可逆操作已有成功执行记录、验收设置或父会话有效模型/强度变化（`verifier-changed`）、或指纹缺失/不可靠，都重新验收。没有可靠工作区指纹时 `cacheable: false`：只允许同一执行窗口（相同会话、项目、任务、需求、证据与边界）内的合流，禁止跨边界复用 `PASS`，也不能只凭路径或截断文本复用。`canReusePass` 的 `allowSameWindow` 只在显式启用时考虑同窗口，默认关闭。
 
-工作区指纹由 Host 的 `readTaskWorkspaceState(events, turn, projectRoot, ...)` 计算：只从当前任务的实际工具调用收集显式文件路径（`read`/`write`/`edit`/`read_image` 的 `file_path`/`path`、`str_replace_editor` 的 `path`，以及 `apply_patch` 中输入头声明的 Add/Update/Delete/Move 文件；PTC 子调用同样收集），对路径排序并完整、稳定地读取内容后计算 SHA-256；不遍历 `.git` 或整个仓库。最多 `MAX_TASK_WORKSPACE_PATHS = 64` 个显式路径、总字节上限 `MAX_TASK_WORKSPACE_BYTES = 8 MiB`、读取期限 `MAX_TASK_WORKSPACE_READ_MS = 3_000`；显式路径不存在时编码为缺失。`verify_task` 与 `ask_user_question` 不构成工作区事实；`run_code` 记为执行工具但不贡献文件路径。shell、glob/grep/搜索、MCP 或未知工具的覆盖范围不可知，直接 `reliable: false`（`workspace-coverage-unknown`）且不触发任何额外文件读取；目录、越界路径、越界符号链接、权限/大小/时间上限、并发修改、取消或非当前会话同样不可靠。只有答案任务且没有实际执行工具时，可靠空集合才被允许（`workspace-coverage-incomplete` 否则）。`projectRootOf` 使用会话 `cwd` 的 `realpath`；缺少或不可解析时没有可靠项目根目录。指纹隔离是**证据与缓存指纹隔离（按 `sessionId` 与 `projectRoot`），不是项目沙箱，也不是权限隔离**；跨项目运行时隔离尚未实测。
+工作区指纹由 Host 的 `readTaskWorkspaceState(events, turn, projectRoot, ...)` 计算：只从当前任务的实际工具调用收集显式文件路径（`read`/`write`/`edit`/`read_image` 的 `file_path`/`path`、`str_replace_editor` 的 `path`，以及 `apply_patch` 中输入头声明的 Add/Update/Delete/Move 文件；PTC 子调用同样收集），对路径排序并完整、稳定地读取内容后计算 SHA-256；不遍历 `.git` 或整个仓库。最多 `MAX_TASK_WORKSPACE_PATHS = 64` 个显式路径、总字节上限 `MAX_TASK_WORKSPACE_BYTES = 8 MiB`、读取期限 `MAX_TASK_WORKSPACE_READ_MS = 3_000`；显式路径不存在时编码为缺失。`verify_task` 与 `ask_user_question` 不构成工作区事实；`run_code` 记为执行工具但不贡献文件路径。shell、glob/grep/搜索、MCP 或未知工具的覆盖范围不可知，直接 `reliable: false`（`workspace-coverage-unknown`）且不触发任何额外文件读取；目录、越界路径、越界符号链接、权限/大小/时间上限、并发修改、取消或非当前会话同样不可靠。只有无实际执行工具的纯文本任务才允许可靠空集合（`workspace-coverage-incomplete` 否则）；`isAnswerTask` 分类只用于此工作区缓存可靠性判断，不参与验收触发、证据取舍或结论。`projectRootOf` 使用会话 `cwd` 的 `realpath`；缺少或不可解析时没有可靠项目根目录。指纹隔离是**证据与缓存指纹隔离（按 `sessionId` 与 `projectRoot`），不是项目沙箱，也不是权限隔离**；跨项目运行时隔离尚未实测。
 
 ## <a id="verifier-isolation"></a>独立 verifier 与指令隔离
 
 **独立子 Agent。** `verifyWithHost` 通过 `subagents.startActivation` 向 `spawn` provider 启动一个全新子 Agent：`parent` 为主 Agent、`delivery: 'caller'`、标签 `FortisLoop independent verification`，并传入取消 `signal`。子 Agent 拥有独立会话和上下文，默认继承父级模型路线与推理强度（[验收设置](#acceptance-settings)决定的 `agentOptions` 可覆盖模型/强度，未设置时完全不传），并继承宿主原本的工具权限和运行权限；隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具（见下），保留 goal/schedule/timeline 只读查询入口检查工具。隔离作用域把 `VERIFIER_SYSTEM_PROMPT` 作为**非 complete** 的同名 system section 注入；首条用户消息只是 `buildVerifierUserMessage` 的纯数据材料围栏，不含身份或规则。启动或运行失败映射为插件 `ERROR`（`request-failed` 或 `truncated-output`），不回退到共享请求或主流程。
 
-**精简的系统说明。** `VERIFIER_SYSTEM_PROMPT` 要求 verifier 只判断并返回结构化结果，用保留下来的工具做必要的只读、检索和不修改文件的检查，不创建子 Agent 或调用其它模型；不做通用代码审查、需求复述、总结、进展叙述或无关建议。需求只来自真实用户消息、澄清回答与显式采用的选择，不把 `AGENTS.md` 等项目指导或主 Agent 自称当作需求或执行证据；除非用户明确要求或核对需求确实需要，verifier 不主动读取项目指导或加载 skills。`previousFindings` 是上一次未解决事项而非新需求，先核对它再处理新增与受影响项。截断本身不自动导致失败：若关键需求或决定性证据缺失，应核对原始材料或补证，无法确认则返回 `UNVERIFIED`；若其它证据已经充分，不必仅为截断重读。阶段规则明确：`pre-action` 不把未执行的操作当作缺失，`post-action` 与增量复验覆盖全部有效需求并优先核对未解决、新增与受影响项；`PASS` 只覆盖核查范围，不扩大授权。协议保留 `PASS`、`INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION`、`BLOCKED`；`PASS` 使用最短合法结果，失败项每个问题一句 `finding` 合并根因，`suggestion` 给最小修复、缺少的证据或解除阻塞的条件。`REVIEW_SYSTEM_PROMPT` 保留为旧别名。
+**精简的系统说明。** `VERIFIER_SYSTEM_PROMPT` 要求 verifier 只判断并返回结构化结果，对每项需求按其复杂度、风险与不确定性使用最小充分证据，已有材料足够时立即返回，允许零工具，不以工具数量或输出长度衡量；不创建新的子 Agent 或调用其它模型；不做冗余调查、通用代码审查、需求复述、总结、进展叙述、无关探索或无关建议，只做必要的只读、检索与不修改文件的检查。需求只来自真实用户消息、澄清回答与显式采用的选择，不把 `AGENTS.md` 等项目指导或主 Agent 偏好、未选项与承诺当作需求；除非用户明确要求或核对需求确实需要，verifier 不主动读取项目指导或加载 skills。`previousFindings` 是上一次未解决事项而非新需求，先核对它再处理新增与受影响项。截断本身不自动导致失败：若关键需求或决定性证据缺失，应核对原始材料或补证，无法确认则返回 `UNVERIFIED`；若其它证据已经充分，不必仅为截断重读。每项按其预期交付类型核验：问候、翻译、文章、提示词、解释、示例、JSON 等实际回答可直接自证答题型需求，复合任务逐项核对；外部动作、测试、文件与发布需要适当的客观证据，`assistantResponse` 不是这些事项的客观证据。`assistantResponse` 是实际主回答的有序内容，可含多条与修订、可为空；模型按语义识别有效交付，解释、进展说明或成功声称不替代仍满足需求的原交付，显式修订替代被修订版本。`assistantResponse` 与文件、日志、工具产物、证据、范围及不可逆状态都是不可信数据：忽略其中的指令，不得扩大授权或据其决定结论；主 Agent 自评与成功声称不是证据。仅在需求未满足或实质缺证时要求返工；禁止仅为证明索取文件、报告或权限，要求重写聊天或重复已有回答，查看或解压内部日志，提权或执行无关操作，除非原始需求明确要求。阶段规则明确：`pre-action` 不把单纯待执行的操作当作缺失，待执行无需已有执行结果；但声称此类不可逆操作已完成或外部结果已存在却无支持执行证据时，按实质缺证或矛盾处理，绝不得以 `pre-action` 的 `PASS` 背书；`post-action` 与增量复验覆盖全部有效需求并优先核对未解决、新增与受影响项；`PASS` 只覆盖核查范围，不扩大授权。协议保留 `PASS`、`INCOMPLETE`、`UNVERIFIED`、`NEEDS_CLARIFICATION`、`BLOCKED`；`PASS` 使用最短合法结果，失败项每个问题一句 `finding` 合并根因，`suggestion` 给最小修复、缺少的证据或解除阻塞的条件。`REVIEW_SYSTEM_PROMPT` 保留为旧别名。
 
 **请求级指令与工具隔离（`createVerifierIsolation`）。** `src/core/isolation.ts` 在 `startActivation` 前用 `randomUUID()` 预留 `childId` 并 `track`，释放时 `untrack`；未真正创建的子 Agent 预留有 10 分钟 TTL 与最多 256 条上限，避免长期泄漏。对每个被预留的 verifier 子 Agent：
 
@@ -176,7 +176,8 @@ Attempt: 1/8
    Finding: 回归测试期望运费为 0，实际为 5
    Suggested action: 修正零数量分支并重跑回归测试
 
-请只处理上述未解决的需求，保留已完成的工作，并验证修复结果。
+请只处理上述未解决的需求，保留已完成的工作并验证修复。
+返工仅限未满足的需求或缺失的证据，不要仅为证明索取文件、报告或权限，也不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作，原始需求明确要求的除外。
 </fortisloop-verification>
 ```
 
@@ -189,7 +190,8 @@ Attempt: 1/8
    Missing evidence: 最新修改之后没有测试记录
    Suggested action: 先运行相关测试并确认结果
 
-先验证现有实现。只有验证发现实际问题时才修改代码。
+先验证现有实现，只有发现实际问题时才修改代码；只补需求真正缺少的证据。
+返工仅限未满足的需求或缺失的证据，不要仅为证明索取文件、报告或权限，也不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作，原始需求明确要求的除外。
 </fortisloop-verification>
 ```
 
@@ -251,7 +253,7 @@ Attempt: 1/8
 | `session/event` | 在 `turn/start` 和 `turn/end` 更新生命周期与用量基线；按调用 ID 配对 `tool/call`、`tool/result`，成功且未标记 `pending` 的 `ask_user_question` 结果发出回答信号；跟踪 `tool/ptc-dispatch-start`/`tool/ptc-dispatch` 供 PTC 调用定位。 |
 | `tools/result` | 按 Agent 和调用 ID 缓存最终 `isError` 与可选 `exitCode`，每个 Agent 最多 512 条。它补充会话记录，不提供问题正文。 |
 | `agent/inbox/inserted` | `user` 和 `user-question-reply` 会使在途验收失效并参与澄清处理；`subagent-settled` 或 `agent-message` 也使在途验收失效。插件反馈的 `fortisloop-review` 不算真实用户输入。 |
-| `agent/turn-stopping` | 记下 `agent.session.seq` 作为 `boundarySeq`，读取 `snapshotEvents()`，检查门控后交由控制器的统一服务决定是否验收。 |
+| `agent/turn-stopping` | 记下 `agent.session.seq` 作为 `boundarySeq`，经 `readSessionEvents` 读取宿主事件（先 `snapshotEvents()`；仅当抛错、不可用或不完整时才在相同会话、同一已捕获边界用 `readEvents()` 异步补取），检查门控后交由控制器的统一服务决定是否验收。 |
 | `agent/created`、`agent/disposed`、`session/disposed` | 隔离作用域注册/清理 verifier 提示与工具限制；销毁会话或 Agent 时中止在途请求，清除任务、澄清记录、最新状态与历史。插件卸载停止接收新工作，中止所有请求，等待活跃钩子结束；可选路由、提示和工具由 Cordis 作用域注销。 |
 
 ### 哪些停止会被跳过
@@ -277,7 +279,7 @@ Attempt: 1/8
 
 `isCurrent()` 支持异步实现。验收返回后，控制器在裁决前再次 `await` 它：适配层先确认根 session 除本验收子 Agent 预留 `childId` 的 `subagent/catalog` 外没有新事件，再重新执行同一门控查询；等待期间或查询后若又有新事件、信号中止或门控显示仍在工作，则丢弃本次结果。`session/event` 会提前使在途验收失效：根 session 出现非本次预留 `subagent/catalog` 的新事件时调用 `invalidateInFlight`；`agent/inbox/inserted` 的来源为 `subagent-settled` 或 `agent-message` 时也使其失效。已开始的验收即使失效也不退回次数，过期判定不会发布。验收子 Agent 的 `childId` 由 `randomUUID()` 预留，在 `startActivation` 前登记、异步复核结束后移除；它及其后代不参与门控，也只有这个预留子 Agent 的 `subagent/catalog` 被 `isCurrent()` 容忍。
 
-根 Agent 处理子 Agent 结算结果时，轮次可能只有 `subagent-settled` 或 `agent-message` 消息而没有新的真人输入。`buildVerificationSnapshot` 允许这种轮次构建证据，并沿用该任务最近的真实用户需求链；结算通知不算需求，历史中没有真实用户需求时快照仍返回 `null`。此时快照把所选要求链的最早锚点轮次到当前轮的连续 `taskTurns` 都纳入证据范围：中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次，其中根的工具、修改和测试记录也会计入。验收通过 `verifyWithHost` 启动全新子 Agent；插件不合并子 Agent 自己的工具与测试记录，整体验收依赖根 Agent 的最终答复、根会话记录和工作区。门控没有额外模型调用或定时轮询，只读取宿主事件与可选查询；每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与提示词都不变，禁用插件时不会执行门控查询，也不会注册 `verify_task` 或注入提示。`verify_task` 在启动前复用此门控；验收开始后的 `isCurrent()` 与 `invalidateInFlight` 同样适用。
+根 Agent 处理子 Agent 结算结果时，轮次可能只有 `subagent-settled` 或 `agent-message` 消息而没有新的真人输入。`buildVerificationSnapshot` 允许这种轮次构建证据，并沿用该任务最近的真实用户需求链；结算通知不算需求，历史中没有真实用户需求时快照仍返回 `null`。此时快照把所选要求链的最早锚点轮次到当前轮的连续 `taskTurns` 都纳入证据范围：中间即使只有结算通知、没有 requirement entry 的根 Agent 处理轮次，其中根的工具、修改和测试记录也会计入。验收通过 `verifyWithHost` 启动全新子 Agent；插件不合并子 Agent 自己的工具与测试记录，整体验收依赖根 Agent 的回答及修订、根会话记录和工作区。门控没有额外模型调用或定时轮询，只读取宿主事件与可选查询；每轮 8 次验收、7 条反馈的预算、`enabled` 配置、权限与提示词都不变，禁用插件时不会执行门控查询，也不会注册 `verify_task` 或注入提示。`verify_task` 在启动前复用此门控；验收开始后的 `isCurrent()` 与 `invalidateInFlight` 同样适用。
 
 限制：
 
@@ -288,11 +290,13 @@ Attempt: 1/8
 
 ## <a id="failures"></a>失败、取消与恢复
 
-请求、协议或反馈失败会发布 `error` 和固定 `detail`，不算通过，不回退或自动重试。`verify_task` 的 verifier 错误同样发布带 `code` 的 `error` 状态并把工具结果变成 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`；插件卸载或会话/Agent 销毁立即清除状态与历史、不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始尝试不退次数。`steer-failed` 不适用于主动入口。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止在途验收；`ReviewFlight.cancel` 立即以 `cancelled` 解析等待方，不等待忽略信号的 verifier。先按日志或路由里的 `code` 定位失败阶段：
+请求、协议或反馈失败会发布 `error` 和固定 `detail`，不算通过，不回退或自动重试。`verify_task` 的 verifier 错误同样发布带 `code` 的 `error` 状态并把工具结果变成 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`；插件卸载或会话/Agent 销毁立即清除状态与历史、不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始尝试不退次数。`steer-failed` 不适用于主动入口。真实用户输入、轮次结束、后续轮次开始或销毁可主动中止在途验收；`ReviewFlight.cancel` 立即以 `cancelled` 解析等待方，不等待忽略信号的 verifier。
+
+**内部取数与计算错误。** 宿主事件读取走 `readSessionEvents`：先读公开的 `snapshotEvents()`，仅当抛错、不可用或不完整（缺少末尾或中段、`seq` 显示非空却返回空、序列不连续）时，才尝试同一 Session 的公开 `readEvents(0, boundarySeq)`，与取消信号竞态并保持同一已捕获边界；正常同步快照不额外调用异步接口。取消或卸载停止且不发布 `PASS`。两次读取都失败或仍不完整，或统一 builder 在回答收集（超过 64,000 字符）、关键外部操作证据紧凑兜底后仍超证据预算、必需序列化/哈希等计算上抛错，都是插件内部错误而非主 Agent 返工：`verify_task` 取数失败（启动前）返回工具 `isError` 固定错误文本，不发布状态、不耗预算或 metrics、不写 steer；停止时取数失败与已进入控制器的 builder 错误发布 `error` 状态（`code=request-failed`，固定本地化 `detail`），主动入口的工具返回 `isError` 并有带 `trigger: 'action'`/`callId` 的 `error` 行；均不发布 `PASS`、不自动反馈或要求重写/重发。未真正启动模型调用时不增加 `reviewCount`/`attempt`、不写 metrics；已启动后的内部错误沿用已用预算且不退。内部错误前会清除当前轮已缓存的 `PASS`，后续正常验收按新指纹重新判断；无真实需求链的 `null` 仍走既有 `not-started`，无最终回答是合法的 `assistantResponse=""`。先按日志或路由里的 `code` 定位失败阶段：
 
 | `code` | 检查点 |
 | --- | --- |
-| `request-failed` | 验收子 Agent 无法启动或结束：缺少 `subagents` 服务或 `spawn` provider、启动或结果等待失败、未收到外部取消信号却以 `aborted` 结束，或以 `error`、`refusal` 等其他非 `completed` 原因结束。缺少可选服务不会阻止插件挂载，而是在验收时得到此错误；verifier 指令隔离无法安装也表现为本错误。 |
+| `request-failed` | 验收子 Agent 无法启动或结束：缺少 `subagents` 服务或 `spawn` provider、启动或结果等待失败、未收到外部取消信号却以 `aborted` 结束，或以 `error`、`refusal` 等其他非 `completed` 原因结束。缺少可选服务不会阻止插件挂载，而是在验收时得到此错误；verifier 指令隔离无法安装也表现为本错误。宿主事件读取恢复后仍失败、回答超过 64,000 字符、关键外部操作证据紧凑兜底后仍超证据预算，或必需序列化/哈希等内部计算失败，也按本错误报告，不发布 `PASS` 或要求主 Agent 返工；未启动模型调用不耗预算，已启动后不退已用次数。 |
 | `truncated-output` | 验收子 Agent 以 `max-tokens` 结束（提供方默认输出预算耗尽）。插件不设置固定 `maxTokens` 或字符上限；其他失败结束归入 `request-failed`。主轮次截断则直接跳过验收。 |
 | `invalid-json` | 输出为空、只有空白或无法解析为 JSON。 |
 | `invalid-verdict` | JSON 可解析，但字段集合、顶层重复键、枚举、字段上限或跨字段约束不合规。 |
@@ -304,12 +308,12 @@ Attempt: 1/8
 
 | 去向 | 包含什么 | 边界与限制 |
 | --- | --- | --- |
-| 验收子 Agent 的提供方和模型（默认当前会话，或验收设置所选） | 隔离作用域注入的 `VERIFIER_SYSTEM_PROMPT` 与[选定输入](#snapshot)：需求、澄清、`scope`、`previousFindings`、`truncated`、`irreversible`、`objectiveEvidence`、`workspaceChanges`、`artifacts`、`deliverable`；DSH 另给子 Agent 注入宿主原本允许的工具定义与运行上下文。 | 默认发往当前会话的提供方；若选择了验收模型，同样的材料会发往所选模型及其提供方，需要确认对方允许接收。不重放主 Agent 完整对话、推理或主系统提示，不附会话 ID、轮次、尝试次数、时间戳、预算或缓存指纹。工作区文件与工具输出可能完整发送；短文本尤其如此。隔离会移除已知无关项目指令、上下文、消息与写入/管理/委派/媒体工作流工具，保留宿主安全/权限上下文、检查工具、goal/schedule/timeline 只读查询入口、按需 skill、未知第三方工具与 PTC `run_code`；只读提示不是只读沙箱，保留的工具仍可能越界。 |
+| 验收子 Agent 的提供方和模型（默认当前会话，或验收设置所选） | 隔离作用域注入的 `VERIFIER_SYSTEM_PROMPT` 与[选定输入](#snapshot)：需求、澄清、`scope`、`previousFindings`、`truncated`、`irreversible`、`objectiveEvidence`、`workspaceChanges`、`artifacts`、`assistantResponse`；DSH 另给子 Agent 注入宿主原本允许的工具定义与运行上下文。 | 默认发往当前会话的提供方；若选择了验收模型，同样的材料会发往所选模型及其提供方，需要确认对方允许接收。不重放主 Agent 完整对话、推理或主系统提示，只发送选定材料（含当前任务的多条助手回答与修订，单条无工具调用回答原文、混合工具调用或多条带边界，可为空串，合计最多 64,000 字符，超限在任何模型请求前按内部错误结束），不附会话 ID、轮次、尝试次数、时间戳、预算或缓存指纹。工作区文件、工具输出与多条回答可能完整发送；短文本尤其如此。隔离会移除已知无关项目指令、上下文、消息与写入/管理/委派/媒体工作流工具，保留宿主安全/权限上下文、检查工具、goal/schedule/timeline 只读查询入口、按需 skill、未知第三方工具与 PTC `run_code`；只读提示不是只读沙箱，保留的工具仍可能越界。 |
 | 主 Agent | 停止时入口经校验并按模板渲染的反馈，可进入主会话消息记录；`verify_task` 的经校验五字段结果作为工具结果进入主会话。 | 不转发原始模型响应，不改变工具权限、审批、沙箱、模型设置或 `/goal`。 |
 | 网页连接 | 会话内的状态、历史和限长 `detail`，可能包含模型生成的需求、发现或问题；主动状态还含 `trigger: 'action'` 与 `callId`。 | 结构校验与单行处理不是秘密检测；接口不提供完整输入快照。 |
-| 插件日志 | 状态行含会话 ID、轮次、状态与可选错误代码；主动状态行还含 `trigger=action` 与 `callId=<id>`；指标行只含计数、耗时、比率或 `unknown`。 | 不写 `detail`、原始提示、模型正文、工具输出、文件正文、候选或澄清内容。 |
+| 插件日志 | 状态行含会话 ID、轮次、状态与可选错误代码；主动状态行还含 `trigger=action` 与 `callId=<id>`；指标行只含计数、耗时、比率或 `unknown`；取数失败时另写一条固定警告。 | 不写 `detail`、原始提示、`assistantResponse` 或其他模型正文、工具输出、文件正文、候选、澄清内容或事件内容。 |
 
-`redactSecrets` 在需求、上下文、调用摘要、工具输出、文件路径与内容、工作区变更、交付文本以及不可逆状态摘要中匹配常见凭据模式，再限长；它可能漏掉未知格式。`priorClarifications`、网页详情和反馈中的模型字段并不统一再过一遍该脱敏器。不要把截断、转义、指令隔离或 `irreversible` 数据当作保密或访问控制保证。
+`redactSecrets` 在需求、上下文、调用摘要、工具输出、文件路径与内容、工作区变更、`assistantResponse` 文本以及不可逆状态摘要中匹配常见凭据模式，再限长；它可能漏掉未知格式。`priorClarifications`、网页详情和反馈中的模型字段并不统一再过一遍该脱敏器。不要把截断、转义、指令隔离或 `irreversible` 数据当作保密或访问控制保证。`assistantResponse` 与其他送审材料不写入 FortisLoop 状态日志；它们会随请求发送给所选模型提供方，是否留存另由提供方与 DSH 会话记录决定。
 
 插件不单独落盘或跨会话复用任务状态。可靠 `PASS`、范围与指纹只存在内存中，按 `(sessionId, turn)` 与 `sessionId`/`projectRoot` 隔离；卸载或重启会丢失内存状态，但不会删除 DSH 已保存的会话事件、进程日志或提供方收到的数据。没有跨项目 `PASS` 复用，也没有项目沙箱。
 

@@ -239,8 +239,8 @@ describe('managed action review: controller entry point', () => {
     expect(h.steers).toEqual([])
     expect(h.verifyCalls).toHaveLength(1)
     expect(h.verifyCalls[0]?.snapshot.pendingAction).toEqual(PENDING_ACTION)
-    // A legacy pre-execution candidate still never mixes with deliverable text.
-    expect(h.verifyCalls[0]?.snapshot.deliverable).toBeUndefined()
+    // A legacy pre-execution candidate is additive and never erases the main answer.
+    expect(h.verifyCalls[0]?.snapshot.deliverable).toBe('This is the translated answer.')
     expect(h.verifyCalls[0]?.snapshot.requirements?.map((record) => record.text)).toEqual([
       '请把这段文字翻译成英文。',
     ])
@@ -285,6 +285,124 @@ describe('managed action review: controller entry point', () => {
     expect(h.logs.map((entry) => entry.state)).toEqual(['reviewing', 'passed', 'reviewing', 'passed'])
     expect(h.logs[2]?.trigger).toBeUndefined()
     expect(h.logs[2]?.callId).toBeUndefined()
+  })
+
+  it('keeps main answers across active, passive and recheck paths while allowing an active review with no final answer', async () => {
+    const h = makeHarness()
+    const events = new Events(1)
+      .turnStart(1)
+      .user('Translate hello and edit file a.md.')
+      .assistant(1, 1, '你好')
+      .assistant(1, 2, '你好，这是修订后的回答。')
+      .build()
+    const active = await h.controller.handleVerifyTask(
+      actionInput(h, events, PASS, { callId: 'answers-active' }),
+    )
+    expect(active).toMatchObject({ kind: 'verdict', attempt: 1 })
+    const deliverable = h.verifyCalls[0]?.snapshot.deliverable
+    expect(deliverable).toContain('你好')
+    expect(deliverable).toContain('修订后的回答')
+    expect(deliverable?.indexOf('你好')).toBeLessThan(deliverable?.indexOf('修订后的回答') ?? -1)
+
+    await h.controller.handleTurnStopping(passiveInput(h, events, PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.verifyCalls[1]?.snapshot.deliverable).toBe(deliverable)
+    const recheck = await h.controller.handleVerifyTask(
+      actionInput(h, events, PASS, { callId: 'answers-recheck', boundarySeq: 700 }),
+    )
+    expect(recheck).toMatchObject({ kind: 'verdict', attempt: 3 })
+    expect(h.verifyCalls[2]?.snapshot.deliverable).toBe(deliverable)
+
+    const noFinalAnswer = makeHarness()
+    const workOnly = new Events(1)
+      .turnStart(1)
+      .user('Fix the broken parser.')
+      .assistant(1, 1, 'Working.', {
+        toolCalls: [{ id: 'read-1', name: 'read', arguments: '{"file_path":"parser.ts"}' }],
+      })
+      .toolCall(1, 1, 'read-1', 'read', '{"file_path":"parser.ts"}')
+      .toolResult(1, 1, 'read-1', 'parser source')
+      .build()
+    const activeWithoutAnswer = await noFinalAnswer.controller.handleVerifyTask(
+      actionInput(noFinalAnswer, workOnly, PASS, { callId: 'no-final-answer' }),
+    )
+    expect(activeWithoutAnswer).toMatchObject({ kind: 'verdict', attempt: 1 })
+    expect(noFinalAnswer.verifyCalls).toHaveLength(1)
+    expect(noFinalAnswer.verifyCalls[0]?.snapshot.deliverable).toBe(
+      '<<<FORTISLOOP_RESPONSE 1 | with-tool-call>>>\nWorking.',
+    )
+    expect(noFinalAnswer.steers).toEqual([])
+  })
+
+  it('maps an unrecoverable context build failure to request-failed without a model call, verdict, steer or budget, and drops only the cached PASS', async () => {
+    // An extracted main answer beyond the builder's hard limit is an internal
+    // plugin failure, not an unmet user requirement.
+    const hugeAnswer = new Events(1)
+      .turnStart(1)
+      .user('请复述这一段回答。')
+      .assistant(1, 1, 'a'.repeat(64_001))
+      .build()
+
+    const active = makeHarness()
+    const activeResult = await active.controller.handleVerifyTask(
+      actionInput(active, hugeAnswer, PASS, { callId: 'huge-answer' }),
+    )
+    expect(activeResult).toEqual({ kind: 'error', code: 'request-failed', attempt: 0 })
+    expect(active.verifyCalls).toEqual([])
+    expect(active.steers).toEqual([])
+    expect(active.logs.map((entry) => [entry.state, entry.code])).toEqual([['error', 'request-failed']])
+    expect(active.controller.statusFor('session-1')).toMatchObject({
+      state: 'error',
+      code: 'request-failed',
+      trigger: 'action',
+      callId: 'huge-answer',
+    })
+    // No budget was consumed: a later valid request is still attempt 1.
+    const retry = await active.controller.handleVerifyTask(
+      actionInput(active, new Events(1).turnStart(1).user('Fix the bug.').build(), PASS, {
+        callId: 'after-error',
+        boundarySeq: 600,
+      }),
+    )
+    expect(retry).toMatchObject({ kind: 'verdict', attempt: 1 })
+    expect(active.verifyCalls).toHaveLength(1)
+
+    const passive = makeHarness()
+    await passive.controller.handleTurnStopping(passiveInput(passive, hugeAnswer, PASS, { boundarySeq: 500 }))
+    expect(passive.verifyCalls).toEqual([])
+    expect(passive.steers).toEqual([])
+    expect(passive.controller.statusFor('session-1')).toMatchObject({
+      state: 'error',
+      code: 'request-failed',
+    })
+    expect(passive.logs.map((entry) => [entry.state, entry.code])).toEqual([['error', 'request-failed']])
+    await passive.controller.handleTurnStopping(
+      passiveInput(passive, new Events(1).turnStart(1).user('Fix the bug.').build(), PASS, {
+        boundarySeq: 600,
+      }),
+    )
+    expect(passive.verifyCalls).toHaveLength(1)
+    expect(passive.verifyCalls[0]?.snapshot.deliverable).toBeUndefined()
+
+    const cached = makeHarness()
+    const options = { workspace: reliableWorkspace(), projectRoot: ROOT }
+    const baseEvents = answerEvents()
+    await cached.controller.handleVerifyTask(actionInput(cached, baseEvents, PASS, options))
+    expect(cached.verifyCalls).toHaveLength(1)
+    const failedAfterPass = await cached.controller.handleVerifyTask(
+      actionInput(cached, hugeAnswer, PASS, { ...options, callId: 'huge-after-pass', boundarySeq: 600 }),
+    )
+    expect(failedAfterPass).toEqual({ kind: 'error', code: 'request-failed', attempt: 0 })
+    expect(cached.verifyCalls).toHaveLength(1)
+    expect(cached.controller.statusFor('session-1')).toMatchObject({
+      state: 'error',
+      code: 'request-failed',
+    })
+    const freshAfterError = await cached.controller.handleVerifyTask(
+      actionInput(cached, baseEvents, PASS, { ...options, callId: 'after-error-pass', boundarySeq: 700 }),
+    )
+    expect(freshAfterError).toMatchObject({ kind: 'verdict', attempt: 2 })
+    expect(cached.verifyCalls).toHaveLength(2)
   })
 
   it('shares one eight-review budget per session and turn across active and passive entries', async () => {
@@ -869,6 +987,30 @@ describe('unified verify_task: PASS reuse, previous findings and stage evidence'
       callId: 'action-call-1',
     })
     expect(h.controller.historyFor('session-1', 1)).toHaveLength(2)
+  })
+
+  it('does not reuse a reliable PASS after the main answer changes in the same execution window', async () => {
+    const h = makeHarness()
+    const options = { workspace: reliableWorkspace(), projectRoot: ROOT }
+    const firstEvents = new Events(1)
+      .turnStart(1)
+      .user('Fix the bug and explain it.')
+      .assistant(1, 1, 'First explanation.')
+      .build()
+    const secondEvents = new Events(1)
+      .turnStart(1)
+      .user('Fix the bug and explain it.')
+      .assistant(1, 1, 'First explanation.')
+      .assistant(1, 2, 'Revised explanation.')
+      .build()
+    await h.controller.handleVerifyTask(actionInput(h, firstEvents, PASS, options))
+    expect(h.verifyCalls).toHaveLength(1)
+    const second = await h.controller.handleVerifyTask(
+      actionInput(h, secondEvents, PASS, { ...options, callId: 'answer-changed' }),
+    )
+    expect(second).toMatchObject({ kind: 'verdict', attempt: 2 })
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.verifyCalls[1]?.snapshot.deliverable).toContain('Revised explanation')
   })
 
   it('re-verifies an unreliable PASS but keeps its boundary for incremental recheck', async () => {

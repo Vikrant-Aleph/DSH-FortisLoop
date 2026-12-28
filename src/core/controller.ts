@@ -181,6 +181,8 @@ interface TaskState {
   reviewCount: number
   steerCount: number
   lastBoundarySeq: number
+  /** Last requirement language seen for this task, for fixed plugin error detail. */
+  language?: Language | undefined
   /** A prior verdict allows a later stop to request verification again. */
   awaitingNextReview: boolean
   /** A clarification feedback was sent; stops pass until a real user answer arrives. */
@@ -284,6 +286,33 @@ export class FortisLoopController {
   /** Backwards-compatible name for the active entry point; no second logic path. */
   async handleActionReview(input: ActionReviewInput): Promise<ActionReviewResult> {
     return await this.handleVerifyTask(input)
+  }
+
+  /**
+   * Report an unrecoverable plugin-side context failure before any model call
+   * starts. This uses the existing request-failed error mechanism: it never
+   * produces a verdict or PASS, never steers the main Agent to redo work, does
+   * not consume the review budget, and drops only the cached PASS because the
+   * current evidence could not be evaluated.
+   */
+  reportInternalFailure(
+    sessionId: string,
+    turn: number,
+    options: { source?: ReviewInitiator | undefined; callId?: string | undefined } = {},
+  ): ActionReviewResult {
+    if (this.disposed || !this.deps.config.enabled) return this.skipped('disabled')
+    const code: ReviewErrorCode = 'request-failed'
+    this.coordinator.forgetPass(sessionId, turn)
+    const language = this.tasks.get(sessionId)?.get(turn)?.language ?? 'en'
+    const source = options.source ?? 'completion'
+    this.publishStatus(sessionId, 'error', turn, {
+      code,
+      detail: publicDetailForError(code, language),
+      ...(source === 'action' && options.callId !== undefined
+        ? { trigger: 'action' as const, callId: options.callId }
+        : {}),
+    })
+    return { kind: 'error', code, attempt: 0 }
   }
 
   private createTaskState(turn: number, boundarySeq: number): TaskState {
@@ -465,17 +494,26 @@ export class FortisLoopController {
           trigger: source,
           ...(answeredPending ? { continuationTurns: [...ledger.answerTurns] } : {}),
         })
-        if (snapshot !== null && input.pendingAction !== undefined) {
-          const normalized = normalizePendingAction(input.pendingAction)
-          if (normalized === null) snapshot = null
-          else {
-            const withPendingAction: EvidenceSnapshot = { ...snapshot, pendingAction: normalized }
-            delete withPendingAction.deliverable
-            snapshot = withPendingAction
+        if (snapshot !== null) {
+          if (existingTask !== undefined) existingTask.language = snapshot.language
+          if (input.pendingAction !== undefined) {
+            const normalized = normalizePendingAction(input.pendingAction)
+            if (normalized === null) snapshot = null
+            // Legacy pendingAction is additional untrusted data; it never erases
+            // the actual main-Agent responses carried for the verifier.
+            else snapshot = { ...snapshot, pendingAction: normalized }
           }
         }
       } catch {
-        snapshot = null
+        // A normal null means this turn has no reviewable requirement chain and
+        // stays a not-started gate. A thrown builder or malformed input is a
+        // plugin-side context failure: never downgrade it to "no snapshot",
+        // never PASS, and never steer the main Agent to repair it.
+        if (input.signal.aborted) return this.skipped('aborted')
+        return this.reportInternalFailure(input.sessionId, input.turn, {
+          source,
+          ...(source === 'action' ? { callId: (input as ActionReviewInput).callId } : {}),
+        })
       }
       if (snapshot === null) return this.skipped('no-snapshot')
 
@@ -559,6 +597,7 @@ export class FortisLoopController {
       let state = existingTask
       if (state === undefined) {
         state = this.createTaskState(input.turn, input.boundarySeq)
+        state.language = snapshot.language
         sessionTasks.set(input.turn, state)
       }
       state.reviewCount += 1

@@ -5,6 +5,7 @@ import {
   computeEvidenceFingerprint,
   detectIrreversibleRequirement,
   fitRequirementText,
+  MAX_VERIFICATION_DELIVERABLE_CHARS,
   MAX_VERIFICATION_EVIDENCE_RECORDS,
   MAX_VERIFICATION_REQUIREMENT_CHARS,
   normalizePreviousFindings,
@@ -114,7 +115,7 @@ describe('unified evidence: requirements and deliverable', () => {
     expect(snapshot.scope?.taskKey).toBeTruthy()
   })
 
-  it('keeps the final answer only as deliverable and never treats completion claims as evidence', () => {
+  it('keeps actual final answers as deliverable for every task and never treats claims as evidence', () => {
     const answer = new Events()
       .turnStart(1)
       .user('请把下面这段文字翻译成英文：春天来了。')
@@ -131,7 +132,7 @@ describe('unified evidence: requirements and deliverable', () => {
       .assistant(1, 1, '已修复，全部完成，所有测试都通过。')
       .turnEnd(1)
     const claimed = build(execution.build())
-    expect(claimed.deliverable).toBeUndefined()
+    expect(claimed.deliverable).toBe('已修复，全部完成，所有测试都通过。')
     expect(claimed.evidence).toEqual([])
   })
 
@@ -614,11 +615,18 @@ describe('unified evidence: stages and irreversible actions', () => {
     })
     b2.toolResult(1, 4, 'root-v', 'program stdout')
     b2.push('subagent/catalog', { turn: 1, action: 'updated' })
+    const controlOnly = build(b2.build())
+    expect(controlOnly.deliverable).toBeUndefined()
+    expect(controlOnly.scope?.boundarySeq).toBe(before.scope?.boundarySeq)
+    expect(controlOnly.fingerprint?.evidenceRevision).toBe(before.fingerprint?.evidenceRevision)
+    expect(controlOnly.fingerprint?.key).toBe(before.fingerprint?.key)
+
     b2.assistant(1, 5, '第一次验收已通过。')
     const after = build(b2.build())
+    expect(after.deliverable).toBe('第一次验收已通过。')
     expect(after.scope?.boundarySeq).toBe(before.scope?.boundarySeq)
-    expect(after.fingerprint?.evidenceRevision).toBe(before.fingerprint?.evidenceRevision)
-    expect(after.fingerprint?.key).toBe(before.fingerprint?.key)
+    expect(after.fingerprint?.evidenceRevision).not.toBe(before.fingerprint?.evidenceRevision)
+    expect(after.fingerprint?.key).not.toBe(before.fingerprint?.key)
     expect(after.fingerprint?.cacheable).toBe(true)
     expect(after.scope?.stage).toBe('completion')
     expect(after.scope?.mode).toBe('full')
@@ -627,7 +635,7 @@ describe('unified evidence: stages and irreversible actions', () => {
       previousPass: { scope: before.scope!, fingerprint: before.fingerprint! },
     })
     const reuse = canReusePass({ scope: before.scope!, fingerprint: before.fingerprint! }, current)
-    expect(reuse).toEqual({ reusable: true, blockers: [] })
+    expect(reuse).toEqual({ reusable: false, blockers: ['evidence-changed'] })
   })
 })
 
@@ -1105,7 +1113,7 @@ describe('unified evidence: path diffs, artifacts and truncation flags', () => {
     expect(snapshot.truncated?.artifacts).toBe(true)
   })
 
-  it('keeps only the final non-interrupted answer and marks oversized deliverables', () => {
+  it('keeps the final non-interrupted answer and returns long answers intact within the hard limit', () => {
     const b = new Events().turnStart(1).user('请把下面这段文字翻译成英文：春天来了。')
     b.assistant(1, 1, 'draft answer')
     b.assistant(1, 2, 'with tool call', {
@@ -1123,14 +1131,24 @@ describe('unified evidence: path diffs, artifacts and truncation flags', () => {
       },
     })
     const interrupted = build(b.build())
-    expect(interrupted.deliverable).toBe('draft answer')
+    expect(interrupted.deliverable).toBe(
+      '<<<FORTISLOOP_RESPONSE 1>>>\ndraft answer\n\n<<<FORTISLOOP_RESPONSE 2 | with-tool-call>>>\nwith tool call',
+    )
     expect(interrupted.truncated?.deliverable).not.toBe(true)
 
     const long = new Events().turnStart(1).user('请把下面这段文字翻译成英文：春天来了。')
-    long.assistant(1, 1, 'x'.repeat(25_000))
+    const answer = 'x'.repeat(25_000)
+    long.assistant(1, 1, answer)
     const huge = build(long.build())
-    expect(huge.deliverable?.length).toBeLessThanOrEqual(24_000)
-    expect(huge.truncated?.deliverable).toBe(true)
+    expect(huge.deliverable).toBe(answer)
+    expect(huge.deliverable?.length).toBeGreaterThan(24_000)
+    expect(huge.truncated?.deliverable).not.toBe(true)
+
+    const over = new Events()
+      .turnStart(1)
+      .user('请把下面这段文字翻译成英文：春天来了。')
+      .assistant(1, 1, 'y'.repeat(MAX_VERIFICATION_DELIVERABLE_CHARS + 1))
+    expect(() => build(over.build())).toThrow('fortisloop: main answer exceeds the supported size limit')
   })
 
   it('handles oversized requirement totals and malformed carried findings', () => {
@@ -1800,7 +1818,7 @@ describe('unified evidence: review blocker regressions', () => {
     expect(other.fingerprint?.requirementRevision).not.toBe(snapshot.fingerprint?.requirementRevision)
   })
 
-  it('distinguishes full deliverables that truncate to the same visible fragment', () => {
+  it('preserves full deliverables distinctly instead of truncating to a shared fragment', () => {
     const full = (marker: string): string => `${'H'.repeat(10_000)}${marker}${'T'.repeat(15_000)}`
     const a = new Events()
       .turnStart(1)
@@ -1812,9 +1830,11 @@ describe('unified evidence: review blocker regressions', () => {
       .assistant(1, 1, full('Y'))
     const first = build(a.build())
     const second = build(b.build())
-    expect(first.truncated?.deliverable).toBe(true)
-    expect(second.truncated?.deliverable).toBe(true)
-    expect(first.deliverable).toBe(second.deliverable)
+    expect(first.truncated?.deliverable).not.toBe(true)
+    expect(second.truncated?.deliverable).not.toBe(true)
+    expect(first.deliverable).not.toBe(second.deliverable)
+    expect(first.deliverable).toContain('X')
+    expect(second.deliverable).toContain('Y')
     expect(first.fingerprint?.evidenceRevision).not.toBe(second.fingerprint?.evidenceRevision)
   })
 })

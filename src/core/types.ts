@@ -359,8 +359,10 @@ export interface EvidenceSnapshot {
    */
   requirements?: readonly RequirementRecord[]
   /**
-   * The answer text under evaluation. Present only for answer-producing tasks
-   * (writing, translation, explanation, Q&A), never a main-Agent self-assessment.
+   * Committed public main-Agent text in order, including text accompanying
+   * tool calls, revisions and post-review follow-ups. It may include progress
+   * narration or unverified self-claims, but not reasoning, tool blocks,
+   * results or plugin feedback. The verifier identifies the deliverable.
    */
   deliverable?: string
   /** Pending clarification questions previously put to the user, if any. */

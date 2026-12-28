@@ -121,16 +121,21 @@ export function formatVerificationFeedback(
     if (result.verdict === 'UNVERIFIED') {
       lines.push(
         zh
-          ? '先验证现有实现。只有验证发现实际问题时才修改代码。'
-          : 'Verify the existing implementation first. Modify code only if verification reveals a real problem.',
+          ? '先验证现有实现，只有发现实际问题时才修改代码；只补需求真正缺少的证据。'
+          : 'Verify the existing implementation first and modify code only if verification reveals a real problem; supply only the evidence the requirement actually needs.',
       )
     } else {
       lines.push(
         zh
-          ? '请只处理上述未解决的需求，保留已完成的工作，并验证修复结果。'
+          ? '请只处理上述未解决的需求，保留已完成的工作并验证修复。'
           : 'Address only the unresolved requirements above, preserve work that is already complete, and verify the fix.',
       )
     }
+    lines.push(
+      zh
+        ? '返工仅限未满足的需求或缺失的证据，不要仅为证明索取文件、报告或权限，也不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作，原始需求明确要求的除外。'
+        : 'Rework only the unmet requirement or missing evidence: no proof-only requests for files, reports or permissions, chat rewrites, repeated answers, internal-log access, privilege escalation, or unrelated work unless the original request requires it.',
+    )
   }
 
   lines.push(VERIFICATION_TAG_CLOSE)

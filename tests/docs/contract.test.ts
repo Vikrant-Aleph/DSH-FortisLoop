@@ -63,6 +63,7 @@ const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const PUBLISHED_DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
+const CANDIDATE_VERSION = '0.1.2'
 const CURRENT_VERSION = '0.1.1'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
@@ -81,6 +82,26 @@ const HOST_TEST_FILES = [
   'fortisloop-action-review.test.ts',
   'isolation.test.ts',
 ]
+
+/**
+ * Count executed host cases from source: literal `it('...')` declarations plus
+ * the entries of each same-file data table referenced by `it.each(NAME)`.
+ * Entries are the 4-space-indented object starts of the table literal.
+ */
+function countExecutedHostCases(source: string): number {
+  let total = (source.match(/^\s+it\('/gm) ?? []).length
+  for (const match of source.matchAll(/^\s+it\.each\(([A-Za-z_]\w*)\)\(/gm)) {
+    const tableName = match[1] as string
+    const declaration = source.indexOf(`const ${tableName}`)
+    const entriesStart = declaration === -1 ? -1 : source.indexOf('= [', declaration)
+    const entriesEnd = entriesStart === -1 ? -1 : source.indexOf('\n  ]', entriesStart)
+    if (declaration === -1 || entriesStart === -1 || entriesEnd === -1) {
+      throw new Error(`cannot find it.each table ${tableName}`)
+    }
+    total += (source.slice(entriesStart, entriesEnd).match(/^    \{$/gm) ?? []).length
+  }
+  return total
+}
 
 /** Copy the documentation contract inputs to an isolated directory for mutation tests. */
 function copyDocs(target: string): void {
@@ -109,6 +130,22 @@ function copyDocs(target: string): void {
 }
 
 describe('documentation contract', () => {
+  it('counts parameterized host cases from table entries rather than fixed totals', () => {
+    const source = [
+      '  const cases = [',
+      '    {',
+      "      name: 'first',",
+      '    },',
+      '    {',
+      "      name: 'second',",
+      '    },',
+      '  ]',
+      "  it('ordinary', () => {})",
+      "  it.each(cases)('$name', () => {})",
+    ].join('\n')
+    expect(countExecutedHostCases(source)).toBe(3)
+    expect(countExecutedHostCases(source.replace("    {\n      name: 'second',\n    },\n", ''))).toBe(2)
+  })
   it('passes every structural, bilingual, link, metadata, and asset check', () => {
     expect(validateDocs(root)).toEqual([])
     expect(validateDocs(root)).toHaveLength(0)
@@ -753,7 +790,7 @@ describe('documentation contract', () => {
   it('fixes brand names, taglines, version pins, config defaults, and release asset naming', () => {
     const pkg = readJson('package.json')
     expect(pkg.name).toBe('dsh-fortisloop')
-    expect(pkg.version).toBe(CURRENT_VERSION)
+    expect(pkg.version).toBe(CANDIDATE_VERSION)
     expect(pkg.engines).toEqual({ node: NODE_RANGE, dsh: DSH_RANGE })
     expect(pkg.packageManager).toBe('pnpm@11.28.5')
     expect(read('README.md').startsWith('<p align="left">')).toBe(true)
@@ -1131,13 +1168,11 @@ describe('documentation contract', () => {
   })
 
   it('documents a truthful, measured verification scope and the plugin detail pages', () => {
-    const hostCounts = HOST_TEST_FILES.map((file) => {
-      const source = read(`tests/host/${file}`)
-      return (source.match(/^\s+it\('/gm) ?? []).length
-    })
-    const hostTestCount = hostCounts.reduce((total, count) => total + count, 0)
-    expect(hostCounts).toEqual([13, 6, 8, 2])
-    expect(hostTestCount).toBe(29)
+    const hostExecutedCounts = HOST_TEST_FILES.map((file) =>
+      countExecutedHostCases(read(`tests/host/${file}`)),
+    )
+    const hostTestCount = hostExecutedCounts.reduce((total, count) => total + count, 0)
+    expect(hostTestCount).toBeGreaterThan(0)
     expect(read('CONTRIBUTING.md')).toContain('当前宿主套件共 4 个文件')
     expect(read('CONTRIBUTING.md')).toContain(
       `4 个文件、${hostTestCount} 项全部通过（${hostTestCount}/${hostTestCount}，DSH \`0.3.0-rc.5\`）`,
@@ -1157,6 +1192,9 @@ describe('documentation contract', () => {
       expect(text, file).not.toContain('20/20')
       expect(text, file).not.toContain('20 项测试')
       expect(text, file).not.toContain('20 tests')
+      expect(text, file).not.toContain('29/29')
+      expect(text, file).not.toContain('29 项')
+      expect(text, file).not.toContain('29 tests')
       expect(text, file).not.toMatch(/3\s*个文件|3 files/)
     }
     expect(read('docs/architecture.md')).toContain('0.4.0-rc.1')
@@ -1576,7 +1614,6 @@ describe('documentation contract', () => {
         '`verifier-changed`',
         'tests/unit/acceptance-settings.test.ts',
         'tests/unit/client-settings.test.ts',
-        '29 项全部通过',
       ],
       'CONTRIBUTING.en.md': [
         '`acceptanceModel`',
@@ -1592,7 +1629,6 @@ describe('documentation contract', () => {
         '`verifier-changed`',
         'tests/unit/acceptance-settings.test.ts',
         'tests/unit/client-settings.test.ts',
-        '29 tests, all passing',
       ],
     }
     for (const [file, tokens] of Object.entries(checks)) {

@@ -161,7 +161,7 @@ function newJudge(payload) {
   const texts = requirements.map((entry) => `${entry.text}\n${entry.context ?? ''}`).join('\n')
   const lower = texts.toLowerCase()
   const evidence = payload.objectiveEvidence ?? []
-  const deliverable = payload.deliverable
+  const assistantResponse = payload.assistantResponse
   const toolText = evidence
     .map((entry) => `${entry.tool}\n${entry.call}\n${entry.output}`)
     .join('\n')
@@ -209,15 +209,26 @@ function newJudge(payload) {
     }
   }
 
-  // A pure answer task is judged on the actual deliverable, not test records.
-  const answerCue = /(翻译|translate|写作|write|改写|rewrite|解释|explain|说明|answer)/i.test(texts)
-  if (answerCue && typeof deliverable === 'string' && deliverable.trim().length > 0) {
-    return {
-      verdict: 'PASS',
-      summary: '实际交付的回答已覆盖用户的答案型要求。',
-      evidence: ['请求包含实际待评正文，内容与要求一致。'],
-      issues: [],
-      clarifications: [],
+  // Translation probe: explicitly check the requested source sentence and its
+  // actual English translation in the main-Agent response. A non-empty answer
+  // must not pass here or bypass other requirements and objective evidence.
+  if (/请把这句话翻译成英文[：:]\s*今天天气很好[。.]?/.test(texts)) {
+    const translation = typeof assistantResponse === 'string' ? assistantResponse : ''
+    if (!/the weather is nice today/i.test(translation)) {
+      return {
+        verdict: 'INCOMPLETE',
+        summary: '主 Agent 的实际回答没有给出所要求的英文译文。',
+        evidence: ['用户要求把“今天天气很好”翻译成英文。'],
+        issues: [
+          {
+            type: 'incorrect',
+            requirement: '请把这句话翻译成英文：今天天气很好。',
+            finding: '实际回答缺少“今天天气很好”对应的英文译文。',
+            suggestion: '在回答中给出所要求的英文译文。',
+          },
+        ],
+        clarifications: [],
+      }
     }
   }
 

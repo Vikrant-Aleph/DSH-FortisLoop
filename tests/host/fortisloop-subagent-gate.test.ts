@@ -82,7 +82,7 @@ function requestModelText(options: GenerateOptions): string {
 interface ReviewInput {
   requirements: { text: string; context?: string }[]
   priorClarifications?: unknown[]
-  deliverable?: string
+  assistantResponse: string
   artifacts?: { path: string; content: string; truncated?: boolean }[]
   objectiveEvidence: {
     tool: string
@@ -129,6 +129,23 @@ function assistantTexts(agent: Agent): string[] {
     .filter((event) => event.type === 'assistant/message')
     .map((event) => messageModelText((event.data as { message?: unknown } | undefined)?.message))
     .filter((text) => text.length > 0)
+}
+
+/**
+ * Every real root reply must be present in chronological order, with the latest
+ * reply as the final content. The wrapper separator is intentionally not fixed.
+ */
+function expectAssistantResponsesInOrder(actual: unknown, responses: readonly string[]): void {
+  expect(typeof actual).toBe('string')
+  if (typeof actual !== 'string') return
+  let cursor = 0
+  for (const response of responses) {
+    const at = actual.indexOf(response, cursor)
+    expect(at, `assistantResponse is missing the root reply: ${response}`).toBeGreaterThanOrEqual(0)
+    if (at < 0) return
+    cursor = at + response.length
+  }
+  expect(actual.slice(cursor).trim()).toBe('')
 }
 
 function turnEnds(agent: Agent): { turn: number | undefined; reason: string | undefined }[] {
@@ -566,12 +583,18 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       // The settlement notice is not a new user requirement; the snapshot is still
       // anchored on the original user task.
       expect(requirementView(reviewInput.requirements)).toEqual([{ text: originalTask }])
-      expect(reviewInput.deliverable).toBe('已处理子任务通知并整合：子任务结果是 42。')
+      const expectedRootReplies = [
+        '已安排后台子 Agent，等它完成后我会整合结果。',
+        '已处理子任务通知并整合：子任务结果是 42。',
+      ]
+      expectAssistantResponsesInOrder(reviewInput.assistantResponse, expectedRootReplies)
+      expect(Object.hasOwn(reviewInput, 'deliverable')).toBe(false)
       expect(reviewInput.objectiveEvidence).toEqual([])
       expect(JSON.stringify(reviewInput)).not.toContain('subagent-settled')
 
-      // The final root answer already integrated the child result before review.
-      expect(assistantTexts(root).at(-1)).toBe('已处理子任务通知并整合：子任务结果是 42。')
+      // Every root answer in the task turn, ending with the integrated result,
+      // is present in the real sent review input and in the root conversation.
+      expect(assistantTexts(root)).toEqual(expectedRootReplies)
       // The deferral consumed no attempt: this is attempt 1 of the verifying turn.
       expect(metricLogLines(runtime)).toHaveLength(1)
       expect(metricLogLines(runtime)[0]).toContain('turn=2')
@@ -726,8 +749,14 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(String(reviewCall.sessionId)).not.toBe(childB)
       const input = reviewInputFromCall(reviewCall)
       expect(requirementView(input.requirements)).toEqual([{ text: task }])
-      expect(input.deliverable).toBe('已整合两个子任务的结果：A-OK，B-OK。')
-      expect(assistantTexts(root).at(-1)).toBe('已整合两个子任务的结果：A-OK，B-OK。')
+      const expectedRootReplies = [
+        '已安排两个后台子任务，等待它们都完成。',
+        '已收到第一个子任务的结果：A-OK。',
+        '已整合两个子任务的结果：A-OK，B-OK。',
+      ]
+      expectAssistantResponsesInOrder(input.assistantResponse, expectedRootReplies)
+      expect(Object.hasOwn(input, 'deliverable')).toBe(false)
+      expect(assistantTexts(root)).toEqual(expectedRootReplies)
       expect((await fetchStatus(runtime.connection, rootId, 2)).status?.state).toBe('passed')
       // Two real child activations, one root PASS review with its verifier child,
       // and no review call on any child's own turn-stopping.
@@ -790,6 +819,9 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       sendUser(root, task)
       await waitFor(adapter, () => adapter.reviewCalls.length >= 1, 'the first held verifier request')
       const firstReview = adapter.reviewCalls[0]!
+      expectAssistantResponsesInOrder(reviewInputFromCall(firstReview).assistantResponse, [
+        '初步结论：当前实现看起来正常。',
+      ])
       const firstSignal = firstReview.signal
       expect(firstSignal).toBeDefined()
       expect(firstSignal?.aborted).toBe(false)
@@ -855,8 +887,10 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(secondReview.signal?.aborted).toBe(false)
       const input = reviewInputFromCall(secondReview)
       expect(requirementView(input.requirements)).toEqual([{ text: task }])
-      expect(input.deliverable).toBe('已整合新子任务结果：LATE-OK。')
-      expect(assistantTexts(root).at(-1)).toBe('已整合新子任务结果：LATE-OK。')
+      const expectedRootReplies = ['初步结论：当前实现看起来正常。', '已整合新子任务结果：LATE-OK。']
+      expectAssistantResponsesInOrder(input.assistantResponse, expectedRootReplies)
+      expect(Object.hasOwn(input, 'deliverable')).toBe(false)
+      expect(assistantTexts(root)).toEqual(expectedRootReplies)
       expect(turnEnds(root)).toEqual([
         { turn: 1, reason: 'completed' },
         { turn: 2, reason: 'completed' },
@@ -981,7 +1015,10 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       expect(String(reviewCall.sessionId)).not.toBe(idleChildId)
       const input = reviewInputFromCall(reviewCall)
       expect(requirementView(input.requirements)).toEqual([{ text: task }])
-      expect(input.deliverable).toBe('已确认后台驻留任务只是驻留等待输入，现在给出最终答复。')
+      const expectedRootReplies = ['已确认后台驻留任务只是驻留等待输入，现在给出最终答复。']
+      expectAssistantResponsesInOrder(input.assistantResponse, expectedRootReplies)
+      expect(Object.hasOwn(input, 'deliverable')).toBe(false)
+      expect(assistantTexts(root)).toEqual(expectedRootReplies)
       expect(statusLogLines(runtime)).toEqual([
         `FortisLoop turn=1 state=reviewing session=${rootId}`,
         `FortisLoop turn=1 state=passed session=${rootId}`,
@@ -1165,7 +1202,14 @@ describe('packed plugin passive root gate in the real DSH Agent Loop', () => {
       const reviewCall = adapter.reviewCalls[0]!
       const input = reviewInputFromCall(reviewCall)
       expect(requirementView(input.requirements)).toEqual([{ text: task }])
-      expect(input.deliverable).toBe('已整合两个先后完成的结果：SEQ-A-OK，SEQ-B-OK。')
+      const expectedRootReplies = [
+        '已安排两个后台子任务，等待它们完成。',
+        '已收到第一个子任务的结果：SEQ-A-OK；第二个仍在运行。',
+        '已整合两个先后完成的结果：SEQ-A-OK，SEQ-B-OK。',
+      ]
+      expectAssistantResponsesInOrder(input.assistantResponse, expectedRootReplies)
+      expect(Object.hasOwn(input, 'deliverable')).toBe(false)
+      expect(assistantTexts(root)).toEqual(expectedRootReplies)
       expect((await fetchStatus(runtime.connection, rootId, 2)).status).toBeNull()
       expect((await fetchStatus(runtime.connection, rootId, 3)).status?.state).toBe('passed')
       expect((await fetchStatus(runtime.connection, rootId, 3)).history.map((entry) => entry.state)).toEqual([

@@ -476,6 +476,88 @@ export function projectRootOf(agent: Agent): string | undefined {
   }
 }
 
+interface HostEventSource {
+  readonly seq: number
+  snapshotEvents?: () => readonly EventLike[]
+  readEvents?: (fromSeq?: number, toSeqExclusive?: number) => Promise<readonly EventLike[]>
+}
+
+/** A complete durable event snapshot has one contiguous event per Session seq from 0. */
+function isCompleteEventSnapshot(events: readonly EventLike[], boundarySeq: number): boolean {
+  return (
+    Number.isInteger(boundarySeq) &&
+    boundarySeq >= 0 &&
+    events.length === boundarySeq &&
+    events.every((event, index) => event?.seq === index)
+  )
+}
+
+/**
+ * Read durable host events through public Session APIs. The synchronous
+ * snapshot reader remains the compatibility path; only when it fails or is
+ * unavailable do we try the asynchronous readEvents() API on the same Session
+ * with one captured boundary. Cancellation returns undefined; an unrecoverable
+ * read failure throws without exposing event content.
+ */
+async function readSessionEvents(
+  session: HostEventSource,
+  signal: AbortSignal,
+): Promise<{ events: readonly EventLike[]; boundarySeq: number } | undefined> {
+  if (signal.aborted) return undefined
+  let snapshot: readonly EventLike[] | undefined
+  if (typeof session.snapshotEvents === 'function') {
+    try {
+      const events = session.snapshotEvents()
+      if (Array.isArray(events)) snapshot = events
+    } catch {
+      // The synchronous reader may reject on newer hosts; fall through.
+    }
+  }
+  if (snapshot !== undefined) {
+    const boundarySeq = Number(session.seq)
+    if (isCompleteEventSnapshot(snapshot, boundarySeq)) return { events: snapshot, boundarySeq }
+    // A partial or gapped snapshot is not trustworthy evidence: recover the
+    // same host log through readEvents() below. If that is unavailable or also
+    // incomplete, fail closed as an internal context error.
+  }
+  const readEvents = session.readEvents
+  if (typeof readEvents !== 'function') {
+    throw new Error('fortisloop: host session events are unavailable')
+  }
+  const boundarySeq = Number(session.seq)
+  if (!Number.isFinite(boundarySeq)) {
+    throw new Error('fortisloop: host session boundary is unavailable')
+  }
+  const task = Promise.resolve()
+    .then(() => readEvents.call(session, 0, boundarySeq))
+    .then(
+      (events) => ({ kind: 'events' as const, events }),
+      () => ({ kind: 'failed' as const }),
+    )
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<'aborted'>((resolve) => {
+    if (signal.aborted) {
+      resolve('aborted')
+      return
+    }
+    onAbort = () => resolve('aborted')
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    const winner = await Promise.race([task, aborted])
+    if (winner === 'aborted' || signal.aborted) return undefined
+    if (winner.kind === 'failed' || !Array.isArray(winner.events)) {
+      throw new Error('fortisloop: host session events could not be recovered')
+    }
+    if (!isCompleteEventSnapshot(winner.events, boundarySeq)) {
+      throw new Error('fortisloop: host session events are incomplete')
+    }
+    return { events: winner.events, boundarySeq }
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+  }
+}
+
 export interface WorkspaceReadOptions {
   readonly signal?: AbortSignal | undefined
   /** False when the session boundary moved (or became unreadable) during the observation. */
@@ -1769,21 +1851,26 @@ export function apply(ctx: Context, config?: Config): void {
       )
     }
     const isCurrent = async (): Promise<boolean> => {
-      const sessionIsFresh = (): boolean => {
+      const sessionIsFresh = async (): Promise<boolean> => {
         if (!accepting || lifecycle.signal.aborted || review.signal.aborted) return false
         const currentSeq = Number(review.agent.session.seq)
         if (!Number.isFinite(currentSeq) || currentSeq < review.boundarySeq) return false
         if (currentSeq === review.boundarySeq) return true
-        let all: readonly EventLike[]
+        let read: Awaited<ReturnType<typeof readSessionEvents>>
         try {
-          all = review.agent.session.snapshotEvents() as unknown as readonly EventLike[]
+          read = await readSessionEvents(review.agent.session as unknown as HostEventSource, review.signal)
         } catch {
           return false
         }
-        const added = all.filter((event) => event.seq >= review.boundarySeq)
+        if (read === undefined) return false
+        // If the Session boundary moved while the recovery read was in flight,
+        // its snapshot may omit newer evidence; fail closed instead of accepting
+        // stale events as fresh.
+        if (Number(review.agent.session.seq) !== read.boundarySeq) return false
+        const added = read.events.filter((event) => event.seq >= review.boundarySeq)
         if (added.length === 0) return false
         const verifyCallIds = new Set<string>()
-        for (const event of all) {
+        for (const event of read.events) {
           if (event.type !== 'tool/call') continue
           const data = asRecord(event.data)
           if (data?.['name'] === VERIFY_TASK_TOOL_NAME && typeof data['callId'] === 'string') {
@@ -1818,13 +1905,13 @@ export function apply(ctx: Context, config?: Config): void {
           return false
         })
       }
-      if (!sessionIsFresh()) return false
+      if (!(await sessionIsFresh())) return false
       const excluded = new Set(activeVerifierChildIds)
       if (review.verifierState.childId !== undefined) excluded.add(review.verifierState.childId)
       const currentGate = await evaluatePassiveGate(ctx, review.agent, activeRuns, excluded, review.signal)
       // Abort/unload or new root evidence during the query must win over an
       // unavailable lookup's legacy fallback.
-      if (!sessionIsFresh()) return false
+      if (!(await sessionIsFresh())) return false
       if (currentGate.kind === 'defer') return false
       if (review.workspace.reliable) {
         if (review.workspace.fingerprint === undefined || review.projectRoot === undefined) return false
@@ -1841,7 +1928,7 @@ export function apply(ctx: Context, config?: Config): void {
         ) {
           return false
         }
-        if (!sessionIsFresh()) return false
+        if (!(await sessionIsFresh())) return false
       }
       if (currentGate.kind === 'unavailable') warnGateUnavailable(currentGate.reason)
       return true
@@ -1941,15 +2028,20 @@ export function apply(ctx: Context, config?: Config): void {
       const session = agent.session
       const sessionId = String(session.id)
       const callId = String(exec.callId)
-      let events: readonly EventLike[]
+      let read: Awaited<ReturnType<typeof readSessionEvents>>
       try {
-        events = session.snapshotEvents() as unknown as readonly EventLike[]
+        read = await readSessionEvents(session as unknown as HostEventSource, exec.signal)
       } catch {
         throw new Error(
           'verify_task could not read the task evidence; no verification verdict was issued and no approval was given.',
         )
       }
-      const boundarySeq = Number(session.seq)
+      if (read === undefined) {
+        throw new Error(
+          'verify_task was cancelled before the review started; no verification verdict was issued and no approval was given.',
+        )
+      }
+      const { events, boundarySeq } = read
       const turn = turnForVerifyTaskCall(events, callId)
       if (!Number.isFinite(boundarySeq) || turn === undefined) {
         throw new Error(
@@ -2153,8 +2245,17 @@ export function apply(ctx: Context, config?: Config): void {
           if (gate.kind === 'defer') return
           if (gate.kind === 'unavailable') warnGateUnavailable(gate.reason)
           const sessionId = String(agent.session.id)
-          const boundarySeq = Number(agent.session.seq)
-          const events = agent.session.snapshotEvents() as unknown as readonly EventLike[]
+          let read: Awaited<ReturnType<typeof readSessionEvents>>
+          try {
+            read = await readSessionEvents(agent.session as unknown as HostEventSource, payload.signal)
+          } catch {
+            if (!accepting || lifecycle.signal.aborted || payload.signal.aborted) return
+            controller.reportInternalFailure(sessionId, payload.turn)
+            logger.warn('FortisLoop could not read task events for a turn stop; the review did not start')
+            return
+          }
+          if (read === undefined) return
+          const { events, boundarySeq } = read
           const outcomes = finalOutcomes.get(agent)
           const readArtifact = makeArtifactReader(agent)
           const projectRoot = projectRootOf(agent)

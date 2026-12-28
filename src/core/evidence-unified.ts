@@ -10,6 +10,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { extractMainAnswers, MAX_ASSISTANT_RESPONSE_CHARS } from './answer.js'
 import type { RequirementHistoryEntry } from './evidence.js'
 import {
   classifyToolCall,
@@ -18,7 +19,6 @@ import {
   detectLanguage,
   detectTestRequirement,
   getTurnEvents,
-  isAnswerTask,
   isSubagentMessageSourceKind,
 } from './evidence.js'
 import { redactSecrets } from './redact.js'
@@ -61,7 +61,7 @@ export const MAX_VERIFICATION_EVIDENCE_RECORDS = 96
 export const MAX_VERIFICATION_EVIDENCE_CHARS = 48_000
 export const MAX_VERIFICATION_CALL_CHARS = 600
 export const MAX_VERIFICATION_OUTPUT_CHARS = 1_200
-export const MAX_VERIFICATION_DELIVERABLE_CHARS = 24_000
+export const MAX_VERIFICATION_DELIVERABLE_CHARS = MAX_ASSISTANT_RESPONSE_CHARS
 export const MAX_VERIFICATION_WORKSPACE_CHANGES = 32
 export const MAX_VERIFICATION_WORKSPACE_DIFF_CHARS = 1_000
 export const MAX_VERIFICATION_WORKSPACE_TOTAL_CHARS = 12_000
@@ -2230,6 +2230,34 @@ function toolEvidenceRecord(draft: DraftTool, id: string): Extract<EvidenceRecor
   }
 }
 
+const RECOVERY_COMPACT_CHARS = 240
+const RECOVERY_ERROR_COUNT = 2
+const RECOVERY_ERROR_CHARS = 120
+
+/**
+ * Bounded fallback for a stage-deciding external-action record that does not
+ * fit the remaining evidence budget. It keeps the identifying command,
+ * outcome, exit code and structured test fields without adding any new data.
+ */
+function compactDraftForRecovery(draft: DraftTool): DraftTool {
+  const errors = draft.errors
+    ?.slice(0, RECOVERY_ERROR_COUNT)
+    .map((line) => truncateMiddle(line, RECOVERY_ERROR_CHARS))
+  return {
+    seq: draft.seq,
+    tool: draft.tool,
+    call: truncateMiddle(draft.call, RECOVERY_COMPACT_CHARS),
+    ok: draft.ok,
+    change: draft.change,
+    test: draft.test,
+    testOutcome: draft.testOutcome,
+    output: truncateMiddle(draft.output, RECOVERY_COMPACT_CHARS),
+    ...(draft.exitCode === undefined ? {} : { exitCode: draft.exitCode }),
+    ...(draft.testCounts === undefined ? {} : { testCounts: draft.testCounts }),
+    ...(errors === undefined || errors.length === 0 ? {} : { errors }),
+  }
+}
+
 function draftToolFromResult(raw: RawResult, outcome: FinalToolOutcome | undefined): DraftTool {
   const strict = classifyStrict(raw.name, raw.rawArguments)
   const message = asRecord(raw.data['message'])
@@ -2312,6 +2340,7 @@ function resultMayBeEvidence(raw: RawResult, strict: StrictClassification, exclu
   const ok = raw.final !== undefined ? !raw.final.isError : !isErrorEvent
   if (!ok) return true // decisive failures and counterexamples stay.
   if (strict.isTest || strict.isChange) return true
+  if (detectActualActions(raw.name, raw.rawArguments).matches.length > 0) return true
   const lower = raw.name.toLowerCase()
   if (READ_ONLY_TOOL_NAME.test(lower) && !SHELL_TOOL_NAME.test(lower)) return false
   if (isTrivialMentionOnlyCommand(raw.rawArguments)) return false
@@ -2531,7 +2560,6 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   const taskKey = taskKeyFor(selected)
   const requiresTests = detectTestRequirement(rawTexts)
   const language: Language = detectLanguage(rawTexts)
-  const answerTask = isAnswerTask(rawTexts)
   const requiredIrreversible = detectIrreversibleRequirement(rawTexts)
   const previousFindings = normalizePreviousFindings(input.previousFindings ?? input.unresolvedFindings)
 
@@ -2702,6 +2730,24 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
       output: raw.text,
     })
   }
+  // Successful external-action results decide the post-action stage. Keep the
+  // latest success for every actual or required action kind so different
+  // action kinds cannot crowd each other out. Attempts are already in seq order,
+  // so overwriting each kind's entry retains the latest success.
+  const latestSuccessByKind = new Map<IrreversibleKind, number>()
+  const latestRequiredByKind = new Map<IrreversibleKind, number>()
+  for (const attempt of allIrreversibleAttempts) {
+    if (!attempt.ok) continue
+    for (const kind of pushKinds(attempt.matches)) {
+      latestSuccessByKind.set(kind, attempt.seq)
+    }
+    for (const requiredKind of requiredIrreversible) {
+      if (!requiredActionExecuted([requiredKind], attempt.matches, true)) continue
+      latestRequiredByKind.set(requiredKind, attempt.seq)
+    }
+  }
+  const stageCriticalActionSeqs = new Set<number>(latestRequiredByKind.values())
+  const protectedActionSeqs = new Set<number>([...stageCriticalActionSeqs, ...latestSuccessByKind.values()])
   const executedActual = allIrreversibleAttempts.filter((attempt) => attempt.ok)
   const executedKinds = orderedKinds(
     executedActual.flatMap((attempt) => attempt.matches.flatMap((match) => match.kinds)),
@@ -2796,7 +2842,12 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     for (const failure of retainedFailures) deduped.push(failure as DraftTool)
     const latestSuccess = successes.at(-1)
     const latestFailureSeq = failures.at(-1)?.seq ?? Number.NEGATIVE_INFINITY
-    if (latestSuccess !== undefined && latestSuccess.seq > latestFailureSeq) deduped.push(latestSuccess)
+    if (
+      latestSuccess !== undefined &&
+      (latestSuccess.seq > latestFailureSeq || protectedActionSeqs.has(latestSuccess.seq))
+    ) {
+      deduped.push(latestSuccess)
+    }
   }
   // Older successful change calls wholly superseded by later changes of the
   // same paths are covered by the final path-keyed workspace state/diffs.
@@ -2814,7 +2865,10 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     if (addsNew) keepChange.add(draft.seq)
     for (const path of paths) coveredPaths.add(path)
   }
-  drafts = deduped.filter((draft) => !draft.change || keepChange.has(draft.seq) || draft.ok === false)
+  drafts = deduped.filter(
+    (draft) =>
+      !draft.change || keepChange.has(draft.seq) || draft.ok === false || protectedActionSeqs.has(draft.seq),
+  )
   drafts.sort((left, right) => left.seq - right.seq)
 
   // Merge workspace observations with actual mutating calls.
@@ -2870,43 +2924,22 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     }
   }
 
-  // Deliverable: only the main Agent's final answer for answer-producing tasks.
-  let deliverable: string | undefined
-  let deliverableTruncated = false
-  let fullDeliverableDigest: string | undefined
-  if (answerTask) {
-    let candidate: string | undefined
-    for (const event of taskSlice) {
-      if (event.type !== 'assistant/message') continue
-      const data = asRecord(event.data)
-      if (data?.['interrupted'] === true) continue
-      const message = asRecord(data?.['message'])
-      const deliverableText = readContent(message?.['content'])
-      const blocks = asArray(message?.['content'])
-      const hasToolCall = blocks.some((block) => asRecord(block)?.['type'] === 'tool-call')
-      if (hasToolCall) continue
-      if (deliverableText.trim().length > 0) candidate = deliverableText
-    }
-    if (candidate !== undefined) {
-      const cleanedDeliverable = cleanText(redactSecrets(candidate))
-      deliverable = truncateMiddle(cleanedDeliverable, MAX_VERIFICATION_DELIVERABLE_CHARS)
-      deliverableTruncated = cleanedDeliverable.length > MAX_VERIFICATION_DELIVERABLE_CHARS
-      fullDeliverableDigest = sha256(cleanedDeliverable)
-    }
-  }
+  // Keep the actual main-Agent answer text in order, regardless of task kind.
+  const deliverable = extractMainAnswers(taskSlice)
 
-  // One-pass bounded trimming: materialize each record's cost once, always
-  // keep the latest test, latest change and latest failure, then fill by
-  // priority (failures, tests, changes, other records; newest first). Dropping
-  // any record sets truncated.evidence so a PASS cannot silently ignore it.
+  // Reserve compact stage-critical actions and latest test/change/failure/last
+  // before upgrading any to full size. Preserve the latest change for the gate.
   const latestTest = drafts.findLast((draft) => draft.test)
   const latestChange = drafts.findLast((draft) => draft.change)
   const latestFailure = drafts.findLast(draftIsFailure)
-  const forcedIndices = new Set<number>()
-  for (const draft of [latestTest, latestChange, latestFailure]) {
-    if (draft !== undefined) forcedIndices.add(drafts.lastIndexOf(draft))
+  const requiredIndices = new Set<number>()
+  for (let index = 0; index < drafts.length; index += 1) {
+    if (stageCriticalActionSeqs.has((drafts[index] as DraftTool).seq)) requiredIndices.add(index)
   }
-  if (drafts.length > 0) forcedIndices.add(drafts.length - 1)
+  for (const draft of [latestTest, latestChange, latestFailure]) {
+    if (draft !== undefined) requiredIndices.add(drafts.lastIndexOf(draft))
+  }
+  if (drafts.length > 0) requiredIndices.add(drafts.length - 1)
   const evidenceBudget = MAX_VERIFICATION_EVIDENCE_CHARS - 1_024
   const priorityOrder: number[] = []
   const ordered = new Set<number>()
@@ -2918,28 +2951,51 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
       priorityOrder.push(index)
     }
   }
+  addOrder((draft) => protectedActionSeqs.has(draft.seq))
   addOrder(draftIsFailure)
   addOrder((draft) => draft.test)
   addOrder((draft) => draft.change)
   addOrder(() => true)
   const keptIndices = new Set<number>()
+  const compactedDrafts = new Map<number, DraftTool>()
+  const compactCosts = new Map<number, number>()
   let evidenceBytes = 0
-  for (const index of forcedIndices) {
+  for (const index of requiredIndices) {
     const draft = drafts[index] as DraftTool
+    const recovered = compactDraftForRecovery(draft)
+    const cost = JSON.stringify(toolEvidenceRecord(recovered, 'E000')).length + 1
+    if (keptIndices.size >= MAX_VERIFICATION_EVIDENCE_RECORDS || evidenceBytes + cost > evidenceBudget) {
+      throw new Error('verification snapshot: required evidence exceeds budget')
+    }
     keptIndices.add(index)
-    evidenceBytes += JSON.stringify(toolEvidenceRecord(draft, 'E000')).length + 1
+    compactedDrafts.set(index, recovered)
+    compactCosts.set(index, cost)
+    evidenceBytes += cost
+  }
+  for (const index of requiredIndices) {
+    const draft = drafts[index] as DraftTool
+    const extra =
+      JSON.stringify(toolEvidenceRecord(draft, 'E000')).length + 1 - (compactCosts.get(index) as number)
+    if (evidenceBytes + extra <= evidenceBudget) {
+      compactedDrafts.delete(index)
+      evidenceBytes += extra
+    }
   }
   for (const index of priorityOrder) {
     if (keptIndices.has(index)) continue
     if (keptIndices.size >= MAX_VERIFICATION_EVIDENCE_RECORDS) break
     const draft = drafts[index] as DraftTool
     const cost = JSON.stringify(toolEvidenceRecord(draft, 'E000')).length + 1
-    if (evidenceBytes + cost > evidenceBudget) continue
-    keptIndices.add(index)
-    evidenceBytes += cost
+    if (evidenceBytes + cost <= evidenceBudget) {
+      keptIndices.add(index)
+      evidenceBytes += cost
+    }
   }
-  const evidenceTruncated = keptIndices.size < drafts.length
-  drafts = drafts.filter((_, index) => keptIndices.has(index))
+  const evidenceTruncated = keptIndices.size < drafts.length || compactedDrafts.size > 0
+  drafts = drafts.flatMap((draft, index) => {
+    if (!keptIndices.has(index)) return []
+    return [compactedDrafts.get(index) ?? draft]
+  })
   const evidence: EvidenceRecord[] = drafts.map((draft, index) => toolEvidenceRecord(draft, `E${index + 1}`))
   const gate = computeTestGate(evidence, requiresTests)
 
@@ -2952,7 +3008,6 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
       rawObjectiveDigest,
       fullArtifactHashes,
       deliverable: deliverable ?? null,
-      fullDeliverableDigest: fullDeliverableDigest ?? null,
     }),
   )
   const requirementRevision = sha256(
@@ -3021,11 +3076,12 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     const irreversibleAfter = [...allIrreversibleAttempts]
       .filter((attempt) => attempt.seq > baseline && attempt.ok)
       .some((attempt) => requiredActionExecuted(requiredIrreversible, attempt.matches, true))
-    if (newEvidence.length > 0 || workspaceChanged || irreversibleAfter) {
+    const evidenceChanged = previousPass.fingerprint.evidenceRevision !== evidenceRevision
+    if (newEvidence.length > 0 || workspaceChanged || irreversibleAfter || evidenceChanged) {
       const alreadyFocused = new Set([...unresolvedIds, ...addedIds])
       const candidates = requirementIds.filter((id) => !alreadyFocused.has(id))
       const matched: string[] = []
-      if (!workspaceChanged && !irreversibleAfter) {
+      if (!workspaceChanged && !irreversibleAfter && newEvidence.length > 0) {
         const haystack = newEvidence
           .map((record) => {
             if (record.kind !== 'tool') return ''
@@ -3067,7 +3123,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
           if (relevant) matched.push(id)
         }
       }
-      // Insufficient mapping is conservative: cover every remaining requirement.
+      // Answer-only changes have no tool tokens to map; cover remaining requirements.
       focus.affected = matched.length > 0 && !workspaceChanged && !irreversibleAfter ? matched : candidates
     }
   }
@@ -3094,7 +3150,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     requirements: requirementTruncated,
     evidence: evidenceTruncated,
     workspace: workspaceTruncated,
-    deliverable: deliverableTruncated,
+    deliverable: false,
     artifacts: artifacts.some((artifact) => artifact.truncated === true),
   }
   const truncatedAny = Object.values(truncated).some(Boolean)

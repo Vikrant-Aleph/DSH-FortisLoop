@@ -16,3 +16,5 @@
 | T-0012 | [验收模型与推理强度设置及 FortisLoop 设置页](T-0012-verifier-settings/TASK.md) |
 | T-0013 | [插件图标替换为透明 WebP 插画](T-0013-webp-plugin-icon/TASK.md) |
 | T-0014 | [发布 DSH-FortisLoop 0.1.1](T-0014-release-0.1.1/TASK.md) |
+| T-0015 | [验收证据优化：回答历史、最小充分证据与取数恢复](T-0015-acceptance-evidence/TASK.md) |
+| T-0016 | [0.1.2 本地发布候选](T-0016-release-0.1.2/TASK.md) |

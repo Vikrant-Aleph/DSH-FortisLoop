@@ -263,7 +263,7 @@ function steerPresentInRequests(calls: readonly GenerateOptions[]): boolean {
 interface ReviewInput {
   requirements: { id?: string; text: string; context?: string; source?: string }[]
   priorClarifications?: unknown[]
-  deliverable?: string
+  assistantResponse: string
   pendingAction?: { action: string; target: string; candidate: string }
   scope?: {
     stage?: string
@@ -931,6 +931,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(reviewTools).not.toContain('write')
       expect(requestSystemText(reviewCall)).not.toContain(ACTION_REVIEW_MARKER)
       expect(requestModelText(reviewCall)).not.toContain(ACTION_REVIEW_TOOL_NAME)
+      expect(reviewInputFromCall(reviewCall).assistantResponse).toBe('主 Agent 已完成只读检查。')
       expect(captured.verifierVisible).toBeDefined()
       for (const inherited of ['pwsh', FAKE_IRREVERSIBLE_TOOL]) {
         expect(captured.verifierVisible).toContain(inherited)
@@ -1059,7 +1060,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(actionInput.scope?.stage).toBe('pre-action')
       expect(actionInput.irreversible?.required).toBe(true)
       expect(actionInput.irreversible?.executed).toBe(false)
-      expect(actionInput.deliverable).toBeUndefined()
+      expect(actionInput.assistantResponse).toBe('')
+      expect(Object.hasOwn(actionInput, 'deliverable')).toBe(false)
       expect(actionInput.requirements?.map((requirement) => requirement.text)).toEqual([task])
       expect(actionInput.objectiveEvidence.some((entry) => entry.tool === FAKE_IRREVERSIBLE_TOOL)).toBe(false)
       expect(requestModelText(firstReview)).not.toContain(ACTION_REVIEW_MARKER)
@@ -1102,8 +1104,10 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(passiveVerifierId).not.toBe(actionVerifierId)
       const passiveInput = reviewInputFromCall(passiveReview)
       expect(passiveInput.pendingAction).toBeUndefined()
-      // This is an execution task, so the main answer is not the deliverable.
-      expect(passiveInput.deliverable).toBeUndefined()
+      // The task is an execution task, but the actual main answer is still
+      // evidence for answer requirements and never proves the action happened.
+      expect(passiveInput.assistantResponse).toBe(PUBLISH_FINAL_ANSWER)
+      expect(Object.hasOwn(passiveInput, 'deliverable')).toBe(false)
       expect(passiveInput.requirements?.map((requirement) => requirement.text)).toEqual([task])
       expect(
         passiveInput.objectiveEvidence.some((entry) => entry.tool === FAKE_IRREVERSIBLE_TOOL && entry.ok),
@@ -1184,7 +1188,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
     }
   })
 
-  it('reuses a reliable active PASS for the passive stop when the verified workspace and evidence are unchanged', async () => {
+  it('does not reuse an active pre-answer PASS after the final answer changes; the passive recheck sees and passes the new answer', async () => {
     const rootId = 'action-root-pass-reuse'
     const writeCallId = 'call-write-reusable'
     const verifyCallId = 'call-reusable-verify'
@@ -1225,37 +1229,108 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
           throw new Error(`unexpected root request #${index + 1}`)
         }
         if (route === 'review') {
-          if (index === 0) return textStream(JSON.stringify(PASS_RESULT))
-          throw new Error(`unexpected second verifier request #${index + 1} for ${sessionId}`)
+          const input = reviewInputFromCall(options)
+          if (index === 0) {
+            if (input.assistantResponse !== '') {
+              return textStream(
+                JSON.stringify({
+                  verdict: 'INCOMPLETE',
+                  summary: '主动验收前已出现不在本次核对范围内的最终回答。',
+                  evidence: ['assistantResponse 不是空字符串。'],
+                  issues: [
+                    {
+                      type: 'incorrect',
+                      requirement: reuseTask,
+                      finding: '主动验收输入包含了尚未发生的最终回答。',
+                      suggestion: '在最终回答之前发起主动验收。',
+                    },
+                  ],
+                  clarifications: [],
+                }),
+              )
+            }
+            return textStream(JSON.stringify(PASS_RESULT))
+          }
+          if (index === 1) {
+            if (input.assistantResponse.trim() !== '已修改 src/cart.ts。') {
+              return textStream(
+                JSON.stringify({
+                  verdict: 'INCOMPLETE',
+                  summary: '复验没有收到完整的最终回答。',
+                  evidence: ['assistantResponse 与主 Agent 最新回答不一致。'],
+                  issues: [
+                    {
+                      type: 'incorrect',
+                      requirement: '汇报修改结果。',
+                      finding: '复验输入没有携带新的最终回答。',
+                      suggestion: '保留最终回答并再次复验。',
+                    },
+                  ],
+                  clarifications: [],
+                }),
+              )
+            }
+            return textStream(JSON.stringify(PASS_RESULT))
+          }
+          throw new Error(`unexpected verifier request #${index + 1} for ${sessionId}`)
         }
         throw new Error(`unexpected ${route} request #${index + 1} for ${sessionId}`)
       })
       const { root, adapter, connection } = runtime
 
       sendUser(root, reuseTask)
-      await waitFor(adapter, () => turnEnds(root).length >= 1, 'the reusable workspace turn to end')
+      await waitFor(
+        adapter,
+        () => turnEnds(root).length >= 1,
+        'the active-then-passive workspace turn to end',
+      )
       expect(adapter.rootCalls).toHaveLength(3)
-      expect(adapter.reviewCalls).toHaveLength(1)
-      expect(runtime.order.filter((entry) => entry.startsWith('subagent:start:'))).toHaveLength(1)
+      expect(adapter.reviewCalls).toHaveLength(2)
+      expect(runtime.order.filter((entry) => entry.startsWith('subagent:start:'))).toHaveLength(2)
       const activeInput = reviewInputFromCall(adapter.reviewCalls[0]!)
       expect(activeInput.scope?.stage).toBe('completion')
       expect(activeInput.pendingAction).toBeUndefined()
       expect(activeInput.requirements?.map((requirement) => requirement.text)).toEqual([reuseTask])
+      expect(activeInput.assistantResponse).toBe('')
+      expect(Object.hasOwn(activeInput, 'deliverable')).toBe(false)
+      const passiveInput = reviewInputFromCall(adapter.reviewCalls[1]!)
+      expect(passiveInput.scope?.stage).toBe('completion')
+      expect(passiveInput.pendingAction).toBeUndefined()
+      expect(passiveInput.assistantResponse).toBe('已修改 src/cart.ts。')
+      expect(Object.hasOwn(passiveInput, 'deliverable')).toBe(false)
+      expect(String(adapter.reviewCalls[1]!.sessionId)).not.toBe(String(adapter.reviewCalls[0]!.sessionId))
       expect(pluginSteerMessages(root)).toEqual([])
       expect(steerPresentInRequests(adapter.rootCalls)).toBe(false)
       expect(turnEnds(root)).toEqual([{ turn: 1, reason: 'completed' }])
       expect(statusLogLines(runtime)).toEqual([
         `FortisLoop turn=1 state=reviewing trigger=action callId=${verifyCallId} session=${rootId}`,
         `FortisLoop turn=1 state=passed trigger=action callId=${verifyCallId} session=${rootId}`,
+        `FortisLoop turn=1 state=reviewing session=${rootId}`,
+        `FortisLoop turn=1 state=passed session=${rootId}`,
       ])
       const status = await fetchStatus(connection, rootId, 1)
       expect(status.status).toMatchObject({
         state: 'passed',
         turn: 1,
-        trigger: 'action',
-        callId: verifyCallId,
       })
-      expect(status.history.map((entry) => entry.state)).toEqual(['reviewing', 'passed'])
+      expect(status.status?.trigger).toBeUndefined()
+      expect(status.status?.callId).toBeUndefined()
+      expect(status.history.map((entry) => entry.state)).toEqual([
+        'reviewing',
+        'passed',
+        'reviewing',
+        'passed',
+      ])
+      for (const entry of status.history.slice(0, 2)) {
+        expect(entry).toMatchObject({
+          trigger: 'action',
+          callId: verifyCallId,
+        })
+      }
+      for (const entry of status.history.slice(2)) {
+        expect(entry.trigger).toBeUndefined()
+        expect(entry.callId).toBeUndefined()
+      }
     } finally {
       if (runtime !== undefined) await disposeRuntime(runtime)
     }
@@ -1312,7 +1387,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(actionCall?.name).toBe(ACTION_REVIEW_TOOL_NAME)
       const actionInput = reviewInputFromCall(adapter.reviewCalls[0]!)
       expect(actionInput.pendingAction).toBeUndefined()
-      expect(actionInput.deliverable).toBeUndefined()
+      expect(actionInput.assistantResponse).toBe('')
+      expect(Object.hasOwn(actionInput, 'deliverable')).toBe(false)
       expect(actionInput.requirements?.map((requirement) => requirement.text)).toEqual([INCOMPLETE_TASK])
 
       const result = toolResultView(root, actionCallId)
@@ -1367,7 +1443,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(String(passiveReview.sessionId)).not.toBe(String(adapter.reviewCalls[0]!.sessionId))
       const passiveInput = reviewInputFromCall(passiveReview)
       expect(passiveInput.pendingAction).toBeUndefined()
-      expect(passiveInput.deliverable).toBeUndefined()
+      expect(passiveInput.assistantResponse).toBe(INCOMPLETE_FINAL_ANSWER)
+      expect(Object.hasOwn(passiveInput, 'deliverable')).toBe(false)
       expect(passiveInput.requirements?.map((requirement) => requirement.text)).toEqual([INCOMPLETE_TASK])
 
       expect(pluginSteerMessages(root)).toEqual([])
@@ -1499,7 +1576,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(actionCall?.name).toBe(ACTION_REVIEW_TOOL_NAME)
       const actionInput = reviewInputFromCall(adapter.reviewCalls[0]!)
       expect(actionInput.pendingAction).toBeUndefined()
-      expect(actionInput.deliverable).toBeUndefined()
+      expect(actionInput.assistantResponse).toBe('')
+      expect(Object.hasOwn(actionInput, 'deliverable')).toBe(false)
       expect(actionInput.requirements?.map((requirement) => requirement.text)).toEqual([ERROR_TASK])
 
       const result = toolResultView(root, actionCallId)
@@ -1559,7 +1637,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(String(passiveReview.sessionId)).not.toBe(String(adapter.reviewCalls[0]!.sessionId))
       const passiveInput = reviewInputFromCall(passiveReview)
       expect(passiveInput.pendingAction).toBeUndefined()
-      expect(passiveInput.deliverable).toBeUndefined()
+      expect(passiveInput.assistantResponse).toBe(ERROR_FINAL_ANSWER)
+      expect(Object.hasOwn(passiveInput, 'deliverable')).toBe(false)
       expect(passiveInput.requirements?.map((requirement) => requirement.text)).toEqual([ERROR_TASK])
 
       expect(pluginSteerMessages(root)).toEqual([])
@@ -1699,7 +1778,14 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(verifierId).not.toBe(childId)
       const passiveInput = reviewInputFromCall(passiveReview)
       expect(passiveInput.pendingAction).toBeUndefined()
-      expect(passiveInput.deliverable).toBeUndefined()
+      const firstDeferredReply = '后台子任务仍在运行，主动验收未启动；等待它完成后收尾。'
+      const finalDeferredReply = '已收到后台子任务结果并完成最终答复。'
+      expect(passiveInput.assistantResponse).toContain(firstDeferredReply)
+      expect(passiveInput.assistantResponse).toContain(finalDeferredReply)
+      expect(passiveInput.assistantResponse.indexOf(firstDeferredReply)).toBeLessThan(
+        passiveInput.assistantResponse.indexOf(finalDeferredReply),
+      )
+      expect(Object.hasOwn(passiveInput, 'deliverable')).toBe(false)
       expect(passiveInput.requirements?.map((requirement) => requirement.text)).toEqual([DEFER_TASK])
       expect(turnEnds(root)).toEqual([
         { turn: 1, reason: 'completed' },
@@ -1829,6 +1915,8 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
           reasoningEffort: 'off',
         })
       }
+      expect(reviewInputFromCall(adapter.reviewCalls[0]!).assistantResponse).toBe('')
+      expect(reviewInputFromCall(adapter.reviewCalls[1]!).assistantResponse).toBe('完成。')
       expect(statusLogLines(runtime)).toEqual([
         `FortisLoop turn=1 state=reviewing trigger=action callId=${actionCallId} session=${rootId}`,
         `FortisLoop turn=1 state=passed trigger=action callId=${actionCallId} session=${rootId}`,

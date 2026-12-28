@@ -70,7 +70,8 @@ describe('formatVerificationFeedback', () => {
         '   Finding: 并发刷新测试预期 200，实际返回 401。',
         '   Suggested action: 检查旧 Token 失效时序并重跑失败用例。',
         '',
-        '请只处理上述未解决的需求，保留已完成的工作，并验证修复结果。',
+        '请只处理上述未解决的需求，保留已完成的工作并验证修复。',
+        '返工仅限未满足的需求或缺失的证据，不要仅为证明索取文件、报告或权限，也不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作，原始需求明确要求的除外。',
         '</fortisloop-verification>',
       ].join('\n'),
     )
@@ -83,13 +84,37 @@ describe('formatVerificationFeedback', () => {
       '1. Requirement: 确认并发刷新测试通过。\n   Missing evidence: 未见最后一次修改后的测试执行结果。',
     )
     expect(text).toContain('Suggested action: 运行并发刷新测试并检查退出码和输出。')
-    expect(text).toContain('先验证现有实现。只有验证发现实际问题时才修改代码。')
+    expect(text).toContain('先验证现有实现，只有发现实际问题时才修改代码；只补需求真正缺少的证据。')
+    expect(text).toContain(
+      '返工仅限未满足的需求或缺失的证据，不要仅为证明索取文件、报告或权限，也不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作，原始需求明确要求的除外。',
+    )
     expect(text).not.toContain('请只处理上述未解决的需求')
     const english = formatVerificationFeedback(unverified, 1, 2, 'en')
     expect(english).toContain(
-      'Verify the existing implementation first. Modify code only if verification reveals a real problem.',
+      'Verify the existing implementation first and modify code only if verification reveals a real problem; supply only the evidence the requirement actually needs.',
+    )
+    expect(english).toContain(
+      'Rework only the unmet requirement or missing evidence: no proof-only requests for files, reports or permissions, chat rewrites, repeated answers, internal-log access, privilege escalation, or unrelated work unless the original request requires it.',
     )
     expect(english).not.toContain('Address only the unresolved requirements')
+  })
+
+  it('limits INCOMPLETE rework to the unresolved requirements and forbids proof-only or unrelated operations', () => {
+    const chinese = formatVerificationFeedback(incomplete, 1, 2, 'zh') ?? ''
+    expect(chinese).toContain('请只处理上述未解决的需求，保留已完成的工作并验证修复。')
+    expect(chinese).toContain('返工仅限未满足的需求或缺失的证据')
+    expect(chinese).toContain('不要仅为证明索取文件、报告或权限')
+    expect(chinese).toContain('不要重写聊天、重复已有回答、查看内部日志、提权或做无关操作')
+    expect(chinese).toContain('原始需求明确要求的除外。')
+    expect(chinese.match(/返工仅限/g)).toHaveLength(1)
+    const english = formatVerificationFeedback(incomplete, 1, 2, 'en') ?? ''
+    expect(english).toContain(
+      'Address only the unresolved requirements above, preserve work that is already complete, and verify the fix.',
+    )
+    expect(english).toContain(
+      'Rework only the unmet requirement or missing evidence: no proof-only requests for files, reports or permissions, chat rewrites, repeated answers, internal-log access, privilege escalation, or unrelated work unless the original request requires it.',
+    )
+    expect(english.match(/Rework only/g)).toHaveLength(1)
   })
 
   it('renders the clarification template and a second attempt', () => {

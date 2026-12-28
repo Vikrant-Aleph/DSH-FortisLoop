@@ -382,7 +382,7 @@ describe('evidence extraction', () => {
     ).toEqual(['final text'])
   })
 
-  it('emits plural non-text output markers and tolerates malformed stream records', () => {
+  it('emits plural non-text output markers and rejects unrecoverable malformed answer streams', () => {
     const events = new Events()
       .turnStart(1)
       .user(CART_TASK_EN)
@@ -409,12 +409,7 @@ describe('evidence extraction', () => {
           content: [{ type: 'image' }, { type: 'image' }],
           source: { kind: 'model', provider: 'p', model: 'm' },
         },
-        stream: [
-          null,
-          { type: 'text-chunks' },
-          { type: 'chunk', chunk: { type: 'text-delta' } },
-          { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } },
-        ],
+        stream: [null, { type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } }],
       })
       .build()
     const value = snapshot(events)
@@ -424,6 +419,18 @@ describe('evidence extraction', () => {
     const toolRecord = value.evidence.find((record) => record.kind === 'tool')
     expect(toolRecord?.kind === 'tool' ? toolRecord.output : '').toBe('[2 non-text blocks omitted]')
     expect(isTruncatedTurn(events, 1)).toBe(false)
+    const malformed = [
+      ...events,
+      {
+        type: 'assistant/message',
+        seq: 999,
+        data: {
+          message: { role: 'assistant', content: [{ type: 'image' }], source: { kind: 'model' } },
+          stream: [{ type: 'text-chunks' }],
+        },
+      },
+    ]
+    expect(() => snapshot(malformed)).toThrow('fortisloop: main answer content could not be recovered')
   })
 
   it('uses zero-exit final outcomes and recognises still-running/stopped markers', () => {
@@ -760,7 +767,8 @@ describe('evidence safety, redaction and bounds', () => {
     const value = snapshot(b)
     const serialised = JSON.stringify(value)
     expect(serialised).toContain('chars omitted')
-    expect(serialised.length).toBeLessThan(12_000)
+    expect(JSON.stringify(value.evidence).length).toBeLessThan(12_000)
+    expect(value.deliverable).toContain(long)
     const user = value.evidence[0]
     expect(user?.kind === 'user' && user.text.length).toBeLessThanOrEqual(3_000)
     const tool = value.evidence.find(
@@ -786,7 +794,7 @@ describe('evidence safety, redaction and bounds', () => {
     b.assistant(1, 111, 'All done and tested.')
     const value = snapshot(b.build())
     expect(value.evidence.length).toBeLessThanOrEqual(MAX_EVIDENCE_RECORDS)
-    expect(JSON.stringify(value).length).toBeLessThanOrEqual(MAX_EVIDENCE_CHARS + 80)
+    expect(JSON.stringify(value.evidence).length).toBeLessThanOrEqual(MAX_EVIDENCE_CHARS + 80)
     expect(value.evidence.filter((record) => record.kind === 'user')).toHaveLength(1)
     expect(value.evidence.at(-1)?.kind).toBe('assistant')
     expect(
@@ -812,7 +820,7 @@ describe('evidence safety, redaction and bounds', () => {
       return b.build()
     }
     const value = snapshot(make(40))
-    expect(JSON.stringify(value).length).toBeLessThanOrEqual(MAX_EVIDENCE_CHARS)
+    expect(JSON.stringify(value.evidence).length).toBeLessThanOrEqual(MAX_EVIDENCE_CHARS)
     expect(value.evidence[0]?.kind).toBe('user')
     expect(value.evidence.at(-1)?.kind).toBe('assistant')
   })
@@ -874,7 +882,7 @@ describe('subagent continuation turns without a human message', () => {
     expect(value?.gate).toMatchObject({ required: true, satisfied: true })
   })
 
-  it('accepts an agent-message continuation and delivers the current root summary', () => {
+  it('accepts an agent-message continuation and keeps root answers in order', () => {
     const events = [
       ...new Events(1)
         .turnStart(1)
@@ -896,7 +904,9 @@ describe('subagent continuation turns without a human message', () => {
     const value = buildEvidenceSnapshot(events, 2)
     expect(value).not.toBeNull()
     expect(value?.requirements?.map((record) => record.text)).toEqual(['请翻译：good morning。'])
-    expect(value?.deliverable).toBe('已完成翻译。')
+    expect(value?.deliverable).toBe(
+      '<<<FORTISLOOP_RESPONSE 1>>>\n早上好。\n\n<<<FORTISLOOP_RESPONSE 2>>>\n已完成翻译。',
+    )
     expect(JSON.stringify(value)).not.toContain('Agent helper sent a message')
   })
 
@@ -934,7 +944,9 @@ describe('subagent continuation turns without a human message', () => {
     // Old-task evidence from turn 1 must not be aggregated into this snapshot.
     expect(value?.evidence.some((record) => record.seq < 500)).toBe(false)
     expect(JSON.stringify(value)).not.toContain('Updated src/cart.ts')
-    expect(value?.deliverable).toBe('润色已完成。')
+    expect(value?.deliverable).toBe(
+      '<<<FORTISLOOP_RESPONSE 1>>>\n本项目已完成。\n\n<<<FORTISLOOP_RESPONSE 2>>>\n润色已完成。',
+    )
   })
 
   it('includes the latest anchor and all following continuation entries', () => {
@@ -1264,7 +1276,7 @@ describe('pending action review snapshot', () => {
     candidate: 'git push origin refs/tags/v0.3.0',
   }
 
-  it('removes deliverable for an answer task while preserving requirements, objective evidence, artifacts and the test gate', () => {
+  it('keeps real answers for action review while preserving requirements, objective evidence, artifacts and the test gate', () => {
     const answerEvents = new Events(1)
       .turnStart(1)
       .user('请把这段文字翻译成英文。')
@@ -1273,7 +1285,7 @@ describe('pending action review snapshot', () => {
     const passiveAnswer = buildEvidenceSnapshot(answerEvents, 1)
     expect(passiveAnswer?.deliverable).toBe('This is the translated answer.')
     const activeAnswer = buildActionReviewSnapshot(answerEvents, 1, pendingAction)
-    expect(activeAnswer?.deliverable).toBeUndefined()
+    expect(activeAnswer?.deliverable).toBe('This is the translated answer.')
     expect(activeAnswer?.requirements).toEqual([{ text: '请把这段文字翻译成英文。' }])
     expect(activeAnswer?.pendingAction).toEqual(pendingAction)
 
@@ -1289,7 +1301,7 @@ describe('pending action review snapshot', () => {
     expect(active?.gate).toMatchObject({ required: true, satisfied: true })
     expect(active?.artifacts).toEqual(passive?.artifacts)
     expect(active?.artifacts?.[0]?.path).toBe('src/cart.ts')
-    expect(active?.deliverable).toBeUndefined()
+    expect(active?.deliverable).toBe(passive?.deliverable)
     expect(active?.language).toBe(passive?.language)
   })
 

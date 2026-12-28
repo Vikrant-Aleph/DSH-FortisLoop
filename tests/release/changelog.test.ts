@@ -464,6 +464,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   const labels = [
     'Unreleased',
     CURRENT_VERSION,
+    '0.1.1',
     PREVIOUS_VERSION,
     LAST_PRERELEASE_VERSION,
     '0.1.0-beta.5',
@@ -474,6 +475,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   ]
   const releaseVersions = [
     CURRENT_VERSION,
+    '0.1.1',
     PREVIOUS_VERSION,
     LAST_PRERELEASE_VERSION,
     '0.1.0-beta.5',
@@ -484,9 +486,9 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   ]
   const historicalVersions = releaseVersions.filter((version) => version !== CURRENT_VERSION)
   // SHA-256 of the frozen release-notes fixtures. Every published historical
-  // snapshot must stay byte-for-byte intact; 0.1.1 is the candidate snapshot
-  // generated from the current CHANGELOG pair, and 0.1.0 is now frozen history.
+  // snapshot must stay byte-for-byte intact, including the 0.1.1 release.
   const fixtureHashes: Record<string, string> = {
+    '0.1.2': '47bd565b229174417dab7a63dbbac245a72d5fa028a81af7f3eabe726842e45f',
     '0.1.1': '35d18bce4b0a921f912a47b6f6518eb64c52e45a4abf634957481aea5018d057',
     '0.1.0': 'd28a03035d40c7e5734bfdab4d6401c1adac5ba0760ccba7de29bba3965fed81',
     '0.1.0-beta.1': '6a549a6d104fd5c519344bbaeb90ef7fb3d6504a50f918696c011ae5801773b0',
@@ -516,6 +518,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(zhEntries.map((entry) => entry.label)).toEqual(labels)
     const dates: Record<string, string> = {
       [CURRENT_VERSION]: CURRENT_RELEASE_DATE,
+      '0.1.1': '2026-12-28',
       [PREVIOUS_VERSION]: PREVIOUS_RELEASE_DATE,
       [LAST_PRERELEASE_VERSION]: LAST_PRERELEASE_RELEASE_DATE,
       '0.1.0-beta.5': '2026-12-27',
@@ -535,19 +538,23 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(en).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
     expect(zh).toContain(`## [${PREVIOUS_VERSION}] - ${PREVIOUS_RELEASE_DATE}\n`)
 
-    // 0.1.1 has moved its delivered changes out of Unreleased, so the
-    // placeholder is empty and the new release holds the settings and icon.
-    const enUnreleased = findEntry(enEntries, 'Unreleased')
-    const zhUnreleased = findEntry(zhEntries, 'Unreleased')
-    expect(enUnreleased.body).toBe('')
-    expect(zhUnreleased.body).toBe('')
+    expect(findEntry(enEntries, 'Unreleased').body).toBe('')
+    expect(findEntry(zhEntries, 'Unreleased').body).toBe('')
+    const candidateEn = findEntry(enEntries, CURRENT_VERSION).body
+    const candidateZh = findEntry(zhEntries, CURRENT_VERSION).body
+    expect(candidateEn).toContain('assistant responses and revisions in order')
+    expect(candidateEn).toContain('Unrecoverable host-event reads')
+    expect(candidateZh).toContain('助手回答与修订')
+    expect(candidateZh).toContain('宿主事件读取')
+    expect(bulletCount(candidateEn)).toBe(2)
+    expect(bulletCount(candidateZh)).toBe(2)
 
     for (const version of releaseVersions) {
       expect(findEntry(enEntries, version).version).toBe(version)
       expect(findEntry(zhEntries, version).version).toBe(version)
     }
-    const enLatest = findEntry(enEntries, CURRENT_VERSION)
-    const zhLatest = findEntry(zhEntries, CURRENT_VERSION)
+    const enLatest = findEntry(enEntries, '0.1.1')
+    const zhLatest = findEntry(zhEntries, '0.1.1')
     const enPrevious = findEntry(enEntries, PREVIOUS_VERSION)
     const zhPrevious = findEntry(zhEntries, PREVIOUS_VERSION)
     const enLastPrerelease = findEntry(enEntries, LAST_PRERELEASE_VERSION)
@@ -845,28 +852,9 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('[Unreleased]')
     expect(result.notes).not.toContain('No unreleased changes')
     expect(result.notes).not.toContain('暂无未发布变更')
-    expect(result.notes).toContain('### Added')
-    expect(result.notes).toContain('### Changed')
-    expect(result.notes).toContain('### 新增')
-    expect(result.notes).toContain('### 变更')
-    expect(result.notes).toContain('**FortisLoop** page in DSH Settings')
-    expect(result.notes).toContain('DSH 设置新增 **FortisLoop** 页')
-    expect(result.notes).toContain('Acceptance model and reasoning-effort overrides')
-    expect(result.notes).toContain(
-      'Replaced the plugin icon and README header icon with a transparent 1254×1254 WebP illustration',
-    )
-    expect(result.notes).toContain('插件图标与 README 顶部图标更换为带透明背景的 1254×1254 WebP 插画')
-    expect(result.notes).not.toContain('only parameterless `verify_task` tool')
-    expect(result.notes).not.toContain('唯一的无参 `verify_task` 工具')
-    expect(result.notes).not.toContain('In multi-Agent collaboration')
-    expect(result.notes).not.toContain('多 Agent 协作时')
-    expect(result.notes).not.toContain('Corrected the version attribution')
-    expect(result.notes).not.toContain('修正 `0.1.0-beta.4` 发布说明的版本归因')
-    expect(result.notes).not.toContain('### Fixed')
-    expect(result.notes).not.toContain('### 修复')
-    expect(result.notes).not.toContain('Mermaid CLI')
-    expect(result.notes).not.toContain('# Changelog')
-    expect(result.notes).not.toContain('# 更新日志')
+    expect(result.notes).toContain('assistant responses and revisions in order')
+    expect(result.notes).toContain('助手回答与修订')
+    expect(result.notes).not.toContain('DSH Settings')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
     expect(previous.notes).toContain('### Added')
@@ -982,13 +970,11 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
-    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(3)
-    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(3)
-    expect(result.english.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
-    expect(result.chinese.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
-    expect(result.english).toContain('### Added')
+    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
+    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
+    expect(result.english.split('\n').filter((line) => line.startsWith('### ')).length).toBe(1)
+    expect(result.chinese.split('\n').filter((line) => line.startsWith('### ')).length).toBe(1)
     expect(result.english).toContain('### Changed')
-    expect(result.chinese).toContain('### 新增')
     expect(result.chinese).toContain('### 变更')
   })
 })

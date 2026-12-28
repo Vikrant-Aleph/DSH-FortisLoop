@@ -8,7 +8,7 @@ import { CHANGELOG_EN_FILE, CHANGELOG_ZH_FILE, sha256Hex } from '../../scripts/r
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const CHANGELOG_EN = path.join(REPO_ROOT, CHANGELOG_EN_FILE)
 export const CHANGELOG_ZH = path.join(REPO_ROOT, CHANGELOG_ZH_FILE)
-export const CURRENT_VERSION = '0.1.1'
+export const CURRENT_VERSION = '0.1.2'
 export const CURRENT_TAG = `v${CURRENT_VERSION}`
 export const CURRENT_RELEASE_DATE = '2026-12-28'
 export const NOTES_SNAPSHOT = path.join(REPO_ROOT, `tests/release/fixtures/${CURRENT_TAG}-release-notes.md`)

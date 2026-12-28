@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
+### Changed
+
+- Verification material retains the current task's assistant responses and revisions in order, without filtering by task category. Public text mixed with ordinary tool calls is also retained with a marker and may include progress; the verifier assesses it semantically. Responses do not replace objective evidence of external actions, tests, or files. The verifier is instructed to use the least sufficient evidence for each deliverable and may use no tools when it is sufficient.
+- Within the existing budgets, key successful external-action records are prioritized. Unrecoverable host-event reads or required internal computations end verification as an internal error rather than blaming the main Agent for lost evidence.
+
 ## [0.1.1] - 2026-12-28
 
 ### Added

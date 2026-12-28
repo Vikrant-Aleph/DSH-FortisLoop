@@ -7,6 +7,7 @@
  * error flags and shell exit codes when a tool result arrives.
  */
 
+import { extractMainAnswers } from './answer.js'
 import { redactSecrets } from './redact.js'
 import { cleanText, oneLine, safeExcerpt, truncateMiddle } from './text.js'
 import type {
@@ -566,13 +567,12 @@ const EXECUTION_TASK_PATTERN =
 const MAX_REQUIREMENTS = 24
 const MAX_REQUIREMENT_TEXT_CHARS = 4_000
 const MAX_REQUIREMENT_CONTEXT_CHARS = 1_600
-const MAX_DELIVERABLE_CHARS = 12_000
 
 /**
- * Best-effort task-kind classification used only to decide whether the
- * assistant's final text is the deliverable under evaluation. Explicit
- * execution requests win; an answer-producing task does not require tests or
- * code changes just because those are generally useful.
+ * Conservative cache-reliability classification only. The host adapter uses it
+ * to decide whether an execution-free workspace can be represented by a
+ * reliable empty observation; it never gates answer extraction, review
+ * triggering, or requirement/evidence selection.
  */
 export function isAnswerTask(texts: readonly string[]): boolean {
   const joined = texts.join('\n')
@@ -985,7 +985,6 @@ export function buildEvidenceSnapshot(
   const requirementTexts = requirements.map((record) => record.text)
   const requiresTests = detectTestRequirement(requirementTexts.length > 0 ? requirementTexts : userTexts)
   const language = detectLanguage(requirementTexts.length > 0 ? requirementTexts : userTexts)
-  const answerTask = isAnswerTask(requirementTexts.length > 0 ? requirementTexts : userTexts)
 
   // Calls may be recorded by their own `tool/call` event or only as a
   // tool-call block of the assistant message. Both carry name and raw args.
@@ -1174,18 +1173,8 @@ export function buildEvidenceSnapshot(
     return { ...record, id }
   })
   const gate = computeTestGate(evidence, requiresTests)
-  let deliverable: string | undefined
-  if (answerTask) {
-    let rawDeliverable: string | undefined
-    for (const event of taskSlice) {
-      if (event.type !== 'assistant/message') continue
-      const text = readContent(asRecord(dataRecord(event)?.['message'])?.['content']).text
-      if (text.trim().length > 0) rawDeliverable = text
-    }
-    if (rawDeliverable !== undefined) {
-      deliverable = truncateMiddle(redactSecrets(rawDeliverable), MAX_DELIVERABLE_CHARS)
-    }
-  }
+  // All task kinds may deliver real answer text; classification never filters it.
+  const deliverable = extractMainAnswers(taskSlice)
   return {
     turn,
     evidence,
@@ -1219,11 +1208,10 @@ export function normalizePendingAction(pendingAction: PendingAction): PendingAct
 
 /**
  * Build the evidence for a pre-execution action review. It reuses the passive
- * snapshot (real user requirements, continuation history, tool records,
- * artifacts and the deterministic test gate) but deliberately removes the
- * deliverable: an intermediate assistant message is not an approved artifact
- * for an action that has not happened yet. The pending action is attached only
- * as untrusted review input, never merged into requirements or evidence.
+ * snapshot (real user requirements, actual main-Agent answers, continuation
+ * history, tool records, artifacts and the deterministic test gate) and keeps
+ * those real answers intact. The pending action is attached only as untrusted
+ * review input, never merged into requirements, answers or evidence.
  */
 export function buildActionReviewSnapshot(
   events: readonly EventLike[],
@@ -1240,9 +1228,7 @@ export function buildActionReviewSnapshot(
   if (normalized === null) return null
   const snapshot = buildEvidenceSnapshot(events, turn, finalOutcomes, options)
   if (snapshot === null) return null
-  const actionSnapshot: EvidenceSnapshot = { ...snapshot, pendingAction: normalized }
-  delete actionSnapshot.deliverable
-  return actionSnapshot
+  return { ...snapshot, pendingAction: normalized }
 }
 
 /** Build a concise, non-sensitive one-line summary of a tool call for logs or tests. */

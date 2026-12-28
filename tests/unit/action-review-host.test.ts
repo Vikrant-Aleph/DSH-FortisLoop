@@ -157,7 +157,7 @@ function makeAgent(
     header: options.header ?? {},
     events,
     get seq() {
-      return events.length === 0 ? 1 : (events[events.length - 1]?.seq ?? 0) + 1
+      return events.length === 0 ? 0 : (events[events.length - 1]?.seq ?? 0) + 1
     },
     snapshotEvents: () => [...events],
     requestHeader: () => undefined,
@@ -331,7 +331,7 @@ function makeAgents(initial: Record<string, unknown>[]) {
 }
 
 function verifyEvents(callId: string): readonly EventLike[] {
-  return new Events(1)
+  return new Events(0)
     .turnStart(1)
     .user('Fix the reported bug.')
     .assistant(1, 1, 'Checking the current work.', {
@@ -343,7 +343,7 @@ function verifyEvents(callId: string): readonly EventLike[] {
 
 /** Real PTC event shape: no tool/call for the nested verify_task sub-call. */
 function ptcVerifyEvents(runCallId: string, subCallId: string): readonly EventLike[] {
-  return new Events(1)
+  return new Events(0)
     .turnStart(1)
     .user('Fix the reported bug.')
     .assistant(1, 1, 'Running the verification program.', {
@@ -442,7 +442,7 @@ function toolEvents(
   calls: readonly { name: string; args: unknown }[],
   task = 'Fix the file.',
 ): readonly EventLike[] {
-  const b = new Events(1).turnStart(1).user(task)
+  const b = new Events(0).turnStart(1).user(task)
   calls.forEach((call, index) => {
     const id = `call-${index + 1}`
     const serialized = JSON.stringify(call.args)
@@ -808,7 +808,7 @@ describe('verify_task execute contract', () => {
     const target = 'a.txt'
     await writeFile(path.join(root, target), 'before', 'utf8')
     const buildEvents = (): readonly EventLike[] =>
-      new Events(1)
+      new Events(0)
         .turnStart(1)
         .user('Fix the file.')
         .assistant(1, 1, 'Working.', {
@@ -1048,6 +1048,294 @@ describe('verify_task execute contract', () => {
   })
 })
 
+describe('host event recovery and internal context failures', () => {
+  function answerVerifyEvents(): readonly EventLike[] {
+    return new Events(0)
+      .turnStart(1)
+      .user('Translate hello and edit file a.md.')
+      .assistant(1, 1, '你好，这是译文。')
+      .assistant(1, 1, 'Working.', {
+        toolCalls: [{ id: 'review-1', name: VERIFY_TASK_TOOL_NAME, arguments: '{}' }],
+      })
+      .toolCall(1, 1, 'review-1', VERIFY_TASK_TOOL_NAME, '{}')
+      .build()
+  }
+
+  function verifierPayload(spec: Record<string, unknown>): Record<string, unknown> {
+    const prompt = spec['prompt'] as { type?: string; text?: string }[] | undefined
+    const text = prompt?.[0]?.text ?? ''
+    const match = /<fortisloop-verification-input>\n([\s\S]*?)\n<\/fortisloop-verification-input>/.exec(text)
+    if (match?.[1] === undefined) throw new Error('missing verifier input fence')
+    return JSON.parse(match[1]) as Record<string, unknown>
+  }
+
+  it('uses readEvents only after snapshotEvents fails, keeps the same boundary, and sends assistantResponse to the real verifier request', async () => {
+    const sync = setupEnabled(answerVerifyEvents())
+    let syncReads = 0
+    Object.assign(sync.main.session, {
+      readEvents: async () => {
+        syncReads += 1
+        return []
+      },
+    })
+    await expect(sync.tool.execute({}, runContext(sync.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(syncReads).toBe(0)
+    await sync.host.unload()
+
+    const enabled = setupEnabled(answerVerifyEvents())
+    const boundary = enabled.main.session.seq
+    const reads: [number, number][] = []
+    Object.assign(enabled.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: async (fromSeq = 0, toSeqExclusive = enabled.main.session.seq) => {
+        reads.push([fromSeq, toSeqExclusive])
+        return enabled.main.session.events.filter(
+          (event) => event.seq >= fromSeq && event.seq < toSeqExclusive,
+        )
+      },
+    })
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(reads).toEqual([[0, boundary]])
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    const payload = verifierPayload(enabled.subagents.state.activations[0] ?? {})
+    expect(payload['assistantResponse']).toBe('你好，这是译文。')
+    expect(payload).not.toHaveProperty('deliverable')
+    expect(enabled.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([
+      'FortisLoop turn=1 state=reviewing trigger=action callId=review-1 session=main-session',
+      'FortisLoop turn=1 state=passed trigger=action callId=review-1 session=main-session',
+    ])
+    await enabled.host.unload()
+  })
+
+  it('recovers passive stop context through readEvents and carries assistantResponse to the independent verifier', async () => {
+    const enabled = setupEnabled(answerVerifyEvents())
+    const boundary = enabled.main.session.seq
+    const reads: [number, number][] = []
+    Object.assign(enabled.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: async (fromSeq = 0, toSeqExclusive = enabled.main.session.seq) => {
+        reads.push([fromSeq, toSeqExclusive])
+        return enabled.main.session.events.filter(
+          (event) => event.seq >= fromSeq && event.seq < toSeqExclusive,
+        )
+      },
+    })
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(reads).toEqual([[0, boundary]])
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    const payload = verifierPayload(enabled.subagents.state.activations[0] ?? {})
+    expect(payload['assistantResponse']).toBe('你好，这是译文。')
+    expect(payload).not.toHaveProperty('deliverable')
+    expect(enabled.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([
+      'FortisLoop turn=1 state=reviewing session=main-session',
+      'FortisLoop turn=1 state=passed session=main-session',
+    ])
+    expect(enabled.main.state.steers).toEqual([])
+    await enabled.host.unload()
+  })
+
+  it('reports request-failed without starting a verifier or steer when both public event readers fail', async () => {
+    const active = setupEnabled(answerVerifyEvents())
+    Object.assign(active.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+    })
+    await expect(active.tool.execute({}, runContext(active.main.agent, 'review-1'))).rejects.toThrow(
+      /could not read the task evidence/,
+    )
+    expect(active.subagents.state.activations).toEqual([])
+    expect(active.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([])
+    expect(active.main.state.steers).toEqual([])
+    await active.host.unload()
+
+    const passive = setupEnabled(answerVerifyEvents())
+    Object.assign(passive.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: async () => {
+        throw new Error('asynchronous history is unavailable')
+      },
+    })
+    await passive.host.emit('agent/turn-stopping', {
+      agent: passive.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(passive.subagents.state.activations).toEqual([])
+    expect(passive.main.state.steers).toEqual([])
+    const statusLines = passive.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))
+    expect(statusLines).toContain('FortisLoop turn=1 state=error code=request-failed session=main-session')
+    expect(statusLines.join('\n')).not.toContain('state=passed')
+    expect(passive.host.logs.filter((entry) => entry.level === 'warn')).toHaveLength(1)
+    await passive.host.unload()
+  })
+
+  it('recovers a truncated or gapped synchronous snapshot through readEvents instead of trusting it', async () => {
+    for (const mode of ['tail', 'gap', 'empty'] as const) {
+      const enabled = setupEnabled(answerVerifyEvents())
+      const full = enabled.main.session.events
+      let reads = 0
+      Object.assign(enabled.main.session, {
+        snapshotEvents: () => {
+          if (mode === 'tail') return full.slice(0, 2)
+          if (mode === 'gap') return full.filter((event) => event.seq !== 2)
+          return []
+        },
+        readEvents: async (fromSeq = 0, toSeqExclusive = enabled.main.session.seq) => {
+          reads += 1
+          return full.filter((event) => event.seq >= fromSeq && event.seq < toSeqExclusive)
+        },
+      })
+      await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(
+        PASS,
+      )
+      expect(reads).toBe(1)
+      expect(enabled.subagents.state.activations).toHaveLength(1)
+      expect(verifierPayload(enabled.subagents.state.activations[0] ?? {})['assistantResponse']).toBe(
+        '你好，这是译文。',
+      )
+      await enabled.host.unload()
+    }
+  })
+
+  it('treats an unrecoverable or still-incomplete recovered snapshot as an internal context failure', async () => {
+    for (const readEvents of [undefined, async () => [] as readonly EventLike[]]) {
+      const active = setupEnabled(answerVerifyEvents())
+      const full = active.main.session.events
+      Object.assign(active.main.session, {
+        snapshotEvents: () => full.slice(0, 2),
+        ...(readEvents === undefined ? {} : { readEvents }),
+      })
+      await expect(active.tool.execute({}, runContext(active.main.agent, 'review-1'))).rejects.toThrow(
+        /could not read the task evidence/,
+      )
+      expect(active.subagents.state.activations).toEqual([])
+      expect(active.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([])
+      await active.host.unload()
+
+      const passive = setupEnabled(answerVerifyEvents())
+      const passiveFull = passive.main.session.events
+      Object.assign(passive.main.session, {
+        snapshotEvents: () => passiveFull.slice(0, 2),
+        ...(readEvents === undefined ? {} : { readEvents }),
+      })
+      await passive.host.emit('agent/turn-stopping', {
+        agent: passive.main.agent,
+        turn: 1,
+        signal: new AbortController().signal,
+      })
+      expect(passive.subagents.state.activations).toEqual([])
+      expect(passive.main.state.steers).toEqual([])
+      expect(passive.host.infoLines()).toContain(
+        'FortisLoop turn=1 state=error code=request-failed session=main-session',
+      )
+      await passive.host.unload()
+    }
+  })
+
+  it('rejects a recovered snapshot when the Session boundary moves while the freshness read is in flight', async () => {
+    const enabled = setupEnabled(answerVerifyEvents())
+    const { host, subagents, main, tool } = enabled
+    subagents.state.queue.push({ manual: true })
+    let reads = 0
+    let releaseFreshnessRead: (() => void) | undefined
+    Object.assign(main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: async (fromSeq = 0, toSeqExclusive = main.session.seq) => {
+        reads += 1
+        const captured = main.session.events.filter(
+          (event) => event.seq >= fromSeq && event.seq < toSeqExclusive,
+        )
+        if (reads === 1) return captured
+        await new Promise<void>((resolve) => {
+          releaseFreshnessRead = resolve
+        })
+        return captured
+      },
+    })
+    const execution = tool.execute({}, runContext(main.agent, 'review-1'))
+    await waitUntil(
+      () =>
+        subagents.state.activations.length === 1 &&
+        host.infoLines().some((line) => line.includes('state=reviewing')),
+    )
+    const firstControl: EventLike = {
+      type: 'tool/call',
+      seq: main.session.seq,
+      data: { turn: 1, step: 1, callId: 'review-2', name: VERIFY_TASK_TOOL_NAME, arguments: '{}' },
+    }
+    main.session.events.push(firstControl)
+    await host.emit('session/event', main.session, firstControl)
+    subagents.state.release?.(PASS)
+    await waitUntil(() => releaseFreshnessRead !== undefined)
+    const secondControl: EventLike = {
+      type: 'tool/call',
+      seq: main.session.seq,
+      data: { turn: 1, step: 1, callId: 'review-3', name: VERIFY_TASK_TOOL_NAME, arguments: '{}' },
+    }
+    main.session.events.push(secondControl)
+    await host.emit('session/event', main.session, secondControl)
+    releaseFreshnessRead?.()
+    await expect(execution).rejects.toThrow(/cancelled or invalidated/)
+    expect(host.infoLines().join('\n')).not.toContain('state=passed')
+    expect(main.state.steers).toEqual([])
+    await host.unload()
+  })
+
+  it('treats an aborted readEvents recovery as cancelled without status, verifier or budget', async () => {
+    const active = setupEnabled(answerVerifyEvents())
+    Object.assign(active.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: () => new Promise<readonly EventLike[]>(() => undefined),
+    })
+    const activeAbort = new AbortController()
+    const activeExecution = active.tool.execute(
+      {},
+      { ...runContext(active.main.agent, 'review-1'), signal: activeAbort.signal },
+    )
+    activeAbort.abort()
+    await expect(activeExecution).rejects.toThrow(/cancelled before the review started/)
+    expect(active.subagents.state.activations).toEqual([])
+    expect(active.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([])
+    await active.host.unload()
+
+    const passive = setupEnabled(answerVerifyEvents())
+    Object.assign(passive.main.session, {
+      snapshotEvents: () => {
+        throw new Error('synchronous history is unavailable')
+      },
+      readEvents: () => new Promise<readonly EventLike[]>(() => undefined),
+    })
+    const passiveAbort = new AbortController()
+    const emitted = passive.host.emit('agent/turn-stopping', {
+      agent: passive.main.agent,
+      turn: 1,
+      signal: passiveAbort.signal,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    passiveAbort.abort()
+    await emitted
+    expect(passive.subagents.state.activations).toEqual([])
+    expect(passive.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))).toEqual([])
+    expect(passive.main.state.steers).toEqual([])
+    await passive.host.unload()
+  })
+})
+
 describe('acceptance verifier settings', () => {
   const rootSelection = { provider: 'parent-provider', model: 'parent-model', reasoningEffort: 'high' }
 
@@ -1080,7 +1368,7 @@ describe('acceptance verifier settings', () => {
   }
 
   function verifyEventsWithFile(): readonly EventLike[] {
-    return new Events(1)
+    return new Events(0)
       .turnStart(1)
       .user('Fix the file.')
       .assistant(1, 1, 'Working.', {
@@ -1216,7 +1504,32 @@ describe('acceptance verifier settings', () => {
 
     await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
     expect(enabled.subagents.state.activations).toHaveLength(1)
-    appendVerificationControl(enabled.main, 'First control window.')
+    const appendVerificationResult = (callId: string): void => {
+      const lastSeq = enabled.main.session.events[enabled.main.session.events.length - 1]?.seq ?? 0
+      enabled.main.session.events.push(
+        {
+          type: 'tool/call',
+          seq: lastSeq + 1,
+          data: { turn: 1, step: 1, callId, name: VERIFY_TASK_TOOL_NAME, arguments: '{}' },
+        },
+        {
+          type: 'tool/result',
+          seq: lastSeq + 2,
+          data: {
+            turn: 1,
+            step: 2,
+            message: {
+              toolCallId: callId,
+              content: [{ type: 'text', text: JSON.stringify(PASS) }],
+              isError: false,
+            },
+          },
+        },
+      )
+    }
+    // Advancing the boundary with verification-control events leaves the
+    // answer text and objective evidence unchanged, so the cached PASS is reused.
+    appendVerificationResult('review-1')
     await enabled.host.emit('agent/turn-stopping', {
       agent: enabled.main.agent,
       turn: 1,
@@ -1226,7 +1539,7 @@ describe('acceptance verifier settings', () => {
     expect(enabled.subagents.state.activations).toHaveLength(1)
 
     live.state.model = { provider: 'target-provider', model: 'target-model' }
-    appendVerificationControl(enabled.main, 'Second control window.')
+    appendVerificationResult('review-2')
     await enabled.host.emit('agent/turn-stopping', {
       agent: enabled.main.agent,
       turn: 1,
