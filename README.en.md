@@ -1,18 +1,18 @@
 <p align="left">
-  <img src="assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop icon: a two-tone blue-green ring mark">
+  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop icon: a two-tone blue-green ring mark">
 </p>
 
 # DSH-FortisLoop
 
 **An independent completion check for DeepSeek Harness.**
 
-English | [Chinese](README.md)
+English | [Chinese](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](LICENSE)
-[![DSH ^0.3.0-alpha.1 || >=0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782)](docs/usage.en.md#compatibility)
-[![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.en.md#compatibility)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/LICENSE)
+[![DSH ^0.3.0-alpha.1 || >=0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility)
+[![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility)
 
-[Install](#installation) · [See an example](#what-the-check-looks-like) · [Proactive verification](#irreversible-actions) · [Troubleshooting](docs/usage.en.md#troubleshooting) · [Cost and privacy](#cost-and-privacy) · [Turn it off](#disable) · [Contribute](CONTRIBUTING.en.md)
+[Install](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#installation) · [See an example](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#what-the-check-looks-like) · [Proactive verification](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#irreversible-actions) · [Troubleshooting](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#troubleshooting) · [Cost and privacy](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#cost-and-privacy) · [Turn it off](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#disable) · [Contribute](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.en.md)
 
 ## Overview
 
@@ -28,17 +28,40 @@ When enabled, the main Agent's instructions require it to call `verify_task` dir
 
 When several Agents collaborate, FortisLoop runs its overall review only after the root Agent has processed the settlement results of related subagents and is ready to finish the current user-task turn again. While deferred, it makes no verifier model call and consumes no budget. `verify_task` passes through the same gate before it starts.
 
-> Once enabled, every review makes an additional call to the current session's model and may send tool output and file contents. Read [Cost and privacy](#cost-and-privacy) before working with sensitive projects.
+> Once enabled, every review makes an additional call to the current session's model and may send tool output and file contents. Read [Cost and privacy](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#cost-and-privacy) before working with sensitive projects.
 
 ## Installation
 
-Download the 0.1.0 release from the [GitHub v0.1.0 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0). DSH-FortisLoop is distributed only through GitHub Releases and is not published to npm. Version 0.1.0 requires DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility, activation, and current-candidate records.
+Version 0.1.0 is published to npm (the current stable version is 0.1.0; see [dsh-fortisloop on npm](https://www.npmjs.com/package/dsh-fortisloop)). The recommended way is to open **Plugins → Add plugin** in DSH and enter the package name `dsh-fortisloop` (or `dsh-fortisloop@0.1.0` to pin the version). The Add plugin input also accepts a Git address, a tarball, or a local absolute path. You can also download the release assets from the [GitHub v0.1.0 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) or build from source. Version 0.1.0 requires DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility, activation, and current-candidate records.
 
-The previous [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and the earlier `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from 0.1.0, and they are only for reproducing old behavior; see [prerelease comparison](docs/usage.en.md#compatibility) for a version-by-version account.
+The previous [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and the earlier `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from 0.1.0, and they are only for reproducing old behavior; see [prerelease comparison](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for a version-by-version account.
 
-### Install the 0.1.0 release
+### Install the 0.1.0 release (recommended: Add plugin in DSH)
 
-From the [v0.1.0 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0), download both files into the same directory:
+Install the plugin into the profile currently selected in DSH from the Desktop app or Web UI:
+
+1. Open the **Plugins** page.
+2. Click **Add plugin**.
+3. Enter the package name `dsh-fortisloop` in the input; to pin the version, enter `dsh-fortisloop@0.1.0`. If you use an npm mirror, select the corresponding installation source in the dialog first.
+4. Click **Install** (or press Enter).
+5. After installation, choose **Enable now** or **Done** as offered.
+6. Restart DSH if the UI asks you to.
+
+This step needs network access to the npm registry (or the mirror you selected).
+
+### Alternative: install the npm package from the command line
+
+Install the npm package into the selected profile; replace `web` with the non-desktop profile you actually use:
+
+```powershell
+dsh plugin --profile web add dsh-fortisloop
+```
+
+If `dsh` is not available, use `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
+
+### Alternative: download the tarball from GitHub (offline or fixed asset)
+
+To install offline or to pin the release assets from the [v0.1.0 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0), download both files into the same directory:
 
 - `dsh-fortisloop-0.1.0.tgz`
 - `dsh-fortisloop-0.1.0.tgz.sha256`
@@ -73,11 +96,11 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the example command from the directory containing the package. Keep this directory and its build output, and rebuild after changing the source.
+`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: download the tarball from GitHub" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
 
 ### Check that it runs
 
-After installing from the command line, start or restart the target profile; for a UI install, follow the prompts. In an ordinary main conversation, send "Please translate Good morning into French. Reply with the translation only." Look for `FortisLoop` in the reply, or search the DSH process logs for `state=reviewing`. A review record means the plugin is running; you do not need to manufacture a failure. If there is no record, see [installation checks](docs/usage.en.md#verify-installation).
+After installing from the command line, start or restart the target profile; for a UI install, follow the prompts. In an ordinary main conversation, send "Please translate Good morning into French. Reply with the translation only." Look for `FortisLoop` in the reply, or search the DSH process logs for `state=reviewing`. A review record means the plugin is running; you do not need to manufacture a failure. If there is no record, see [installation checks](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#verify-installation).
 
 ## How the loop changes
 
@@ -156,7 +179,7 @@ Suppose the main Agent changes the code and then replies "Fixed." The first revi
 | Unverified · evidence is insufficient | The result cannot be confirmed yet. If review and feedback budget remain, the main Agent is asked to verify the current implementation first. |
 | Needs clarification · waiting for your answer | The main Agent receives a request for clarification. After you answer, a new turn resets the review count. |
 | Blocked · needs your input or permission | Check the missing condition and decide whether to continue. The plugin stops automatic repair. |
-| Independent verification did not complete | Requesting, parsing, or delivering feedback failed. The original flow continues and this is **not a pass**. See [error codes](docs/usage.en.md#error-codes). |
+| Independent verification did not complete | Requesting, parsing, or delivering feedback failed. The original flow continues and this is **not a pass**. See [error codes](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#error-codes). |
 
 A status row expands like DSH's inline activity summaries: during and after a review, click the verifier subagent activity row under it (for example "Thinking", "Run command", or "Read") to see redacted, length-bounded reasoning excerpts or tool input/output summaries. The main Agent's repair steps remain in DSH's native progress summary.
 
@@ -254,12 +277,12 @@ flowchart TD
 - The overall review can start only when the root Agent is ready to finish the current user-task turn. A subagent or nested subagent finishing on its own does not trigger it.
 - While related subagents or descendants are still working (running, starting, settling, or external runs), the review is deferred; it is also deferred while the root inbox still holds unprocessed `subagent-settled` or `agent-message` results. Deferral makes no verifier model call and consumes no review or feedback budget.
 - After DSH sends a settlement notice, the root Agent receives and handles the subagent results and folds them into its final reply. A single overall review runs when the root Agent is ready to finish that turn again. When several subagents finish together or one after another, only the stable finish boundary triggers **one** overall verification; it does not trigger once per subagent and verification is not duplicated.
-- Idle resident subagents that are only waiting for further input do not count as working; completed, failed, or canceled subagents do not block verification. A local subagent waiting for a user answer may still be reported as `running` by DSH, which delays the overall review but does not lock the UI or create a deadlock; see [architecture](docs/architecture.en.md#multi-agent-gate) for other limits.
+- Idle resident subagents that are only waiting for further input do not count as working; completed, failed, or canceled subagents do not block verification. A local subagent waiting for a user answer may still be reported as `running` by DSH, which delays the overall review but does not lock the UI or create a deadlock; see [architecture](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#multi-agent-gate) for other limits.
 - If related subagents produce new results during verification and change its basis, the plugin discards the stale result (used attempts are not refunded). It verifies again only after the root Agent handles the new results and is ready to finish again.
 - The overall review relies on the root Agent's final reply, root session, and workspace, and does not aggregate the subagents' own tool or test records. Verification does not merge subagent evidence, and settlement notices are not treated as new user requirements.
 - `verify_task` also passes through the same gate before starting. While related subagents or descendants are working, or the root inbox still has unprocessed settlement notices, the tool returns `isError` without approval, publishes no status, and consumes no budget. After a proactive review starts, it is subject to the same `isCurrent()` recheck and invalidation rules; used attempts are not refunded.
 
-The gate decides when the automatic stop-time review runs and whether `verify_task` may start. It does not change the shared per-turn limit of 8 reviews and 7 automatic feedback messages, the `enabled` setting, permissions, or stage rules. The gate is empirically verified only on DSH `0.3.0-rc.5`; see [architecture](docs/architecture.en.md#multi-agent-gate) and the [usage guide](docs/usage.en.md#proactive-vs-passive) for fallbacks when DSH APIs are unavailable.
+The gate decides when the automatic stop-time review runs and whether `verify_task` may start. It does not change the shared per-turn limit of 8 reviews and 7 automatic feedback messages, the `enabled` setting, permissions, or stage rules. The gate is empirically verified only on DSH `0.3.0-rc.5`; see [architecture](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#multi-agent-gate) and the [usage guide](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#proactive-vs-passive) for fallbacks when DSH APIs are unavailable.
 
 ## Configuration
 
@@ -277,13 +300,13 @@ To disable the whole plugin bundle, turn it off on the **Plugins** page. To keep
     enabled: false
 ```
 
-After reloading the configuration or restarting the profile, the plugin skips building evidence snapshots, sending verification requests, and sending feedback. It does not register `verify_task`, starts no verifier, makes no gate query, and has no proactive verification state; if the host has a Web connection service, the status route remains registered and reachable but returns only `{ status: null, history: [] }`. Set it back to `true` to restore verification and tool registration. See the [configuration example](docs/usage.en.md#configuration) or [uninstall steps](docs/usage.en.md#uninstall).
+After reloading the configuration or restarting the profile, the plugin skips building evidence snapshots, sending verification requests, and sending feedback. It does not register `verify_task`, starts no verifier, makes no gate query, and has no proactive verification state; if the host has a Web connection service, the status route remains registered and reachable but returns only `{ status: null, history: [] }`. Set it back to `true` to restore verification and tool registration. See the [configuration example](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#configuration) or [uninstall steps](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#uninstall).
 
 ## Cost and privacy
 
 Each review (stop-time or `verify_task`) uses the current session's provider and model to start a fresh independent verifier subagent, checking the work against fixed verification instructions and filtered evidence. The subagent keeps the host's original tool and run permissions; the isolation scope only hides the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation. The host's original read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell, on-demand skills, unknown third-party tools, and PTC `run_code` remain. Read-only inspection is a prompt-level constraint, **not a read-only sandbox enforced by the plugin**. The main Agent's own model calls and tools for obtaining evidence or repairing work add cost. Clarification uses one review and no automatic repair message.
 
-Requests may include requirements carried across turns, clarification questions, tool arguments and output, workspace file contents, and deliverable text for translation or similar tasks. The plugin does not forward the main Agent's reasoning. **Short content can be sent in full, and redaction cannot guarantee removal of every secret.** If your project forbids sending this material, disable the plugin before working on it. See [data boundaries](docs/architecture.en.md#data-boundaries).
+Requests may include requirements carried across turns, clarification questions, tool arguments and output, workspace file contents, and deliverable text for translation or similar tasks. The plugin does not forward the main Agent's reasoning. **Short content can be sent in full, and redaction cannot guarantee removal of every secret.** If your project forbids sending this material, disable the plugin before working on it. See [data boundaries](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#data-boundaries).
 
 The verifier's system and instruction context is trimmed: project instructions unrelated to the current verification (such as `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `.cursorrules`), developer-only presets, progress/planning/delegation reminders, and duplicate plugin injections do not enter the verifier. Host safety and permission constraints, the verdict protocol, and inspection tools are preserved. The verifier does not proactively read project guidance unless the user explicitly requires it or checking a requirement needs it; it can read such a file as data when needed. The on-demand skill tool remains available, but its catalog and automatic injection do not enter the verifier. The main Agent and ordinary subagents are unaffected by this trimming. This is instruction-context and tool-list isolation, not a file-access sandbox or permission isolation: the verifier uses the main Agent's working directory, and the host and inherited tools decide what it can actually read. The plugin adds no cross-project access control.
 
@@ -291,7 +314,7 @@ Verification prompts are organized to be cache-friendly: the fixed verification 
 
 ## FAQ
 
-**Where is the FortisLoop status shown?** Replies in the Web conversation contain a review row, which needs the DSH Web connection service. For headless runs, check the [DSH process logs](docs/usage.en.md#logs-and-diagnostics).
+**Where is the FortisLoop status shown?** Replies in the Web conversation contain a review row, which needs the DSH Web connection service. For headless runs, check the [DSH process logs](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#logs-and-diagnostics).
 
 **Does `verify_task` show a FortisLoop status row?** Yes. After the main Agent successfully starts verification, the tool call site shows a `FortisLoop` status row with the same wording and expandable activities as a stop-time review, including `reviewing` and the terminal state. It uses the same verification service, the same verifier, and the same status route, shares the 8-review per-turn budget, and writes the same status logs and metrics. When no review starts, the tool returns `isError`, shows no row, and consumes no budget. It takes no arguments; the plugin offers no parameter for selecting a candidate or scope. An error after starting produces an `error` terminal row and a tool error; no action is ever approved. This review never steers automatically; `PASS` covers only the reviewed scope and evidence available at that call and is not task completion.
 
@@ -299,10 +322,10 @@ Verification prompts are organized to be cache-friendly: the fixed verification 
 
 **Can verification read another project?** The plugin selects evidence only from the current root session's task and workspace, and `PASS` reuse is isolated by session and project root; without a reliable workspace or identity fingerprint, reuse does not cross a boundary. It does not provide a project file sandbox: the verifier inherits the main Agent's working directory, tools, and run permissions, so your host's permissions decide what it can actually read, and cross-project runtime isolation has not been tested. For strict isolation, use the host's workspace and permission settings.
 
-**Why isn't "the tests passed" enough?** Once the plugin recognizes a test requirement, it checks the latest test record after the last recognized change. Results from before a change, unrecognized custom commands, or a mere text claim may not be enough. See [test evidence](docs/usage.en.md#test-evidence).
+**Why isn't "the tests passed" enough?** Once the plugin recognizes a test requirement, it checks the latest test record after the last recognized change. Results from before a change, unrecognized custom commands, or a mere text claim may not be enough. See [test evidence](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#test-evidence).
 
-**How can I reproduce feedback and rechecks reliably?** A real model may finish the task on its first try. Run the [host tests](CONTRIBUTING.en.md#tests-and-checks) or see the scripted cases in the [offline evaluation](eval/offline/README.en.md).
+**How can I reproduce feedback and rechecks reliably?** A real model may finish the task on its first try. Run the [host tests](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.en.md#tests-and-checks) or see the scripted cases in the [offline evaluation](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/eval/offline/README.en.md).
 
 ## Documentation
 
-[Usage guide](docs/usage.en.md) · [Plugin details](docs/DETAIL.en.md) · [Architecture and protocol](docs/architecture.en.md) · [Contributing](CONTRIBUTING.en.md) · [Changelog](CHANGELOG.en.md) · [MIT license](LICENSE)
+[Usage guide](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md) · [Plugin details](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/DETAIL.en.md) · [Architecture and protocol](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md) · [Contributing](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.en.md) · [Changelog](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CHANGELOG.en.md) · [MIT license](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/LICENSE)

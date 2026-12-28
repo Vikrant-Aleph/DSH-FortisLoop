@@ -8,6 +8,11 @@ declare module '*/validate-docs.mjs' {
   export const ZH_TAGLINE: string
   export const EN_DESCRIPTION: string
   export const ZH_DESCRIPTION: string
+  export const OFFICIAL_REPOSITORY_URL: string
+  export const NPM_PACKAGE_URL: string
+  export const README_BLOB_BASE_URL: string
+  export const README_RAW_BASE_URL: string
+  export const README_LOGO_URL: string
   export const STALE_BUDGET_PATTERNS: RegExp[]
   export const STALE_STATUS_PATTERNS: RegExp[]
   export const STALE_VERIFIER_PATTERNS: RegExp[]
@@ -36,6 +41,8 @@ declare module '*/validate-docs.mjs' {
   export function findHanCharacters(text: string): string[]
   export function validateEnglishDocsHaveNoHan(root: string, files?: string[]): string[]
   export function validateRelativeLinks(root: string, files?: string[]): string[]
+  export function isAllowedReadmeRemoteUrl(url: string): boolean
+  export function validateReadmeAbsoluteLinks(root: string, file: string): string[]
   export function validateReadme(root: string, file: string): string[]
   export function validateBilingualPairs(root: string, pairs?: string[][]): string[]
   export function validateMetadataAndAssets(root: string): string[]

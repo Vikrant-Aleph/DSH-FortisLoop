@@ -8,7 +8,7 @@ When the main Agent is ready to finish an ordinary turn, FortisLoop starts an in
 
 ## <a id="compatibility"></a>Choose a build and check version compatibility
 
-The current release is [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28). It is distributed only through GitHub Releases and is not published to npm. `v0.1.0-beta.1` through `v0.1.0-beta.6` are earlier GitHub prereleases with different machinery or compatibility ranges; use them only to reproduce old behavior.
+The current release is [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28). [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is published to npm (current stable version 0.1.0); the recommended install is by package name through **Plugins → Add plugin** in DSH. GitHub Releases remain an offline or fixed-asset alternative. `v0.1.0-beta.1` through `v0.1.0-beta.6` are earlier GitHub prereleases with different machinery or compatibility ranges; use them only to reproduce old behavior.
 
 | Source | DSH requirement | Review machinery and intended use |
 | --- | --- | --- |
@@ -51,7 +51,19 @@ Installation affects all sessions in the selected profile. Install only plugins 
 
 Verification needs a working session model route. Each review starts an independent subagent through the `subagents` service and `spawn` provider, inheriting the main Agent's tools and run permissions. The isolation scope hides only the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation; the host's original permissions and read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell, on-demand skills, unknown third-party tools, and PTC `run_code` remain. The plugin has no required service dependencies (`inject = []`); if the subagent service or provider is missing, verification ends with `request-failed` and does not fall back to another request path. `verify_task` additionally needs the optional `tools` service. Without `tools`, no tool is registered and the main Agent's short prompt safely falls back without promising it. The Web status row also needs the Web connection service; headless mode has no status row, and process logs confirm results. If an older version or a local build with the same name is already installed, check its source first; when switching builds, keep a backup of the old package and settings and follow [Uninstall](#uninstall) before installing the target package.
 
-### Install the v0.1.0 GitHub release
+### Install v0.1.0 in DSH (recommended)
+
+`dsh-fortisloop` is published to npm; the current stable version is 0.1.0. Install the plugin into the profile currently selected in DSH from the Desktop app or Web UI:
+
+1. Open the **Plugins** page.
+2. Click **Add plugin**.
+3. Enter the package name `dsh-fortisloop` in the input; to pin the version, enter `dsh-fortisloop@0.1.0`. If you use an npm mirror, select the corresponding installation source in the dialog first.
+4. Click **Install** (or press Enter).
+5. After installation, choose **Enable now** or **Done** as offered, and restart DSH if the UI asks you to.
+
+This step needs network access to the npm registry (or the mirror you selected). You can also install the npm package from the command line; replace `web` with the non-desktop profile you actually use: `dsh plugin --profile web add dsh-fortisloop`, or `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` if `dsh` is not available. Use the Desktop app's Plugins page for the `desktop` profile.
+
+### Alternative: install the v0.1.0 tarball from GitHub
 
 From the [v0.1.0 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0), download `dsh-fortisloop-0.1.0.tgz` and `dsh-fortisloop-0.1.0.tgz.sha256` into the same directory. In that download directory, verify them in PowerShell:
 

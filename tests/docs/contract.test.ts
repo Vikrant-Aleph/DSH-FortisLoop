@@ -16,9 +16,14 @@ import {
   EN_DESCRIPTION,
   EN_INTRO,
   EN_TAGLINE,
+  NPM_PACKAGE_URL,
+  OFFICIAL_REPOSITORY_URL,
+  README_BLOB_BASE_URL,
+  README_LOGO_URL,
   ZH_DESCRIPTION,
   ZH_INTRO,
   ZH_TAGLINE,
+  extractLinkDestinations,
   extractFencedBlocks,
   findStaleActivityPhrases,
   findStaleBudgetPhrases,
@@ -28,12 +33,14 @@ import {
   findStaleVerifyTaskPhrases,
   findHanCharacters,
   headings,
+  isAllowedReadmeRemoteUrl,
   remoteUrls,
   validateBilingualPairs,
   validateDocs,
   validateEnglishDocsHaveNoHan,
   validateMetadataAndAssets,
   validateReadme,
+  validateReadmeAbsoluteLinks,
   validateRelativeLinks,
   validateStaleActivityWording,
   validateStaleBudgetWording,
@@ -58,7 +65,6 @@ const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const PREVIOUS_VERSION = '0.1.0-beta.6'
 const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
-const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
 const CURRENT_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
 const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
 const VERIFIED_DSH_VERSIONS = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.5', '0.4.0-alpha.1', '0.4.0-rc.1']
@@ -443,20 +449,22 @@ describe('documentation contract', () => {
     expect(findStaleVerifyTaskPhrases(`${en}\n${zh}`)).toEqual([])
   })
 
-  it('references the local logo in both README title areas with localized alternative text', () => {
+  it('references the absolute raw GitHub logo in both README title areas with localized alternative text', () => {
     const en = read('README.en.md')
     const zh = read('README.md')
-    const enLogo = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/.exec(en)?.[0] ?? ''
-    const zhLogo = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/.exec(zh)?.[0] ?? ''
+    const enLogo = /<img\b[^>]*\bsrc="[^"]+"[^>]*>/.exec(en)?.[0] ?? ''
+    const zhLogo = /<img\b[^>]*\bsrc="[^"]+"[^>]*>/.exec(zh)?.[0] ?? ''
+    expect(enLogo).toContain(`src="${README_LOGO_URL}"`)
+    expect(zhLogo).toContain(`src="${README_LOGO_URL}"`)
     expect(enLogo).toMatch(/\balt="DSH-FortisLoop icon: /)
     expect(zhLogo).toMatch(/\balt="DSH-FortisLoop 图标：/)
     for (const readme of [en, zh]) {
-      expect(readme.indexOf('assets/fortisloop.svg')).toBeLessThan(readme.indexOf('# DSH-FortisLoop'))
+      expect(readme.indexOf(README_LOGO_URL)).toBeLessThan(readme.indexOf('# DSH-FortisLoop'))
+      expect(readme).not.toContain('src="assets/fortisloop.svg"')
     }
   })
 
-  it('uses only truthful static badges plus the real repository and release links', () => {
-    const allowed = new Set([OFFICIAL_REPOSITORY_URL, CURRENT_RELEASE_URL, PREVIOUS_RELEASE_URL])
+  it('uses only truthful static badges, absolute repository or npm links, and the real release links', () => {
     for (const readme of READMES) {
       const urls = remoteUrls(read(readme))
       const badges = urls.filter((url) => url.startsWith('https://img.shields.io/badge/'))
@@ -467,16 +475,54 @@ describe('documentation contract', () => {
       }
       for (const url of urls) {
         if (url.startsWith('https://img.shields.io/badge/')) continue
-        expect(allowed.has(url), `${readme}: unexpected remote URL ${url}`).toBe(true)
+        expect(isAllowedReadmeRemoteUrl(url), `${readme}: unexpected remote URL ${url}`).toBe(true)
       }
       expect(urls).toContain(CURRENT_RELEASE_URL)
       expect(urls).toContain(PREVIOUS_RELEASE_URL)
+      expect(urls).toContain(README_LOGO_URL)
+      expect(urls).toContain(NPM_PACKAGE_URL)
+      expect(urls).toContain(`${README_BLOB_BASE_URL}LICENSE`)
       const joined = urls.join('\n')
       expect(joined).toContain('License-MIT-2366A0')
       expect(joined).toContain('DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782')
       expect(joined).toContain('Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0')
     }
+    expect(remoteUrls(read('README.en.md'))).toContain(`${README_BLOB_BASE_URL}README.md`)
+    expect(remoteUrls(read('README.md'))).toContain(`${README_BLOB_BASE_URL}README.en.md`)
+    expect(remoteUrls(read('README.en.md'))).toContain(
+      `${README_BLOB_BASE_URL}docs/usage.en.md#compatibility`,
+    )
+    expect(remoteUrls(read('README.md'))).toContain(`${README_BLOB_BASE_URL}docs/usage.md#compatibility`)
+    expect(isAllowedReadmeRemoteUrl('https://evil.example/README.md')).toBe(false)
+    expect(isAllowedReadmeRemoteUrl('https://github.com/Vikrant-Aleph/Other/blob/main/README.md')).toBe(false)
     for (const readme of READMES) expect(read(readme)).not.toMatch(/\bnpm\s+install\b/)
+  })
+
+  it('documents the npm package and the DSH Add plugin flow as the primary README install', () => {
+    const facts = {
+      'README.en.md': {
+        published: /published to npm/i,
+        ui: ['Plugins → Add plugin', 'Add plugin', 'Enable now', 'npm registry', 'npm mirror'],
+      },
+      'README.md': {
+        published: /已发布到 npm/,
+        ui: ['插件 → 添加插件', '添加插件', '立即启用', 'npm registry', 'npm 镜像'],
+      },
+    }
+    for (const [readme, expected] of Object.entries(facts)) {
+      const text = read(readme)
+      expect(text, readme).toMatch(expected.published)
+      for (const token of expected.ui) expect(text, `${readme}: ${token}`).toContain(token)
+      expect(text, readme).toContain('dsh-fortisloop@0.1.0')
+      expect(text, readme).toContain('dsh plugin --profile web add dsh-fortisloop')
+      expect(text, readme).toContain('npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop')
+      expect(text, readme).toContain(`dsh plugin --profile web add .\\${CURRENT_TARBALL}`)
+      expect(text, readme).toContain(`${CURRENT_TARBALL}.sha256`)
+      expect(findStaleReleasePhrases(text), readme).toEqual([])
+      expect(text).not.toMatch(/\bnpm\s+install\b/)
+    }
+    expect(read('README.en.md')).toContain('Version 0.1.0 is published to npm')
+    expect(read('README.md')).toContain('0.1.0 正式版已发布到 npm')
   })
 
   it('documents the forward-compatible DSH range and keeps published-release history', () => {
@@ -621,6 +667,13 @@ describe('documentation contract', () => {
     ).not.toEqual([])
     expect(findStaleReleasePhrases('v0.1.0 formal GitHub Release; dsh-fortisloop-0.1.0.tgz')).toEqual([])
     expect(
+      findStaleReleasePhrases(
+        'DSH-FortisLoop is distributed only through GitHub Releases and is not published to npm',
+      ),
+    ).not.toEqual([])
+    expect(findStaleReleasePhrases('DSH-FortisLoop 只通过 GitHub Release 分发，不发布到 npm')).not.toEqual([])
+    expect(findStaleReleasePhrases('the workflow publishes to GitHub, not npm')).not.toEqual([])
+    expect(
       findStaleVerifyTaskPhrases(
         'No FortisLoop row; uses none of the 8/7 budget; fortisloop_action_review takes action, target, and candidate; pendingAction',
       ),
@@ -705,14 +758,20 @@ describe('documentation contract', () => {
       expect(text).toMatch(/`enabled`[^\n]*`true`|`enabled` \| boolean \| `true`/)
       expect(text).toContain('`timeoutMs`')
       expect(text).toMatch(/没有插件设置的超时或截止时间|no plugin-imposed timeout or deadline/)
-      expect(text).toMatch(/npm is not published|npm 也未发布|npm 尚未发布|不发布到 npm|not published to npm/)
+      expect(text).not.toMatch(
+        /npm is not published|npm 也未发布|npm 尚未发布|不发布到 npm|not published to npm|distributed only through GitHub Releases|只通过 GitHub Release 分发/i,
+      )
       expect(findStaleVerifyTaskPhrases(text)).toEqual([])
     }
     expect(read('README.en.md')).toContain('GitHub prereleases')
     expect(read('README.md')).toContain('GitHub 预发布版')
-    expect(read('README.en.md')).toContain('Install the 0.1.0 release')
+    expect(read('README.en.md')).toContain('Install the 0.1.0 release (recommended: Add plugin in DSH)')
+    expect(read('README.en.md')).toContain('Alternative: install the npm package from the command line')
+    expect(read('README.en.md')).toContain('Alternative: download the tarball from GitHub')
     expect(read('README.en.md')).toContain('Build from source')
-    expect(read('README.md')).toContain('安装 0.1.0 正式版')
+    expect(read('README.md')).toContain('安装 0.1.0 正式版（推荐：在 DSH 中添加插件）')
+    expect(read('README.md')).toContain('备选：通过命令行安装 npm 包')
+    expect(read('README.md')).toContain('备选：从 GitHub 下载压缩包')
     expect(read('README.md')).toContain('从源码构建')
     for (const readme of READMES) {
       const text = read(readme)
@@ -750,8 +809,8 @@ describe('documentation contract', () => {
       if (contributing.endsWith('.en.md')) expect(text).toContain('4 files')
       else expect(text).toContain('4 个文件')
     }
-    expect(read('README.en.md')).toContain('English | [Chinese](README.md)')
-    expect(read('README.md')).toContain('简体中文 | [English](README.en.md)')
+    expect(read('README.en.md')).toContain(`English | [Chinese](${README_BLOB_BASE_URL}README.md)`)
+    expect(read('README.md')).toContain(`简体中文 | [English](${README_BLOB_BASE_URL}README.en.md)`)
     expect(validateEnglishDocsHaveNoHan(root)).toEqual([])
     for (const file of ENGLISH_DOC_FILES) expect(findHanCharacters(read(file)), file).toEqual([])
     expect(findHanCharacters('English only, with a stray 汉 character')).toEqual(['汉'])
@@ -1124,6 +1183,9 @@ describe('documentation contract', () => {
     const linkTargets = (file: string): string[] =>
       [...read(file).matchAll(/\]\(([^)\s]+)\)/g)]
         .map((match) => match[1] ?? '')
+        .map((target) =>
+          target.startsWith(README_BLOB_BASE_URL) ? target.slice(README_BLOB_BASE_URL.length) : target,
+        )
         .filter((target) => !target.startsWith('http') && !target.startsWith('#'))
     for (const [english, chinese] of [
       ['README.en.md', 'README.md'],
@@ -1171,6 +1233,71 @@ describe('documentation contract', () => {
       const issues = validateRelativeLinks(temp, ['README.md'])
       expect(issues.some((problem) => problem.includes('does not resolve'))).toBe(true)
       expect(issues.some((problem) => problem.includes('anchor #nowhere'))).toBe(true)
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps README links and images absolute and rejects relative or broken README links', () => {
+    expect(validateReadmeAbsoluteLinks(root, 'README.en.md')).toEqual([])
+    expect(validateReadmeAbsoluteLinks(root, 'README.md')).toEqual([])
+    for (const readme of READMES) {
+      const text = read(readme)
+      const destinations = extractLinkDestinations(text)
+      expect(destinations.length, readme).toBeGreaterThan(0)
+      for (const { destination } of destinations) {
+        expect(destination, `${readme}: ${destination}`).toMatch(/^https?:\/\//)
+      }
+      expect(text, readme).not.toContain('src="assets/fortisloop.svg"')
+    }
+
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-readme-link-test-'))
+    try {
+      copyDocs(temp)
+      const original = read('README.en.md')
+      const relative = `${original}\n\n[Relative docs](docs/usage.en.md)\n<img src="assets/fortisloop.svg" alt="Relative logo">\n`
+      fs.writeFileSync(path.join(temp, 'README.en.md'), relative, 'utf8')
+      let issues = validateReadme(temp, 'README.en.md')
+      expect(
+        issues.some(
+          (problem) =>
+            problem.includes('README.en.md') && problem.includes('must be an absolute http(s) URL'),
+        ),
+      ).toBe(true)
+      expect(
+        validateDocs(temp).some(
+          (problem) =>
+            problem.includes('README.en.md') && problem.includes('must be an absolute http(s) URL'),
+        ),
+      ).toBe(true)
+
+      const missingTarget = `${README_BLOB_BASE_URL}docs/missing.en.md`
+      const brokenTarget = original.replace(`(${README_BLOB_BASE_URL}docs/usage.en.md)`, `(${missingTarget})`)
+      expect(brokenTarget).not.toBe(original)
+      fs.writeFileSync(path.join(temp, 'README.en.md'), brokenTarget, 'utf8')
+      issues = validateReadme(temp, 'README.en.md')
+      expect(
+        issues.some((problem) => problem.includes(missingTarget) && problem.includes('does not resolve')),
+      ).toBe(true)
+
+      const brokenAnchor = original.replace(
+        `${README_BLOB_BASE_URL}README.en.md#installation`,
+        `${README_BLOB_BASE_URL}README.en.md#missing-anchor`,
+      )
+      expect(brokenAnchor).not.toBe(original)
+      fs.writeFileSync(path.join(temp, 'README.en.md'), brokenAnchor, 'utf8')
+      issues = validateReadme(temp, 'README.en.md')
+      expect(issues.some((problem) => problem.includes('anchor #missing-anchor'))).toBe(true)
+
+      const unexpected = `${original}\n\n[Unexpected](https://evil.example/README.md)\n`
+      fs.writeFileSync(path.join(temp, 'README.en.md'), unexpected, 'utf8')
+      issues = validateReadme(temp, 'README.en.md')
+      expect(
+        issues.some(
+          (problem) =>
+            problem.includes('unexpected remote URL') && problem.includes('https://evil.example/README.md'),
+        ),
+      ).toBe(true)
     } finally {
       fs.rmSync(temp, { recursive: true, force: true })
     }

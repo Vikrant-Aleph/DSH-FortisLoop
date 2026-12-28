@@ -2,9 +2,10 @@
 /**
  * Documentation contract checks for DSH-FortisLoop.
  *
- * `node scripts/validate-docs.mjs` validates the README pair, the bilingual
- * documentation pairs, metadata, bundled assets, Mermaid blocks, and relative
- * links/anchors. Tests import validateDocs(root) and the smaller helpers.
+ * `node scripts/validate-docs.mjs` validates the README pair (including its
+ * absolute npm-safe links), the bilingual documentation pairs, metadata,
+ * bundled assets, Mermaid blocks, and relative links/anchors. Tests import
+ * validateDocs(root) and the smaller helpers.
  * This script is structural; scripts/render-diagrams.mjs is the render proof.
  */
 import fs from 'node:fs'
@@ -148,10 +149,12 @@ export const STALE_ACTIVITY_PATTERNS = [
 ]
 
 /**
- * Retired pre-release and unreleased-build wording. The current guides
- * document the formal v0.1.0 release and its assets; historical prereleases
- * are still described by name, but must not be presented as the current
- * build. npm publication remains outside the process.
+ * Retired pre-release, unreleased-build, and npm-distribution wording. The
+ * current guides document the formal v0.1.0 release and its assets;
+ * historical prereleases are still described by name, but must not be
+ * presented as the current build. The package is published to npm, so claims
+ * that it is absent from npm or distributed only through GitHub Releases are
+ * retired as well.
  */
 export const STALE_RELEASE_PATTERNS = [
   /has not been released to npm or as a GitHub Release/i,
@@ -183,6 +186,13 @@ export const STALE_RELEASE_PATTERNS = [
   /current development (?:source|build)/i,
   /未发布（Unreleased）|未发布开发版|未发布开发源码|Unreleased development (?:build|source)/i,
   /主动验收（未发布）|proactive review is unreleased/i,
+  /not published to npm/i,
+  /is not published on npm/i,
+  /不发布(?:到)?\s*npm/,
+  /distributed only through GitHub Releases?/i,
+  /只通过 GitHub Release(?:s)? 分发/,
+  /publishes? to GitHub, not npm/i,
+  /发布到 GitHub，不发布到 npm/,
 ]
 
 /**
@@ -248,6 +258,21 @@ export const EN_DESCRIPTION =
 export const ZH_DESCRIPTION =
   '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，给出五种证据驱动的业务结论，并在有限预算内反馈缺口、请求澄清与复验。'
 
+export const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
+export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-fortisloop'
+export const README_BLOB_BASE_URL = `${OFFICIAL_REPOSITORY_URL}/blob/main/`
+export const README_RAW_BASE_URL = 'https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/'
+export const README_LOGO_URL = `${README_RAW_BASE_URL}assets/fortisloop.svg`
+const CURRENT_VERSION = '0.1.0'
+const CURRENT_TAG = `v${CURRENT_VERSION}`
+const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
+const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
+const NODE_RANGE = '^24.22.3 || >=26.13.1'
+const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
+const PREVIOUS_VERSION = '0.1.0-beta.6'
+const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
+const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
+
 const README_CONTRACT = {
   'README.en.md': {
     other: 'README.md',
@@ -267,7 +292,7 @@ const README_CONTRACT = {
       'Documentation',
     ],
     alt: 'DSH-FortisLoop icon',
-    switchLink: '[Chinese](README.md)',
+    switchLink: `[Chinese](${README_BLOB_BASE_URL}README.md)`,
     statusQuestion: 'Where is the FortisLoop status shown?',
     proactiveQuestion: 'Does `verify_task` show a FortisLoop status row?',
     statusRowTokens: [
@@ -298,7 +323,7 @@ const README_CONTRACT = {
       '文档导航',
     ],
     alt: 'DSH-FortisLoop 图标',
-    switchLink: '[English](README.en.md)',
+    switchLink: `[English](${README_BLOB_BASE_URL}README.en.md)`,
     statusQuestion: '在哪里看到 FortisLoop 状态？',
     proactiveQuestion: '`verify_task` 会显示 FortisLoop 状态行吗？',
     statusRowTokens: [
@@ -771,16 +796,100 @@ export function validateRelativeLinks(root, files = ALL_DOC_FILES) {
   return issues
 }
 
-const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
-const CURRENT_VERSION = '0.1.0'
-const CURRENT_TAG = `v${CURRENT_VERSION}`
-const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
-const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
-const NODE_RANGE = '^24.22.3 || >=26.13.1'
-const OFFICIAL_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${CURRENT_TAG}`
-const PREVIOUS_VERSION = '0.1.0-beta.6'
-const PREVIOUS_TAG = `v${PREVIOUS_VERSION}`
-const PREVIOUS_RELEASE_URL = `${OFFICIAL_REPOSITORY_URL}/releases/tag/${PREVIOUS_TAG}`
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Allowlist for README remote URLs. The README pair uses absolute links so
+ * the npm package page can load its logo, language switch, badges, and
+ * documentation. Repo-root and blob/main links, release pages, the raw logo,
+ * static shields badges, and the npm package page are allowed; unrelated
+ * origins are rejected.
+ */
+export function isAllowedReadmeRemoteUrl(url) {
+  if (typeof url !== 'string') return false
+  if (url.startsWith('https://img.shields.io/badge/')) return true
+  if (url === README_LOGO_URL || url === NPM_PACKAGE_URL) return true
+  if (url === OFFICIAL_REPOSITORY_URL || url === `${OFFICIAL_REPOSITORY_URL}/`) return true
+  if (
+    url === `${OFFICIAL_REPOSITORY_URL}/releases` ||
+    url.startsWith(`${OFFICIAL_REPOSITORY_URL}/releases/`)
+  ) {
+    return true
+  }
+  if (url.startsWith(README_BLOB_BASE_URL)) return true
+  return false
+}
+
+/**
+ * README links and images must stay absolute. Blob/main links must resolve to
+ * files in this repository, and fragments must name real anchors on the target
+ * so the npm package page and GitHub render the same navigation.
+ */
+export function validateReadmeAbsoluteLinks(root, file) {
+  const issues = []
+  const text = readText(root, file)
+  for (const { kind, destination } of extractLinkDestinations(text)) {
+    if (/^mailto:/i.test(destination)) continue
+    if (!/^https?:\/\//i.test(destination)) {
+      issue(issues, `${file}: ${kind} link must be an absolute http(s) URL (or mailto): ${destination}`)
+      continue
+    }
+    const hashIndex = destination.indexOf('#')
+    const rawAnchor = hashIndex === -1 ? null : destination.slice(hashIndex + 1)
+    const withoutAnchor = hashIndex === -1 ? destination : destination.slice(0, hashIndex)
+    const rawTarget = withoutAnchor.split('?')[0]
+    if (rawTarget === README_LOGO_URL) {
+      if (!exists(root, 'assets/fortisloop.svg')) {
+        issue(issues, `${file}: logo ${README_LOGO_URL} does not resolve to the bundled asset`)
+      }
+      continue
+    }
+    if (!rawTarget.startsWith(README_BLOB_BASE_URL)) continue
+    const encodedTarget = rawTarget.slice(README_BLOB_BASE_URL.length)
+    let targetPath
+    try {
+      targetPath = decodeURIComponent(encodedTarget)
+    } catch {
+      issue(issues, `${file}: link ${destination} has invalid path encoding`)
+      continue
+    }
+    const parts = targetPath.split('/')
+    if (
+      targetPath.length === 0 ||
+      path.isAbsolute(targetPath) ||
+      targetPath.includes('\\') ||
+      parts.some((part) => part === '' || part === '.' || part === '..')
+    ) {
+      issue(issues, `${file}: link ${destination} must name a file inside the repository`)
+      continue
+    }
+    const target = path.resolve(root, targetPath)
+    const relativeTarget = path.relative(root, target)
+    if (relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+      issue(issues, `${file}: link ${destination} escapes the repository`)
+      continue
+    }
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      issue(issues, `${file}: link ${destination} does not resolve to a file inside the repository`)
+      continue
+    }
+    if (rawAnchor !== null) {
+      let anchor
+      try {
+        anchor = decodeURIComponent(rawAnchor)
+      } catch {
+        issue(issues, `${file}: link ${destination} has invalid anchor encoding`)
+        continue
+      }
+      if (!collectAnchors(fs.readFileSync(target, 'utf8')).has(anchor)) {
+        issue(issues, `${file}: anchor #${anchor} does not exist in ${targetPath}`)
+      }
+    }
+  }
+  return issues
+}
 
 /** Truthful local facts for both READMEs. */
 const README_FACT_TOKENS = [
@@ -789,8 +898,13 @@ const README_FACT_TOKENS = [
   CURRENT_TARBALL,
   `${CURRENT_TARBALL}.sha256`,
   OFFICIAL_REPOSITORY_URL,
+  NPM_PACKAGE_URL,
+  README_BLOB_BASE_URL,
+  README_LOGO_URL,
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
+  'dsh-fortisloop',
+  'dsh-fortisloop@0.1.0',
   'v0.1.0-beta.6',
   'v0.1.0-beta.1',
   DSH_RANGE,
@@ -807,6 +921,9 @@ const README_FACT_TOKENS = [
   'pnpm pack',
   `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
   `npx @deepseek-ai/dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+  'dsh plugin --profile web add dsh-fortisloop',
+  'npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop',
+  'npm registry',
   '`enabled`',
   '`true`',
   '`timeoutMs`',
@@ -866,6 +983,10 @@ const README_LANGUAGE_FACTS = {
     '`FortisLoop` 状态行',
     '工具结果',
     'goal、schedule、timeline 等只读查询入口',
+    '插件 → 添加插件',
+    '添加插件',
+    '立即启用',
+    'npm 镜像',
   ],
   'README.en.md': [
     'no-argument `verify_task` tool',
@@ -901,6 +1022,10 @@ const README_LANGUAGE_FACTS = {
     'run_code',
     'unknown third-party tools',
     'goal, schedule, and timeline query entry points',
+    'Plugins → Add plugin',
+    'Add plugin',
+    'Enable now',
+    'npm mirror',
   ],
 }
 
@@ -934,12 +1059,13 @@ export function validateReadme(root, file) {
   const titleArea = overviewIndex === -1 ? '' : text.slice(0, overviewIndex)
   const introIndex = text.indexOf(contract.intro)
   if (introIndex === -1) issue(issues, `${file}: the fixed overview paragraph is missing or edited`)
-  const logoIndex = titleArea.indexOf('src="assets/fortisloop.svg"')
+  const logoIndex = titleArea.indexOf(`src="${README_LOGO_URL}"`)
   const h1Index = titleArea.indexOf('# DSH-FortisLoop')
   const taglineIndex = titleArea.indexOf(contract.tagline)
   const switchIndex = titleArea.indexOf(contract.switchLink)
   const badgeIndex = titleArea.indexOf('https://img.shields.io/badge/')
-  if (logoIndex === -1) issue(issues, `${file}: the title area must reference assets/fortisloop.svg`)
+  if (logoIndex === -1)
+    issue(issues, `${file}: the title area must reference the absolute raw logo ${README_LOGO_URL}`)
   if (h1Index === -1) issue(issues, `${file}: H1 is missing from the title area`)
   if (taglineIndex === -1)
     issue(issues, `${file}: the language's main tagline is missing from the title area`)
@@ -988,7 +1114,8 @@ export function validateReadme(root, file) {
       }
     }
   }
-  const logoTag = /<img\b[^>]*\bsrc="assets\/fortisloop\.svg"[^>]*>/i.exec(titleArea)?.[0] ?? ''
+  const logoTag =
+    new RegExp(`<img\\b[^>]*\\bsrc="${escapeRegExp(README_LOGO_URL)}"[^>]*>`, 'i').exec(titleArea)?.[0] ?? ''
   if (!new RegExp(`\\balt="${contract.alt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(logoTag)) {
     issue(issues, `${file}: logo alt text must be localized and start with ${JSON.stringify(contract.alt)}`)
   }
@@ -1121,12 +1248,11 @@ export function validateReadme(root, file) {
   const badges = remote.filter((url) => url.startsWith('https://img.shields.io/badge/'))
   if (badges.length !== 3)
     issue(issues, `${file}: expected exactly 3 remote badge images, found ${badges.length}`)
-  const allowedRemote = new Set([OFFICIAL_REPOSITORY_URL, OFFICIAL_RELEASE_URL, PREVIOUS_RELEASE_URL])
   for (const url of remote) {
     if (url.startsWith('https://img.shields.io/badge/')) {
       if (/actions|workflow|CI-/i.test(url))
         issue(issues, `${file}: CI or workflow badges are not allowed: ${url}`)
-    } else if (!allowedRemote.has(url)) {
+    } else if (!isAllowedReadmeRemoteUrl(url)) {
       issue(issues, `${file}: unexpected remote URL ${url}`)
     }
   }
@@ -1152,7 +1278,10 @@ export function validateReadme(root, file) {
     if (!text.includes(token))
       issue(issues, `${file}: the in-reply status-row answer is missing ${JSON.stringify(token)}`)
   }
-  if (/\bnpm\s+install\b/.test(text)) issue(issues, `${file}: must not imply a published npm install`)
+  if (/\bnpm\s+install\b/.test(text)) {
+    issue(issues, `${file}: must not include a bare npm install command; DSH manages the package`)
+  }
+  issues.push(...validateReadmeAbsoluteLinks(root, file))
   return issues
 }
 
@@ -1348,6 +1477,9 @@ const USAGE_COMMON = [
   CURRENT_TARBALL,
   `${CURRENT_TARBALL}.sha256`,
   OFFICIAL_REPOSITORY_URL,
+  NPM_PACKAGE_URL,
+  'dsh-fortisloop',
+  'dsh-fortisloop@0.1.0',
   OFFICIAL_RELEASE_URL,
   PREVIOUS_RELEASE_URL,
   '2026-12-28',
@@ -1368,6 +1500,9 @@ const USAGE_COMMON = [
   '0.4.0-rc.1',
   '0.2.x',
   `dsh plugin --profile web add .\\${CURRENT_TARBALL}`,
+  'dsh plugin --profile web add dsh-fortisloop',
+  'npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop',
+  'npm registry',
   'enabled',
   'timeoutMs',
   'reviewing',
@@ -1460,6 +1595,10 @@ const USAGE_LANGUAGE = {
     '按需 skill',
     '未知第三方工具',
     '截断本身不会自动导致验收失败',
+    '插件 → 添加插件',
+    '添加插件',
+    '立即启用',
+    'npm 镜像',
   ],
   'docs/usage.en.md': [
     'GitHub prerelease',
@@ -1494,6 +1633,10 @@ const USAGE_LANGUAGE = {
     'on-demand skills',
     'Truncation does not itself fail a review',
     'goal, schedule, and timeline query entry points',
+    'Plugins → Add plugin',
+    'Add plugin',
+    'Enable now',
+    'npm mirror',
   ],
 }
 
@@ -1859,8 +2002,12 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
     pairHeadings(root, english, chinese, issues)
     const enText = readText(root, english)
     const zhText = readText(root, chinese)
-    const enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
-    const zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
+    let enTarget = path.relative(path.dirname(english), chinese).split(path.sep).join('/')
+    let zhTarget = path.relative(path.dirname(chinese), english).split(path.sep).join('/')
+    if (english === 'README.en.md' && chinese === 'README.md') {
+      enTarget = `${README_BLOB_BASE_URL}README.md`
+      zhTarget = `${README_BLOB_BASE_URL}README.en.md`
+    }
     const enSwitch = `English | [Chinese](${enTarget})`
     const zhSwitch = `简体中文 | [English](${zhTarget})`
     if (!enText.slice(0, 900).includes(enSwitch))

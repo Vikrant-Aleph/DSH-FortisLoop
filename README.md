@@ -1,18 +1,18 @@
 <p align="left">
-  <img src="assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop 图标：蓝绿双色的环形标志">
+  <img src="https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/assets/fortisloop.svg" width="56" height="56" alt="DSH-FortisLoop 图标：蓝绿双色的环形标志">
 </p>
 
 # DSH-FortisLoop
 
 **在 DeepSeek Harness 结束任务前，独立检查交付结果。**
 
-简体中文 | [English](README.en.md)
+简体中文 | [English](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](LICENSE)
-[![DSH ^0.3.0-alpha.1 || >=0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782)](docs/usage.md#compatibility)
-[![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](docs/usage.md#compatibility)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2366A0)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/LICENSE)
+[![DSH ^0.3.0-alpha.1 || >=0.4.0-alpha.1](https://img.shields.io/badge/DSH-%5E0.3.0--alpha.1%20%7C%7C%20%3E%3D0.4.0--alpha.1-0A9782)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)
+[![Node ^24.22.3 || >=26.13.1](https://img.shields.io/badge/Node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-2366A0)](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)
 
-[安装](#安装方式) · [查看示例](#一次验收的样子) · [主动验收](#irreversible-actions) · [排障](docs/usage.md#troubleshooting) · [费用与隐私](#费用与隐私) · [关闭验收](#disable) · [参与开发](CONTRIBUTING.md)
+[安装](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#安装方式) · [查看示例](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#一次验收的样子) · [主动验收](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#irreversible-actions) · [排障](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#troubleshooting) · [费用与隐私](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#费用与隐私) · [关闭验收](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#disable) · [参与开发](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.md)
 
 ## 简介
 
@@ -28,17 +28,40 @@ FortisLoop 可以把缺少的证据或具体缺口反馈给**同一个主 Agent*
 
 多 Agent 协作时，FortisLoop 只在根 Agent 处理完相关子 Agent 的结算结果、再次准备结束当前用户任务轮次后整体验收；暂缓期间不调用验收模型，也不消耗次数。`verify_task` 在启动前也先通过同一门控。
 
-> 启用后会额外调用当前会话的模型，可能发送工具输出和文件内容。处理敏感项目之前，请先了解[费用与隐私](#费用与隐私)。
+> 启用后会额外调用当前会话的模型，可能发送工具输出和文件内容。处理敏感项目之前，请先了解[费用与隐私](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#费用与隐私)。
 
 ## 安装方式
 
-0.1.0 正式版从 [GitHub v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 下载。DSH-FortisLoop 只通过 GitHub Release 分发，不发布到 npm。0.1.0 要求 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与当前候选的验证记录见[兼容性与验证范围](docs/usage.md#compatibility)。
+0.1.0 正式版已发布到 npm（当前正式版 0.1.0，见 [npm 上的 dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop)）。推荐打开 DSH 的 **插件 → 添加插件**，输入包名 `dsh-fortisloop`（可写 `dsh-fortisloop@0.1.0` 指定版本）直接添加；添加插件的输入框也接受 Git 地址、压缩包或本地绝对路径。也可以从 [GitHub v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 下载发布资产，或从源码构建。0.1.0 要求 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与当前候选的验证记录见[兼容性与验证范围](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
-上一版 [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27）以及更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.5` 都是 GitHub 预发布版，版本区间、验收机制或文档与 0.1.0 不同，只在复现旧行为时使用；逐版说明见[历史版本对照](docs/usage.md#compatibility)。
+上一版 [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27）以及更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.5` 都是 GitHub 预发布版，版本区间、验收机制或文档与 0.1.0 不同，只在复现旧行为时使用；逐版说明见[历史版本对照](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
-### 安装 0.1.0 正式版
+### 安装 0.1.0 正式版（推荐：在 DSH 中添加插件）
 
-从 [v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 将以下两个文件下载到同一目录：
+在桌面应用或网页界面中，将插件安装到当前选择的档案（profile）：
+
+1. 打开 **插件** 页面。
+2. 点击 **添加插件**。
+3. 在输入框中填写包名 `dsh-fortisloop`；如需固定版本，填写 `dsh-fortisloop@0.1.0`。使用 npm 镜像时，先在对话框中选择对应的安装源。
+4. 点击 **安装**（或按 Enter）。
+5. 安装完成后，按界面提供选择 **立即启用** 或 **完成**。
+6. 按界面提示重启 DSH。
+
+这一步需要联网，并能访问 npm registry（或你选择的镜像）。
+
+### 备选：通过命令行安装 npm 包
+
+在所选档案中安装 npm 包，把 `web` 换成实际使用的非桌面档案：
+
+```powershell
+dsh plugin --profile web add dsh-fortisloop
+```
+
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop`，先确认所用 CLI 版本兼容。`desktop` 档案请使用桌面应用的插件页。
+
+### 备选：从 GitHub 下载压缩包（离线或固定资产）
+
+需要离线安装或固定使用 [v0.1.0 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) 的发布资产时，从版本页将以下两个文件下载到同一目录：
 
 - `dsh-fortisloop-0.1.0.tgz`
 - `dsh-fortisloop-0.1.0.tgz.sha256`
@@ -73,11 +96,11 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用上例命令。保留这个目录及构建产物，修改源码后要重新构建。
+`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用“备选：从 GitHub 下载压缩包”中的命令，把文件名换成生成的压缩包。保留这个目录及构建产物，修改源码后要重新构建。
 
 ### 确认已生效
 
-命令行安装后启动或重启目标档案；界面安装按提示操作。在普通主对话中发送「请把 Good morning 翻译成法语，只回复译文」。在回复中查找 `FortisLoop`，或在 DSH 进程日志里查找 `state=reviewing`。看到验收记录说明插件已运行，不必刻意制造失败。若没有记录，查看[安装检查](docs/usage.md#verify-installation)。
+命令行安装后启动或重启目标档案；界面安装按提示操作。在普通主对话中发送「请把 Good morning 翻译成法语，只回复译文」。在回复中查找 `FortisLoop`，或在 DSH 进程日志里查找 `state=reviewing`。看到验收记录说明插件已运行，不必刻意制造失败。若没有记录，查看[安装检查](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#verify-installation)。
 
 ## 安装前后发生了什么
 
@@ -156,7 +179,7 @@ flowchart TD
 | 未验证 · 证据不足 | 还不能确认结果。只要验收和反馈预算都还有剩余，就会要求主 Agent 先验证现有实现。 |
 | 需要澄清 · 等待你的回答 | 主 Agent 会收到提问请求。回答后若进入新轮次，验收次数重新计算。 |
 | 受阻 · 需要你提供条件或权限 | 查看缺少的条件，决定是否继续。插件不再自动修复。 |
-| 独立验收未完成 | 请求、响应解析或反馈投递出错。原流程继续，**不算通过**。查看[错误代码](docs/usage.md#error-codes)。 |
+| 独立验收未完成 | 请求、响应解析或反馈投递出错。原流程继续，**不算通过**。查看[错误代码](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#error-codes)。 |
 
 状态行还可像 DSH 的行内活动摘要一样展开：验收期间和完成后，点击状态行下方的验收子 Agent 活动子行（例如“思考”“运行命令”或“读取”），可查看脱敏、限长的推理摘录或工具输入与输出摘要。主 Agent 的修复步骤仍显示在 DSH 原生过程摘要中。
 
@@ -254,12 +277,12 @@ flowchart TD
 - 只有根 Agent 准备结束当前用户任务轮次时才可能触发整体验收。子 Agent 或嵌套子 Agent 自己结束，不触发整体验收。
 - 相关子 Agent 及后代仍在工作（运行、启动中、结算中，或外部运行）时暂缓；根 Agent 的 inbox 里还有未处理的 `subagent-settled` 或 `agent-message` 结果时也暂缓。暂缓时不调用验收模型，也不消耗验收或反馈次数。
 - 等 DSH 发出结算通知，根 Agent 接收、处理子 Agent 的结果并汇总到自己的最终答复，再次准备结束这一轮时，才启动一次整体验收。多个子 Agent 同时或先后结束时，只在稳定的结束边界触发**一次**整体验收；不会由每个子 Agent 各自触发，也不会重复验收。
-- 空闲驻留、只在等待后续输入的子 Agent 不算工作；已完成、失败或已取消的子 Agent 不阻塞验收。等待用户回答的本地子 Agent 在 DSH 仍可能报告 `running`，会延迟整体验收，但不会锁住界面，也不构成死锁；其余限制见[架构](docs/architecture.md#multi-agent-gate)。
+- 空闲驻留、只在等待后续输入的子 Agent 不算工作；已完成、失败或已取消的子 Agent 不阻塞验收。等待用户回答的本地子 Agent 在 DSH 仍可能报告 `running`，会延迟整体验收，但不会锁住界面，也不构成死锁；其余限制见[架构](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.md#multi-agent-gate)。
 - 验收期间，如果相关子 Agent 产生新结果使依据发生变化，插件会丢弃过期结果（已开始的验收不退次数）。等根 Agent 处理新结果并再次准备结束时，才按现有机制重新验收。
 - 整体验收依据根 Agent 的最终答复、根会话记录和工作区，不聚合子 Agent 自己的工具或测试记录。验收不合并子 Agent 自己的证据，也不把结算通知当作新的用户需求。
 - `verify_task` 在启动前也通过同一门控：相关子 Agent 或后代仍在工作、根 inbox 还有未处理的结算消息时，工具返回 `isError` 且不批准，不发状态也不耗预算。主动验收开始后同样受 `isCurrent()` 复核与失效机制约束；已开始的尝试不退次数。
 
-上述门控决定停止时自动验收何时触发，也约束 `verify_task` 能否启动；它不改变两个入口共享的每轮 8 次验收与 7 条自动修复反馈上限、`enabled` 配置、权限或阶段规则。门控只在 DSH `0.3.0-rc.5` 上实证，DSH API 不可用时的回退等限制见[架构](docs/architecture.md#multi-agent-gate)和[使用指南](docs/usage.md#proactive-vs-passive)。
+上述门控决定停止时自动验收何时触发，也约束 `verify_task` 能否启动；它不改变两个入口共享的每轮 8 次验收与 7 条自动修复反馈上限、`enabled` 配置、权限或阶段规则。门控只在 DSH `0.3.0-rc.5` 上实证，DSH API 不可用时的回退等限制见[架构](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.md#multi-agent-gate)和[使用指南](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#proactive-vs-passive)。
 
 ## 配置
 
@@ -277,13 +300,13 @@ flowchart TD
     enabled: false
 ```
 
-重载配置或重启该档案后，插件跳过证据快照构建、验收请求和反馈，不注册 `verify_task` 工具，不启动 verifier、不发起门控查询，没有主动验收状态；若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。改回 `true` 可恢复验收与工具注册。参见[配置示例](docs/usage.md#configuration)或[卸载步骤](docs/usage.md#uninstall)。
+重载配置或重启该档案后，插件跳过证据快照构建、验收请求和反馈，不注册 `verify_task` 工具，不启动 verifier、不发起门控查询，没有主动验收状态；若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。改回 `true` 可恢复验收与工具注册。参见[配置示例](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#configuration)或[卸载步骤](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#uninstall)。
 
 ## 费用与隐私
 
 每次验收（停止时或 `verify_task`）都使用当前会话的提供方和模型，启动一个独立验收子 Agent，以固定验收指令和筛选后的证据进行核对。子 Agent 在继承宿主原本的工具权限与运行权限的同时，隔离作用域只隐藏 `verify_task` 控制工具和已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。只读检查是提示词约束，**不是插件强制的只读沙箱**。主 Agent 补测或修复时还会产生自己的模型和工具开销。澄清占一次验收，不占自动修复次数。
 
-请求可能包括跨轮需求、澄清问题、工具参数与输出、工作区文件内容，以及翻译等任务的答案正文。插件不转发主 Agent 的推理过程。**短内容可能完整发送，脱敏不能保证移除所有秘密。** 如果项目不允许发送这些材料，请在处理前停用插件。详见[数据边界](docs/architecture.md#data-boundaries)。
+请求可能包括跨轮需求、澄清问题、工具参数与输出、工作区文件内容，以及翻译等任务的答案正文。插件不转发主 Agent 的推理过程。**短内容可能完整发送，脱敏不能保证移除所有秘密。** 如果项目不允许发送这些材料，请在处理前停用插件。详见[数据边界](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.md#data-boundaries)。
 
 验收子 Agent 的系统与指令上下文经过精简：与当前验收无关的项目指令（如 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursorrules`）、开发专用预设、进度/计划/委派提示和插件重复注入不会进入 verifier；宿主的安全与权限约束、验收判定协议和检查工具保留。verifier 不主动读取项目指导，除非用户明确要求或核对需求确实需要；需要时它可以把该文件当作数据按需读取。按需 skill 工具仍可用，但其目录与自动注入不进入 verifier。主 Agent 与普通子 Agent 不受此精简影响。这是指令上下文与工具清单的隔离，不是文件访问沙箱或权限隔离：verifier 使用主 Agent 的工作目录，实际读取权限由宿主和继承的工具决定，插件不新增跨项目访问控制。
 
@@ -291,7 +314,7 @@ flowchart TD
 
 ## 常见问题
 
-**在哪里看到 FortisLoop 状态？** 网页对话的回复中有验收行，需要 DSH 网页连接服务。无界面运行时查看 [DSH 进程日志](docs/usage.md#logs-and-diagnostics)。
+**在哪里看到 FortisLoop 状态？** 网页对话的回复中有验收行，需要 DSH 网页连接服务。无界面运行时查看 [DSH 进程日志](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#logs-and-diagnostics)。
 
 **`verify_task` 会显示 FortisLoop 状态行吗？** 会。主 Agent 成功启动验收后，调用该工具的位置会显示与停止时验收相同文案、同样可展开活动的 `FortisLoop` 状态行，包括 `reviewing` 和随后的终态。它使用同一个验收服务、同一个 verifier 和同一条状态路由，共享每轮 8 次验收预算，也写同一状态日志与 metrics。未启动时工具返回 `isError`，不显示行，也不耗预算。参数为空；插件不提供指定候选或范围的参数。已启动后的错误产生 `error` 终态行与工具错误，绝不批准。这次验收从不自动 steer；`PASS` 只覆盖本次核查范围与该时刻的证据，不是任务完成。
 
@@ -299,10 +322,10 @@ flowchart TD
 
 **验收会读取别的项目吗？** 插件只从当前根会话的任务与工作区选取证据，`PASS` 的复用按会话与项目根目录隔离；没有可靠工作区或身份信息时不跨边界复用。它不提供项目文件沙箱：verifier 继承主 Agent 的工作目录、工具和运行权限，基础权限决定它实际能读取什么，跨项目运行时隔离尚未实测。需要严格隔离时，请使用宿主的工作区与权限设置。
 
-**明明跑过测试，为什么仍未验证？** 识别到测试要求后，插件检查最后一次已识别修改之后的最新测试记录。修改前的结果、未识别的自定义命令或仅有文字声明都可能不够。见[测试证据](docs/usage.md#test-evidence)。
+**明明跑过测试，为什么仍未验证？** 识别到测试要求后，插件检查最后一次已识别修改之后的最新测试记录。修改前的结果、未识别的自定义命令或仅有文字声明都可能不够。见[测试证据](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#test-evidence)。
 
-**怎么稳定复现反馈和复验？** 真实模型可能第一次就完成任务。可运行[宿主测试](CONTRIBUTING.md#tests-and-checks)，或查看[离线评测](eval/offline/README.md)中的脚本化用例。
+**怎么稳定复现反馈和复验？** 真实模型可能第一次就完成任务。可运行[宿主测试](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.md#tests-and-checks)，或查看[离线评测](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/eval/offline/README.md)中的脚本化用例。
 
 ## 文档导航
 
-[使用指南](docs/usage.md) · [插件详情](docs/DETAIL.md) · [架构与协议](docs/architecture.md) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
+[使用指南](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md) · [插件详情](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/DETAIL.md) · [架构与协议](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.md) · [贡献指南](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CONTRIBUTING.md) · [更新日志](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CHANGELOG.md) · [MIT 许可证](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/LICENSE)

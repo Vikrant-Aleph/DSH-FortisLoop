@@ -96,9 +96,9 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 ## 文档同步
 
-默认中文用 `.md`，英文用 `.en.md`。同步修改两种语言，保持标题层级与顺序、示例、默认值、限制和版本一致。顶部保留语言切换，正文链接指向同语言版本，保留被引用的锚点。英文文档不含汉字（U+3400 至 U+9FFF）。
+默认中文用 `.md`，英文用 `.en.md`。同步修改两种语言，保持标题层级与顺序、示例、默认值、限制和版本一致。顶部保留语言切换，正文链接指向同语言版本，保留被引用的锚点；README 使用绝对 GitHub URL 引用标志、同语言文档和页内锚点，便于 npm 页面加载。英文文档不含汉字（U+3400 至 U+9FFF）。
 
-- [README](README.md)：保留本地标志、一级标题、标语、语言切换和 MIT、DSH、Node 三个静态徽章。开篇依次为简介、安装方式、安装前后发生了什么。只保留四张本地化 Mermaid 图：两张区分默认循环和开启后的停止时循环，另一张说明主 Agent 直接调用无参数 `verify_task` 的主动验收（阶段与入口无关、共享验收服务与预算、同范围合流、可靠 `PASS` 复用、不自动 steer、仅主 Agent 可用、操作前 PASS 与操作后增量复验），第四张说明多 Agent 并行时的停止时验收（同一门控也约束 `verify_task` 启动）。正式版文档使用 `v0.1.0`、`dsh-fortisloop-0.1.0.tgz` 与 `.tgz.sha256`，历史预发布版另列。固定文案、图形与配色见 `scripts/validate-docs.mjs` 和 `tests/docs/contract.test.ts`，其中包含对「删除 `verify_task`/`trigger`/`callId`/可靠 `PASS` 复用/同范围合流/阶段事实」及「加入旧三参工具、未发布的主动验收、无行/无预算/无阶段说法」的 fail-closed 校验。
+- [README](README.md)：保留标志（绝对 raw URL）、一级标题、标语、绝对语言切换和 MIT、DSH、Node 三个静态徽章。开篇依次为简介、安装方式、安装前后发生了什么。只保留四张本地化 Mermaid 图：两张区分默认循环和开启后的停止时循环，另一张说明主 Agent 直接调用无参数 `verify_task` 的主动验收（阶段与入口无关、共享验收服务与预算、同范围合流、可靠 `PASS` 复用、不自动 steer、仅主 Agent 可用、操作前 PASS 与操作后增量复验），第四张说明多 Agent 并行时的停止时验收（同一门控也约束 `verify_task` 启动）。正式版文档使用 `v0.1.0`、`dsh-fortisloop-0.1.0.tgz` 与 `.tgz.sha256`，历史预发布版另列。固定文案、图形与配色见 `scripts/validate-docs.mjs` 和 `tests/docs/contract.test.ts`，其中包含对「删除 `verify_task`/`trigger`/`callId`/可靠 `PASS` 复用/同范围合流/阶段事实」及「加入旧三参工具、未发布的主动验收、无行/无预算/无阶段说法」的 fail-closed 校验。
 - [使用指南](docs/usage.md)写安装、兼容性、配置、状态、`verify_task`、排障；[架构说明](docs/architecture.md)写统一验收服务、阶段/范围/指纹、verifier 指令隔离、协议、模板、数据边界与槽位细节。[插件详情](docs/DETAIL.md)只用文字，保持在 200 至 10,000 字符且不超过 1 MiB。用户可见变化与发布负责人协调，同步写入两份更新日志（当前无待发布变更时 `## [Unreleased]` 保留空占位；本次 0.1.0 已迁入 `## [0.1.0] - 2026-12-28`）；纯文档整理不记版本变更。已发布历史不得改写。
 - `assets/fortisloop.svg` 与 `icon.svg` 须逐字节一致。保留 560×560 画布、`viewBox="25 31 560 560"` 和无障碍标题，不加可见文本、脚本、样式或外部资源。新增包内文档或资产时核对 `package.json` 的 `files`、`scripts/verify-pack.mjs` 与相应测试。
 
@@ -106,7 +106,7 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 ## <a id="release"></a>发布流程
 
-普通提交和改版本号都不会发布。`.github/workflows/ci.yml` 针对 PR 和 `main` 推送运行检查，排除 `v*` 标签，并上传 `release-preview` 供审阅。`.github/workflows/release.yml` 只由推送 `v*` 标签触发，发布到 GitHub，不发布到 npm。
+普通提交和改版本号都不会发布。`.github/workflows/ci.yml` 针对 PR 和 `main` 推送运行检查，排除 `v*` 标签，并上传 `release-preview` 供审阅。`.github/workflows/release.yml` 只由推送 `v*` 标签触发；该工作流只创建 GitHub Release，不执行 npm publish。
 
 两个工作流都在 `ubuntu-latest` 上用上述工具链和冻结锁文件安装，依次检查格式、lint、类型、构建、覆盖率、文档、宿主、打包和渲染。它们逐项调用脚本，并未执行本地 `pnpm verify` 最后的 `pnpm eval:offline:check`。
 
