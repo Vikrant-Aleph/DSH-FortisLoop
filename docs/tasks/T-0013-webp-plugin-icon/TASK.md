@@ -38,3 +38,5 @@
 - 删除 `assets/fortisloop.svg`，`package.json files`、打包/文档校验和测试不再引用或要求该旧文件；当前包内只包含 `icon.webp` 作为图标；
 - 本机 `desktop` 安装副本也删除 `assets/fortisloop.svg` 与空 `assets/` 目录、更新 README 顶部并移除清单中的旧资产；
 - 旧图标的历史文字仅留在历史更新日志/任务记录中作为审计信息。具体修正、验证与最终发布状态以 [T-0014](../T-0014-release-0.1.1/TASK.md) 及其实施报告为准。
+
+**发布结果（2026-12-28）**：DSH-FortisLoop `0.1.1` 的 GitHub Release 已发布，`v0.1.1` 标签指向 `c35e6c8`；README 中英文顶部与包内插件图标统一为 `icon.webp`，旧 `icon.svg`、`assets/fortisloop.svg` 已从仓库、发布包和本机 `desktop` 安装副本移除。npm 暂未发布，由用户稍后自行发布；完整证据见 [T-0014 REPORT-001](../T-0014-release-0.1.1/REPORT-001.md)。

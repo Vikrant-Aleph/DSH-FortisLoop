@@ -1,6 +1,6 @@
 # T-0014：发布 DSH-FortisLoop 0.1.1
 
-> 状态：**修正后的发布候选已完成本地完整验证，等待独立验收与 GitHub Release 发布**。用户于 2026-12-28 明确要求「发布新版 0.1.1，包含所有改动」；随后确认**暂不发布 npm，npm 稍后由用户自行发布**，并要求把 README 等所有图标都换成新图、删除旧图标文件。授权范围为从当前已修正工作区构建正式 `0.1.1`，发布 GitHub `v0.1.1` Release；明确不包含 npm publish、修改已发布标签/资产、重发旧版本或改变 DSH 兼容声明。
+> 状态：**已发布 GitHub Release `v0.1.1`（2026-12-28T12:58:15Z，非草稿、非预发布）**。远端 `main` 与 `v0.1.1` 标签均指向 `c35e6c8f08d75af19d133c7024e9710073676b16`；npm 未发布，留给用户稍后自行发布。实际发布证据见 [REPORT-001.md](REPORT-001.md)。用户于 2026-12-28 明确要求「发布新版 0.1.1，包含所有改动」；随后确认**暂不发布 npm，npm 稍后由用户自行发布**，并要求把 README 等所有图标都换成新图、删除旧图标文件。授权范围为从修正后的工作区构建正式 `0.1.1`，发布 GitHub `v0.1.1` Release；明确不包含 npm publish、修改已发布标签/资产、重发旧版本或改变 DSH 兼容声明。
 >
 > 历史边界：首次发布候选已提交并推送 `fcbc5bd3f39bd51f11b53a42cce96e24d8bfd0c6` 到 `origin/main`，其 README/CHANGELOG 仍声称 `0.1.1` 可在 npm 获取且 README/旧 `assets/fortisloop.svg` 尚未彻底切换。该提交没有标签或 GitHub Release。用户澄清后，本次用后续提交修正这些内容，再独立验收并给修正后的 HEAD 打 `v0.1.1`。首轮报告保留在 [IMPLEMENTATION-001.md](IMPLEMENTATION-001.md)，修正范围与证据见 [IMPLEMENTATION-002.md](IMPLEMENTATION-002.md)。
 
@@ -35,7 +35,10 @@
 - T-0012 的 [VALIDATION-001.md](../T-0012-verifier-settings/VALIDATION-001.md) 记录隔离环境真实 DSH Desktop `0.4.0-rc.1` 与无头 Edge 的 39 项行为检查通过；由原任务维护，不因发布改写。
 - T-0013 记录 WebP 为 1254×1254、252,454 bytes、alpha 与源 PNG 最大误差 0；本机 `desktop` 安装副本只有 `icon.webp`，旧图标文件均不存在。
 
-## 尚未执行（本记录生成时）
+## 最终发布结果（发布后更新，2026-12-28）
 
-- 修正提交尚未推送；`v0.1.1` 标签、GitHub Release 尚未创建或推送。须重新取得 FortisLoop 明确 `PASS` 后才能执行。
-- npm publish 明确留给用户自行完成；本任务不重试、不修改 npm 凭据，也不在 GitHub Release 说明或文档中宣称 `0.1.1` 已在 npm。发布后须核对远端标签/提交、GitHub Release 非草稿/非 prerelease、双语正文、两个附件与下载校验和。
+- 修正候选暂存后再次调用 FortisLoop `verify_task`，取得明确 `PASS`（仅覆盖给定修正候选与 GitHub-only 发布）。随后提交 `c35e6c8f08d75af19d133c7024e9710073676b16`，推送 `main`，本地/远端标签 `v0.1.1` 均指向该提交，再推送标签触发 Release 工作流。
+- Release 工作流运行 52299592449 成功，`main` CI 运行 21 成功。GitHub Release URL 为 `https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1`；标题 `DSH-FortisLoop v0.1.1`、`draft=false`、`prerelease=false`，正文与 `tests/release/fixtures/v0.1.1-release-notes.md` 一致。
+- 两个 Release 资产存在并已下载核对：`dsh-fortisloop-0.1.1.tgz` 为 588,299 bytes、SHA-256 `d1af24d6fbc6bbd1d5df92816447a76c1c3ae98a9b31910d4251f3b7b475417d`；`.sha256` 文件 91 bytes。下载文件哈希与校验文件一致；对下载的 tgz 独立运行 `verify-pack --tarball` 通过，42 文件，仅含 `icon.webp` 作为图标。CI 构建包与本地 Windows 临时包因 gzip 元数据大小不同而 SHA-256 不同；上游资产校验只以 Release 页面资产及其 `.sha256` 为准。
+- 远端 `main` 的 `README.md`、`README.en.md` 均引用 `https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/icon.webp` 且不含旧 `assets/fortisloop.svg`；该 raw URL 返回 `Content-Type: image/webp`、252,454 bytes，SHA-256 与仓库 `icon.webp` 一致。在 `v0.1.1` 标签快照请求旧 `assets/fortisloop.svg` 的 raw URL 返回 404，包清单也不含 `assets/` 或其他旧图标。
+- npm registry 仍为 `latest=0.1.0`、`beta=0.1.0-beta.6`；本任务未执行 npm publish，挂起的认证进程已取消，npm 由用户自行发布。未移动、重写或删除任何既有标签/资产，未修改 `v0.1.0` 或历史 beta 说明。

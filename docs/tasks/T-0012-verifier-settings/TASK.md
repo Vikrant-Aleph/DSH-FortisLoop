@@ -1,6 +1,8 @@
 # T-0012 · 验收模型与推理强度设置及 FortisLoop 设置页
 
 > 类型：功能增强与文档契约。状态：**未发布、未提交**；功能与独立实测由 settings-ui / settings-host / settings-check 完成，完整构建、校验与本地未发布 tgz 由 lead / settings-package 在隔离副本收尾。版本仍为 `0.1.0`，不发布 npm、不改已发布 fixture 或历史版本说明。
+>
+> 发布后补充（2026-12-28）：本任务的功能、客户端/宿主测试、文档与契约已随 DSH-FortisLoop `0.1.1` 的 GitHub Release 发布（标签 `v0.1.1` 指向 `c35e6c8`）；npm 暂未发布，由用户稍后自行发布。上文“未发布、未提交、版本仍为 0.1.0”是任务执行时的历史状态，实际发布证据见 [T-0014 REPORT-001](../T-0014-release-0.1.1/REPORT-001.md)。
 
 依据：用户要求在本地 DSH-FortisLoop 的设置界面新增 FortisLoop 设置页，可选择独立验收使用的模型和推理强度；未设置时各自跟随当前会话。本文件由 settings-doc 维护，只记录文档、契约测试与发布断言范围；实施与验证记录见 [IMPLEMENTATION-001.md](IMPLEMENTATION-001.md)，真实 Desktop 隔离实测见 [VALIDATION-001.md](VALIDATION-001.md)（由 settings-check 维护，本任务不改）。
 
