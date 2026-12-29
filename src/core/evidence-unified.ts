@@ -1,12 +1,12 @@
 /**
  * Unified task evidence for the passive completion review and the no-argument
  * verify_task tool. Both entries feed the same durable Session events and the
- * same Host-observed workspace state; the trigger only labels the request.
+ * same Host-observed workspace state; stop requests always check completion.
  *
  * The builder is deliberately deterministic: it selects the current task's real
  * user requirement chain, keeps objective execution facts, drops assistant
  * self-report, stale tests and superseded duplicate calls, and derives the
- * review stage from those facts instead of from model prose.
+ * review stage conservatively without treating category matches as execution.
  */
 
 import { createHash } from 'node:crypto'
@@ -2103,8 +2103,58 @@ interface RawResult {
   rawArguments: string
   data: UnknownRecord
   text: string
+  contentIncomplete: boolean
   isErrorEvent: boolean
   final: FinalToolOutcome | undefined
+}
+
+// These exact built-in tools are observations, not commands or generic code.
+// Unknown tools, shells, delegation and writes remain potentially consequential.
+const READ_ONLY_OBSERVATION_TOOLS = new Set([
+  'read',
+  'read_file',
+  'read_image',
+  'glob',
+  'grep',
+  'web_search',
+  'web_fetch',
+  'exa_search',
+  'exa_fetch',
+  'exa_answer',
+  'exa_search_advanced',
+  'exa_find_similar',
+  'websearch',
+  'search_web',
+  'searchweb',
+  'grep_search',
+  'search_files',
+  'search_code',
+  'text_search',
+  'ripgrep',
+  'rg',
+  'find_files',
+  'findfiles',
+  'list_dir',
+  'list_files',
+])
+
+function isPotentialOperation(name: string): boolean {
+  const lower = name.toLowerCase()
+  return (
+    !READ_ONLY_OBSERVATION_TOOLS.has(lower) &&
+    !/^(?:todo|todo_write|update_plan|plan|think|reasoning|scratchpad)(?:_|$)/.test(lower)
+  )
+}
+
+function hasCompleteTextContent(content: unknown): boolean {
+  if (typeof content === 'string') return true
+  return (
+    Array.isArray(content) &&
+    content.every((item) => {
+      const block = asRecord(item)
+      return block?.['type'] === 'text' && typeof block['text'] === 'string'
+    })
+  )
 }
 
 function resultCallId(data: UnknownRecord): string | undefined {
@@ -2614,13 +2664,19 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   }
 
   const rawResults: RawResult[] = []
+  const controlFilter = verificationControlFilter(taskSlice)
+  let operationHistoryIncomplete = false
   for (const event of taskSlice) {
     if (!Number.isFinite(event.seq)) continue
+    if (isVerificationControlEvent(event, controlFilter)) continue
     const data = asRecord(event.data)
     if (data === undefined) continue
     if (event.type === 'tool/result') {
       const callId = resultCallId(data)
-      if (callId === undefined) continue
+      if (callId === undefined) {
+        operationHistoryIncomplete = true
+        continue
+      }
       if (ptcRoots.has(callId)) continue // the outer run_code result duplicates child dispatches
       const call = calls.get(callId)
       const message = asRecord(data['message'])
@@ -2632,15 +2688,22 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
         rawArguments: call?.rawArguments ?? '',
         data,
         text,
+        contentIncomplete: !hasCompleteTextContent(message?.['content']),
         isErrorEvent: message?.['isError'] === true || data['error'] !== undefined,
         final: input.finalOutcomes?.get(callId),
       })
     } else if (event.type === 'tool/ptc-dispatch') {
       const subCallId = asString(data['subCallId'])
-      if (subCallId === undefined) continue
+      if (subCallId === undefined) {
+        operationHistoryIncomplete = true
+        continue
+      }
       const start = ptcStarts.get(subCallId)
       const name = asString(data['name']) ?? start?.name
-      if (name === undefined) continue
+      if (name === undefined) {
+        operationHistoryIncomplete = true
+        continue
+      }
       const rawArguments = ptcArguments(data).length > 0 ? ptcArguments(data) : (start?.rawArguments ?? '')
       const text = readContent(data['content'])
       rawResults.push({
@@ -2650,12 +2713,18 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
         rawArguments,
         data,
         text,
+        contentIncomplete: !hasCompleteTextContent(data['content']),
         isErrorEvent: data['isError'] === true || data['error'] !== undefined,
         final: input.finalOutcomes?.get(subCallId),
       })
     }
   }
   rawResults.sort((left, right) => left.seq - right.seq)
+  const settledCalls = new Set(rawResults.map((raw) => raw.callId))
+  for (const [id, call] of [...calls, ...ptcStarts]) {
+    if (controlFilter.explicit.has(id) || controlFilter.roots.has(id) || ptcRoots.has(id)) continue
+    if (isPotentialOperation(call.name) && !settledCalls.has(id)) operationHistoryIncomplete = true
+  }
   // Full raw objective results (before filtering, truncation or trimming)
   // participate in the freshness revision so two different full transcripts
   // that happen to expose the same truncated fragment never share a cache key.
@@ -2752,15 +2821,13 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   const executedKinds = orderedKinds(
     executedActual.flatMap((attempt) => attempt.matches.flatMap((match) => match.kinds)),
   )
-  const executed = executedActual.some((attempt) =>
-    requiredActionExecuted(requiredIrreversible, attempt.matches, true),
-  )
+  // A category match cannot prove that a particular requested target or
+  // candidate was executed. Leave correspondence to the verifier, which sees
+  // the actual observations below; a successful unrelated push is not enough.
+  const executed = false
   const irreversibleRequired = requiredIrreversible.length > 0
-  const stage: VerificationStage = irreversibleRequired
-    ? executed
-      ? 'post-action'
-      : 'pre-action'
-    : 'completion'
+  const stage: VerificationStage =
+    input.trigger !== 'completion' && input.pendingAction !== undefined ? 'pre-action' : 'completion'
   let irreversible: IrreversibleState | undefined
   if (irreversibleRequired || allIrreversibleAttempts.length > 0) {
     const summaryParts: string[] = []
@@ -2780,7 +2847,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
         )
       } else {
         summaryParts.push(
-          'No successful execution of the requested operation was observed; only prerequisites can be reviewed before the action.',
+          'Correspondence between the requested operation and observed calls is not established; inspect the actual evidence.',
         )
       }
     } else {
@@ -2999,6 +3066,117 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   const evidence: EvidenceRecord[] = drafts.map((draft, index) => toolEvidenceRecord(draft, `E${index + 1}`))
   const gate = computeTestGate(evidence, requiresTests)
 
+  // Reserve history for all potentially consequential calls before adding
+  // ordinary reads. Names/arguments, not command keywords, define coverage;
+  // these are observations, never proof of the intended downstream effect.
+  const observationResults = rawResults
+  const consequential = observationResults.filter((raw) => isPotentialOperation(raw.name))
+  const readOnly = observationResults.filter((raw) => !isPotentialOperation(raw.name))
+  const toObservation = (raw: RawResult) => {
+    const exitCode = parseExitCode(raw.text, raw.final)
+    const callId = safeExcerpt(raw.callId, 200)
+    const tool = safeExcerpt(raw.name, 200)
+    const observedInput = safeExcerpt(raw.rawArguments, 1200)
+    const output = safeExcerpt(raw.text, 1200)
+    const incompleteIdentity =
+      callId.length === 0 ||
+      tool.length === 0 ||
+      observedInput.length === 0 ||
+      callId !== cleanText(raw.callId) ||
+      tool !== cleanText(raw.name) ||
+      observedInput !== cleanText(raw.rawArguments)
+    if (isPotentialOperation(raw.name) && incompleteIdentity) operationHistoryIncomplete = true
+    return {
+      seq: raw.seq,
+      callId,
+      tool,
+      input: observedInput,
+      output,
+      ok: !(raw.final?.isError ?? raw.isErrorEvent) && (exitCode === undefined || exitCode === 0),
+      ...(incompleteIdentity || raw.contentIncomplete || output !== cleanText(raw.text)
+        ? { truncated: true }
+        : {}),
+    }
+  }
+  type Observation = ReturnType<typeof toObservation>
+  const consequentialEntries: { observation: Observation; raw: RawResult }[] = []
+  for (const raw of consequential) {
+    if (consequentialEntries.length >= 96) {
+      operationHistoryIncomplete = true
+      continue
+    }
+    consequentialEntries.push({ observation: toObservation(raw), raw })
+  }
+  const compactObservation = (entry: { observation: Observation; raw: RawResult }): Observation => {
+    const output = safeExcerpt(entry.raw.text, 80)
+    return output === entry.observation.output
+      ? entry.observation
+      : { ...entry.observation, output, truncated: true }
+  }
+  const measure = (observation: Observation): number => JSON.stringify(observation).length + 1
+  const observationLimit = 48_000
+  // Compact output across the retained inventory before dropping a record.
+  // Otherwise early verbose output can falsely imply that later complete calls
+  // (including ordinary tests) cannot be represented within the same budget.
+  let retainedConsequential = consequentialEntries.map((entry) => entry.observation)
+  const fullBytes = retainedConsequential.reduce((total, observation) => total + measure(observation), 0)
+  let remainingObservationBudget = observationLimit - fullBytes
+  if (remainingObservationBudget < 0) {
+    retainedConsequential = consequentialEntries.map(compactObservation)
+    remainingObservationBudget =
+      observationLimit - retainedConsequential.reduce((total, observation) => total + measure(observation), 0)
+  }
+  const operationObservations: Observation[] = []
+  if (remainingObservationBudget >= 0) {
+    operationObservations.push(...retainedConsequential)
+  } else {
+    for (const observation of retainedConsequential) {
+      const size = measure(observation)
+      if (remainingObservationBudget < size) {
+        operationHistoryIncomplete = true
+        continue
+      }
+      operationObservations.push(observation)
+      remainingObservationBudget -= size
+    }
+  }
+  let observationBytes = operationObservations.reduce((total, observation) => total + measure(observation), 0)
+  for (const raw of readOnly.slice(-24)) {
+    const observation = toObservation(raw)
+    const size = JSON.stringify(observation).length + 1
+    if (observationBytes + size > observationLimit) continue
+    operationObservations.push(observation)
+    observationBytes += size
+  }
+  operationObservations.sort((a, b) => a.seq - b.seq)
+  const candidateSource =
+    input.candidateObservation === undefined ? undefined : safeExcerpt(input.candidateObservation.source, 200)
+  const candidateContent =
+    input.candidateObservation === undefined
+      ? undefined
+      : safeExcerpt(input.candidateObservation.content, 4000)
+  const candidateIdentity =
+    input.candidateObservation?.stableIdentity === undefined
+      ? undefined
+      : safeExcerpt(input.candidateObservation.stableIdentity, 256)
+  const candidateObservation =
+    input.candidateObservation === undefined
+      ? undefined
+      : {
+          source: candidateSource as string,
+          content: candidateContent as string,
+          ...(candidateIdentity === undefined ? {} : { stableIdentity: candidateIdentity }),
+          reliable:
+            input.candidateObservation.reliable &&
+            candidateSource === cleanText(input.candidateObservation.source) &&
+            candidateContent === cleanText(input.candidateObservation.content) &&
+            (input.candidateObservation.stableIdentity === undefined ||
+              candidateIdentity === cleanText(input.candidateObservation.stableIdentity)),
+        }
+  const operationKey = input.pendingAction === undefined ? undefined : sha256(input.pendingAction.description)
+  const pendingDescription =
+    input.pendingAction === undefined ? undefined : safeExcerpt(input.pendingAction.description, 4000)
+
   // Prior PASS reuse and recheck groups.
   const evidenceRevision = sha256(
     JSON.stringify({
@@ -3006,6 +3184,18 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
       workspaceChanges,
       artifacts,
       rawObjectiveDigest,
+      operationHistoryIncomplete,
+      observations: observationResults.map((raw) => [
+        raw.seq,
+        raw.callId,
+        raw.name,
+        raw.rawArguments,
+        raw.text,
+        raw.isErrorEvent,
+        raw.final ?? null,
+      ]),
+      candidateObservation: input.candidateObservation ?? null,
+      operationKey: operationKey ?? null,
       fullArtifactHashes,
       deliverable: deliverable ?? null,
     }),
@@ -3020,14 +3210,15 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
       ]),
     ),
   )
-  // Stable work boundary: only effective requirements and final objective
-  // evidence advance it. Control calls (verify_task, action review, own
-  // verifier subagent records), assistant self-report and raw step/turn
-  // metadata never do, so two verify_task calls on the same work state match.
+  // Stable work boundary: effective requirements and actual tool observations
+  // advance it. Verification controls and raw step/turn metadata never do.
+  // Include observations not selected as conventional evidence so an unknown
+  // third-party operation can be referenced without a command allowlist.
   const boundarySeq = Math.max(
     -1,
     ...requirements.map((record) => record.seq as number),
     ...evidence.map((record) => record.seq),
+    ...observationResults.map((record) => record.seq),
   )
   const workspaceReliable =
     workspaceAvailable &&
@@ -3038,6 +3229,8 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   const sameIdentity =
     previousPass !== undefined &&
     previousPass.scope.taskKey === taskKey &&
+    previousPass.scope.stage === stage &&
+    previousPass.scope.operationKey === operationKey &&
     previousPass.fingerprint.verifierKey === input.verifierKey &&
     input.sessionId !== undefined &&
     input.projectRoot !== undefined &&
@@ -3047,15 +3240,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     previousPass !== undefined &&
     previousPass.fingerprint.evidenceRevision === evidenceRevision &&
     previousPass.fingerprint.boundarySeq === boundarySeq
-  // Post-action rechecks are incremental in scope even when the workspace
-  // fingerprint is unavailable (for example after a shell push). This marks
-  // new results and recheck focus; it never authorizes reusing a pre-action
-  // PASS, which canReusePass still rejects (workspace-unavailable and
-  // stage-incompatible).
-  const postActionRecheck =
-    stage === 'post-action' && previousPass !== undefined && previousPass.scope.stage === 'pre-action'
-  const canReuseBaseline =
-    !input.forceFull && sameIdentity && (workspaceReliable || sameWindow || postActionRecheck)
+  const canReuseBaseline = !input.forceFull && sameIdentity && (workspaceReliable || sameWindow)
   const mode: VerificationMode = canReuseBaseline ? 'incremental' : 'full'
   const sinceSeq =
     mode === 'incremental' && previousPass !== undefined ? previousPass.scope.boundarySeq : null
@@ -3129,6 +3314,7 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
   }
   const scope: ReviewScope = {
     taskKey,
+    ...(operationKey === undefined ? {} : { operationKey }),
     stage,
     mode,
     requirementIds,
@@ -3143,7 +3329,15 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     requirementRevision,
     evidenceRevision,
     gate,
-    ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+    operationHistoryIncomplete,
+    ...(input.workspace === undefined
+      ? {}
+      : {
+          workspace:
+            candidateObservation?.reliable === false
+              ? { ...input.workspace, reliable: false }
+              : input.workspace,
+        }),
     ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
   })
   const truncated: EvidenceTruncation = {
@@ -3165,6 +3359,13 @@ export function buildVerificationSnapshot(input: VerificationSnapshotInput): Evi
     ...(artifacts.length === 0 ? {} : { artifacts }),
     ...(workspaceChanges.length === 0 ? {} : { workspaceChanges }),
     ...(irreversible === undefined ? {} : { irreversible }),
+    ...(pendingDescription === undefined ? {} : { pendingAction: { description: pendingDescription } }),
+    ...(input.pendingAction !== undefined && pendingDescription !== cleanText(input.pendingAction.description)
+      ? { pendingActionTruncated: true as const }
+      : {}),
+    ...(operationObservations.length === 0 ? {} : { operationObservations }),
+    ...(operationHistoryIncomplete ? { operationHistoryIncomplete: true as const } : {}),
+    ...(candidateObservation === undefined ? {} : { candidateObservation }),
     ...(previousFindings.length === 0 ? {} : { previousFindings }),
     ...(truncatedAny ? { truncated } : {}),
     scope,
@@ -3187,6 +3388,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
     input.workspace.fingerprint.length > 0
   if (!workspaceReliable) blockers.push('workspace-unavailable')
   if (input.gate.required && !input.gate.satisfied) blockers.push('gate-changed')
+  if (input.operationHistoryIncomplete === true) blockers.push('incomplete-pass-scope')
   const workspace = workspaceReliable ? input.workspace?.fingerprint : undefined
   const gateState: EvidenceFingerprint['gate'] = !input.gate.required
     ? 'not-required'
@@ -3199,6 +3401,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
       sessionId: input.sessionId ?? null,
       projectRoot: input.projectRoot ?? null,
       taskKey: input.scope.taskKey,
+      operationKey: input.scope.operationKey ?? null,
       stage: input.scope.stage,
       requirementIds: input.scope.requirementIds,
       requirementRevision: input.requirementRevision,
@@ -3206,6 +3409,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
       workspace: workspace ?? null,
       boundarySeq: input.scope.boundarySeq,
       gate: gateState,
+      operationHistoryIncomplete: input.operationHistoryIncomplete === true,
       focus: input.scope.focus,
       ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
     }),
@@ -3222,6 +3426,7 @@ export function computeEvidenceFingerprint(input: EvidenceFingerprintInput): Evi
     ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
     boundarySeq: input.scope.boundarySeq,
     gate: gateState,
+    ...(input.operationHistoryIncomplete === true ? { operationHistoryIncomplete: true } : {}),
     cacheable,
     blockers,
   }
@@ -3262,6 +3467,7 @@ export function canReusePass(
   if (prevScope.taskKey !== scope.taskKey || prevFp.taskKey !== scope.taskKey) blockers.add('task-changed')
   if (prevFp.requirementRevision !== fp.requirementRevision) blockers.add('requirements-changed')
   if (!sameStringArray(prevScope.requirementIds, scope.requirementIds)) blockers.add('scope-changed')
+  if (prevScope.operationKey !== scope.operationKey) blockers.add('scope-changed')
   // A pre-action PASS only reviewed prerequisites. It can never serve as a
   // post-action PASS after the real action ran, even if other factors match.
   if (prevScope.stage !== scope.stage) {
@@ -3273,6 +3479,10 @@ export function canReusePass(
   if (scope.focus.unresolved.length > 0) blockers.add('unresolved-findings')
   if (prevScope.focus.unresolved.length > 0) blockers.add('unresolved-findings')
   if ((current.previousFindings?.length ?? 0) > 0) blockers.add('unresolved-findings')
+  if (current.pendingActionTruncated === true) blockers.add('incomplete-pass-scope')
+  if (fp.operationHistoryIncomplete === true || prevFp.operationHistoryIncomplete === true) {
+    blockers.add('incomplete-pass-scope')
+  }
   const sameWindow =
     prevFp.evidenceRevision === fp.evidenceRevision &&
     prevFp.boundarySeq === fp.boundarySeq &&

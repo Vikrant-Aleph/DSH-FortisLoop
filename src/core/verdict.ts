@@ -12,6 +12,7 @@ import type {
   VerificationResult,
   VerdictKind,
 } from './types.js'
+import { parsePostActionCorrespondence, type PostActionCorrespondence } from './post-action.js'
 
 /** Maximum lengths keep every accepted result bounded and make feedback predictable. */
 export const MAX_SUMMARY_CHARS = 600
@@ -41,6 +42,175 @@ const CLARIFICATION_OPTIONAL_KEYS = ['recommendation'] as const
 export type VerdictFailureCode = Extract<ReviewErrorCode, 'invalid-json' | 'invalid-verdict'>
 export type VerdictParseResult =
   { ok: true; verdict: VerificationResult } | { ok: false; code: VerdictFailureCode }
+
+/** Private verifier metadata; it is never included in the public five-field result. */
+export interface StageInconsistency {
+  kind: 'pending-action-deferral'
+  requirementId: string
+  operationKey: string
+}
+export interface PreActionAssessment {
+  kind: 'pre-action-ready'
+  operationKey: string
+  observationSeqs: number[]
+  boundStableCandidateId?: string
+}
+
+export type VerifierResponse =
+  | {
+      ok: true
+      verdict: VerificationResult
+      stageInconsistency?: StageInconsistency
+      stageAssessment?: PreActionAssessment
+      postActionCorrespondence?: PostActionCorrespondence
+    }
+  | { ok: false; code: VerdictFailureCode }
+
+export function parseVerifierResponse(rawText: string): VerifierResponse {
+  let value: unknown
+  try {
+    value = JSON.parse(rawText)
+  } catch {
+    return { ok: false, code: 'invalid-json' }
+  }
+  if (!isRecord(value) || !Object.hasOwn(value, 'result')) return parseVerificationResult(rawText)
+  if (hasDuplicateJsonKeys(rawText)) return { ok: false, code: 'invalid-verdict' }
+  if (exactKeys(value, ['result', 'postActionCorrespondence']) && countTopLevelMembers(rawText) === 2) {
+    const parsed = parseVerificationResult(JSON.stringify(value['result']))
+    if (!parsed.ok) return parsed
+    const correspondence = parsePostActionCorrespondence(value['postActionCorrespondence'])
+    return correspondence === undefined
+      ? { ok: false, code: 'invalid-verdict' }
+      : { ok: true, verdict: parsed.verdict, postActionCorrespondence: correspondence }
+  }
+  if (exactKeys(value, ['result', 'stageAssessment']) && countTopLevelMembers(rawText) === 2) {
+    const parsed = parseVerificationResult(JSON.stringify(value['result']))
+    if (!parsed.ok) return parsed
+    const assessment = value['stageAssessment']
+    if (
+      parsed.verdict.verdict !== 'PASS' ||
+      !isRecord(assessment) ||
+      !exactKeys(assessment, ['kind', 'operationKey', 'observationSeqs'], ['boundStableCandidateId']) ||
+      assessment['kind'] !== 'pre-action-ready' ||
+      typeof assessment['operationKey'] !== 'string' ||
+      assessment['operationKey'].length === 0 ||
+      assessment['operationKey'].length > 100 ||
+      (Object.hasOwn(assessment, 'boundStableCandidateId') &&
+        (typeof assessment['boundStableCandidateId'] !== 'string' ||
+          assessment['boundStableCandidateId'].length === 0 ||
+          assessment['boundStableCandidateId'].length > 200)) ||
+      !Array.isArray(assessment['observationSeqs']) ||
+      assessment['observationSeqs'].length > 120 ||
+      !assessment['observationSeqs'].every(
+        (seq: unknown) => Number.isSafeInteger(seq) && (seq as number) >= 0,
+      ) ||
+      new Set(assessment['observationSeqs']).size !== assessment['observationSeqs'].length
+    ) {
+      return { ok: false, code: 'invalid-verdict' }
+    }
+    return {
+      ok: true,
+      verdict: parsed.verdict,
+      stageAssessment: {
+        kind: 'pre-action-ready',
+        operationKey: assessment['operationKey'],
+        observationSeqs: assessment['observationSeqs'] as number[],
+        ...(typeof assessment['boundStableCandidateId'] === 'string'
+          ? { boundStableCandidateId: assessment['boundStableCandidateId'] }
+          : {}),
+      },
+    }
+  }
+  if (!exactKeys(value, ['result', 'stageInconsistency']) || countTopLevelMembers(rawText) !== 2) {
+    return { ok: false, code: 'invalid-verdict' }
+  }
+  const parsed = parseVerificationResult(JSON.stringify(value['result']))
+  if (!parsed.ok) return parsed
+  const signal = value['stageInconsistency']
+  if (
+    !isRecord(signal) ||
+    !exactKeys(signal, ['kind', 'requirementId', 'operationKey']) ||
+    signal['kind'] !== 'pending-action-deferral' ||
+    typeof signal['requirementId'] !== 'string' ||
+    signal['requirementId'].length === 0 ||
+    signal['requirementId'].length > 100 ||
+    typeof signal['operationKey'] !== 'string' ||
+    signal['operationKey'].length === 0 ||
+    signal['operationKey'].length > 100 ||
+    parsed.verdict.verdict === 'PASS'
+  ) {
+    return { ok: false, code: 'invalid-verdict' }
+  }
+  return {
+    ok: true,
+    verdict: parsed.verdict,
+    stageInconsistency: {
+      kind: 'pending-action-deferral',
+      requirementId: signal['requirementId'],
+      operationKey: signal['operationKey'],
+    },
+  }
+}
+
+/** JSON.parse discards duplicate keys, including inside the private envelope. */
+function hasDuplicateJsonKeys(text: string): boolean {
+  let i = 0
+  const ws = (): void => {
+    while (/\s/.test(text[i] ?? '') && i < text.length) i++
+  }
+  const string = (): string => {
+    const start = i++
+    while (i < text.length) {
+      if (text[i] === '\\') {
+        i += 2
+        continue
+      }
+      if (text[i++] === '"') break
+    }
+    return JSON.parse(text.slice(start, i)) as string
+  }
+  const value = (): boolean => {
+    ws()
+    if (text[i] === '"') {
+      string()
+      return false
+    }
+    if (text[i] === '{') {
+      i++
+      ws()
+      const keys = new Set<string>()
+      while (text[i] !== '}') {
+        ws()
+        const key = string()
+        if (keys.has(key)) return true
+        keys.add(key)
+        ws()
+        i++
+        if (value()) return true
+        ws()
+        if (text[i] !== ',') break
+        i++
+      }
+      i++
+      return false
+    }
+    if (text[i] === '[') {
+      i++
+      ws()
+      while (text[i] !== ']') {
+        if (value()) return true
+        ws()
+        if (text[i] !== ',') break
+        i++
+      }
+      i++
+      return false
+    }
+    while (i < text.length && !/[\s,}\]]/.test(text[i] as string)) i++
+    return false
+  }
+  return value()
+}
 
 type UnknownRecord = Record<string, unknown>
 

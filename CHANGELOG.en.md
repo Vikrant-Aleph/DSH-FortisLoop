@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-30
+
+### Changed
+
+- `verify_task` still accepts no arguments and now accepts an optional `pending_action` string describing the proposed operation, target, and expected effects. This description is not authorization or proof of execution. Pre-action and completion checks distinguish pending steps from actual execution evidence.
+- DSH Chat mode automatically bypasses FortisLoop verification per session while preserving settings; Agent mode continues to use verification.
+
+### Fixed
+
+- A historical success of the same action kind no longer by itself establishes that the current operation completed; a pass must not be reused when changed requirements, candidate, workspace, or evidence invalidate it.
+- Pre-action review no longer treats unknown consequential operation history as readiness approval when critical information is missing or records exceed the retention bound; it returns unverified and asks for history to be established first. When a different-scope pre-action review is in flight for the same turn, the stop-time check waits and independently checks full delivery instead of reusing the readiness verdict.
+
 ## [0.1.3] - 2026-12-29
 
 ### Added

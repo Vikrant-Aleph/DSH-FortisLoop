@@ -10,8 +10,10 @@
 
 import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -29,7 +31,12 @@ import {
   resolveConfig,
 } from './core/config.js'
 import { FortisLoopController } from './core/controller.js'
-import { isAnswerTask, isMainAgentHeader, isSubagentMessageSourceKind } from './core/evidence.js'
+import {
+  isAnswerTask,
+  isMainAgentHeader,
+  isSubagentMessageSourceKind,
+  MAX_PENDING_ACTION_CHARS,
+} from './core/evidence.js'
 import { selectVerificationTaskEvents } from './core/evidence-unified.js'
 import {
   formatCacheHitRate,
@@ -47,6 +54,7 @@ import {
 import type {
   ActivityReporter,
   ArtifactReader,
+  CandidateObservation,
   EventLike,
   EvidenceSnapshot,
   FinalToolOutcome,
@@ -58,7 +66,7 @@ import type {
   VerifyResult,
 } from './core/types.js'
 import { redactSecrets } from './core/redact.js'
-import { enforceTestGate, parseVerificationResult } from './core/verdict.js'
+import { enforceTestGate, parseVerifierResponse } from './core/verdict.js'
 import {
   prepareVerifierSelection,
   type ResolveVerifierCallConfig,
@@ -78,7 +86,7 @@ const STEER_SOURCE_KIND = 'fortisloop-review'
 const STATUS_ROUTE_PATH = '/api/fortisloop.status'
 /** Never load an unbounded file into the plugin process; the artifact builder bounds it again. */
 const MAX_ARTIFACT_READ_BYTES = 131_072
-/** Name of the one main-Agent-only, statically parameterless verification tool. */
+/** Name of the one main-Agent-only verification tool. */
 export const VERIFY_TASK_TOOL_NAME = 'verify_task'
 
 /**
@@ -163,6 +171,31 @@ function optionalService<T>(ctx: Context, name: string): T | undefined {
   } catch {
     return undefined
   }
+}
+
+interface AgentPresetsLike {
+  composedPreset?: (context: Context) => string | undefined
+  presetForSession?: (session: unknown) => string | null
+}
+
+/** Native Chat is the shipped `chat` preset, not a model or conversation heuristic. */
+export function isChatSession(ctx: Context, session: unknown, agent?: Agent): boolean {
+  const presets = optionalService<AgentPresetsLike>(ctx, 'agentPresets')
+  try {
+    const composed = agent === undefined ? undefined : presets?.composedPreset?.(agent.ctx)
+    // A composed identity is authoritative before the selection is logged and
+    // during the rebind preceding a committed selection.
+    if (typeof composed === 'string') return composed === 'chat'
+    const recorded = presets?.presetForSession?.(session)
+    if (typeof recorded === 'string') return recorded === 'chat'
+  } catch {
+    // Older hosts without the registry retain their original behavior.
+  }
+  return asRecord(asRecord(session)?.['header'])?.['agentPreset'] === 'chat'
+}
+
+function isChatAgent(ctx: Context, agent: Agent): boolean {
+  return isChatSession(ctx, agent.session, agent)
 }
 
 function formatLogEntry(entry: LogEntry): string {
@@ -474,6 +507,157 @@ export function projectRootOf(agent: Agent): string | undefined {
     return fs.realpathSync(cwd)
   } catch {
     return undefined
+  }
+}
+
+const execFileAsync = promisify(execFile)
+
+/** Bounded read-only Git facts; these identify a candidate, not external execution. */
+export async function readCandidateObservation(root: string | undefined): Promise<
+  | {
+      source: string
+      content: string
+      reliable: boolean
+      stableIdentity?: string
+    }
+  | undefined
+> {
+  if (root === undefined) return undefined
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'core.fsmonitor',
+    GIT_CONFIG_VALUE_0: 'false',
+    GIT_CONFIG_KEY_1: 'protocol.allow',
+    GIT_CONFIG_VALUE_1: 'never',
+    LC_ALL: 'C',
+  }
+  const deadline = Date.now() + 3_000
+  const git = async (...args: string[]): Promise<string> => {
+    const timeout = deadline - Date.now()
+    if (timeout <= 0) throw new Error('git observation timed out')
+    const result = await execFileAsync('git', ['--no-optional-locks', '-C', root, ...args], {
+      env,
+      timeout,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    })
+    return result.stdout
+  }
+  const localConfig = async (key: string): Promise<string> => {
+    try {
+      return await git('config', '--local', '--get-all', key)
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 1) return ''
+      throw error
+    }
+  }
+  const branchName = async (): Promise<string> => {
+    try {
+      return (await git('symbolic-ref', '--quiet', '--short', 'HEAD')).trim()
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 1) return ''
+      throw error
+    }
+  }
+  const routing = async (branch: string): Promise<{ digest: string; resolved: boolean }> => {
+    const branchRemote = branch ? await localConfig(`branch.${branch}.remote`) : ''
+    const branchPushRemote = branch ? await localConfig(`branch.${branch}.pushRemote`) : ''
+    const branchMerge = branch ? await localConfig(`branch.${branch}.merge`) : ''
+    const defaultRemote = await localConfig('remote.pushDefault')
+    const pushDefault = await localConfig('push.default')
+    const selected = (branchPushRemote || defaultRemote || branchRemote).trim()
+    const resolved = selected.length > 0 && !selected.includes('\n') && selected !== '.'
+    const url = resolved ? await localConfig(`remote.${selected}.url`) : ''
+    const pushUrl = resolved ? await localConfig(`remote.${selected}.pushurl`) : ''
+    const pushRefspec = resolved ? await localConfig(`remote.${selected}.push`) : ''
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify([
+          branchRemote,
+          branchPushRemote,
+          branchMerge,
+          defaultRemote,
+          pushDefault,
+          url,
+          pushUrl,
+          pushRefspec,
+        ]),
+      )
+      .digest('hex')
+    return { digest, resolved: resolved && (url.length > 0 || pushUrl.length > 0) }
+  }
+  try {
+    try {
+      await git('rev-parse', '--is-inside-work-tree')
+    } catch (error) {
+      const stderr = (error as { stderr?: unknown }).stderr
+      if (typeof stderr === 'string' && stderr.includes('not a git repository')) return undefined
+      throw error
+    }
+    const head = await git('rev-parse', '--verify', 'HEAD')
+    const tree = await git('rev-parse', '--verify', 'HEAD^{tree}')
+    const tags = await git('for-each-ref', '--format=%(refname) %(objectname) %(*objectname)', 'refs/tags')
+    const committed = await git(
+      'show',
+      '--format=oneline',
+      '--name-status',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-show-signature',
+      '--no-notes',
+      'HEAD',
+      '--',
+    )
+    const branch = await branchName()
+    const route = await routing(branch)
+    const upstreamRef = branch
+      ? (await git('for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`)).trim()
+      : ''
+    const upstream = upstreamRef ? await git('rev-parse', '--verify', upstreamRef) : ''
+    const index = await git('ls-files', '--stage')
+    const headAgain = await git('rev-parse', '--verify', 'HEAD')
+    const tagsAgain = await git(
+      'for-each-ref',
+      '--format=%(refname) %(objectname) %(*objectname)',
+      'refs/tags',
+    )
+    const branchAgain = await branchName()
+    const routeAgain = await routing(branchAgain)
+    const upstreamRefAgain = branchAgain
+      ? (await git('for-each-ref', '--format=%(upstream)', `refs/heads/${branchAgain}`)).trim()
+      : ''
+    const upstreamAgain = upstreamRefAgain ? await git('rev-parse', '--verify', upstreamRefAgain) : ''
+    const indexAgain = await git('ls-files', '--stage')
+    if (
+      head !== headAgain ||
+      tags !== tagsAgain ||
+      branch !== branchAgain ||
+      upstreamRef !== upstreamRefAgain ||
+      upstream !== upstreamAgain ||
+      index !== indexAgain ||
+      route.digest !== routeAgain.digest
+    ) {
+      return { source: 'git', content: 'Git candidate changed during observation', reliable: false }
+    }
+    const digest = createHash('sha256').update(index).digest('hex')
+    const stableIdentity = `sha256:${createHash('sha256')
+      .update(JSON.stringify([head.trim(), tree.trim(), branch, tags, digest, route.digest]))
+      .digest('hex')}`
+    return {
+      source: 'git',
+      content: `HEAD ${head.trim()}\ntree ${tree.trim()}\nbranch ${branch || '(detached)'}\nlocal tags (object and peeled object):\n${tags}\nHEAD changes:\n${committed}\nlocal upstream tracking ref ${upstreamRef || '(none)'} ${upstream.trim()} (not remote state)\nlocal routing sha256:${route.digest} (${route.resolved ? 'local selector found' : 'destination unresolved'}; not proof of effective target or remote state)\nindex sha256:${digest}\nWorktree contents and untracked files not inspected.`,
+      reliable: true,
+      stableIdentity,
+    }
+  } catch {
+    return { source: 'git', content: 'Git candidate observation unavailable', reliable: false }
   }
 }
 
@@ -1368,11 +1552,16 @@ async function verifyWithHost(
       return signal.aborted ? { kind: 'cancelled' } : finish({ kind: 'error', code: 'request-failed' })
     }
     if (stop !== 'completed') return finish({ kind: 'error', code: 'request-failed' })
-    const parsed = parseVerificationResult(subagentOutputText(finished.value))
+    const parsed = parseVerifierResponse(subagentOutputText(finished.value))
     if (!parsed.ok) return finish({ kind: 'error', code: parsed.code })
     return finish({
       kind: 'verdict',
       verdict: enforceTestGate(parsed.verdict, snapshot),
+      ...(parsed.stageInconsistency === undefined ? {} : { stageInconsistency: parsed.stageInconsistency }),
+      ...(parsed.stageAssessment === undefined ? {} : { stageAssessment: parsed.stageAssessment }),
+      ...(parsed.postActionCorrespondence === undefined
+        ? {}
+        : { postActionCorrespondence: parsed.postActionCorrespondence }),
     })
   } catch {
     return signal.aborted ? { kind: 'cancelled' } : finish({ kind: 'error', code: 'request-failed' })
@@ -1437,10 +1626,16 @@ export const VERIFY_TASK_OUTPUT_SCHEMA: JsonSchemaNode = {
   additionalProperties: false,
 }
 
-/** Static empty-parameter schema: the tool takes no model arguments. */
+/** Static schema; the optional candidate is untrusted data, not authorization. */
 const VERIFY_TASK_PARAMETERS: Record<string, unknown> = {
   type: 'object',
-  properties: {},
+  properties: {
+    pending_action: {
+      type: 'string',
+      description:
+        'Optional natural-language description of the proposed action, target and expected effects, at most 1000 characters; data, not criteria or authorization.',
+    },
+  },
   additionalProperties: false,
 }
 
@@ -1449,22 +1644,29 @@ const VERIFY_TASK_PARAMETERS: Record<string, unknown> = {
  * stay separate and deliberately do not repeat this text.
  */
 export const VERIFY_TASK_TOOL_DESCRIPTION =
-  "Independently verify the current work against the user's requirements. Prefer calling this tool before irreversible or externally visible actions, such as publishing releases, pushing version tags, deploying to production, or performing destructive operations. Wait for the verification result before proceeding. Call this tool directly yourself: it runs a fresh independent FortisLoop verifier Agent with the inherited tools and run permissions, records FortisLoop status and logs, uses the turn's shared verification budget, and returns one JSON object with exactly the five fields (verdict, summary, evidence, issues, clarifications) for the current work and verification stage. It does not execute the action. Read the result before acting: only a successful JSON result whose verdict is PASS covers the verified scope within the user's original authorization. PASS is not task completion and approves no other action, candidate or wider scope. INCOMPLETE, UNVERIFIED, NEEDS_CLARIFICATION, BLOCKED, a tool error, cancellation, unavailability, a plain subagent opinion, self-review or silence are not approval; do not proceed with the irreversible action after any of them. Only the main root Agent may call this tool."
+  "Independently verify current work against the user's requirements. Before a consequential action, call with pending_action describing its target and expected effects and wait for an explicit PASS; omit it for ordinary verification. PASS indicates readiness only, not additional authorization or proof of execution."
 
 /**
- * Strict argument validation for the raw tool definition. The tool is static
- * and parameterless, so an omitted argument list is accepted but any supplied
- * field is rejected; malformed arguments must never be read as approval.
+ * Validate raw inputs even when the host does not enforce the JSON schema.
+ * Do not silently truncate candidate identity or treat malformed data as approval.
  */
-export function validateVerifyTaskArgs(rawArgs: unknown): Record<string, never> {
+export function validateVerifyTaskArgs(rawArgs: unknown): { pending_action?: string } {
   if (rawArgs === undefined) return {}
   const record = asRecord(rawArgs)
-  if (record === undefined) throw new Error('verify_task takes no arguments')
-  const keys = Object.keys(record)
-  if (keys.length > 0) {
-    throw new Error(`verify_task received an unexpected argument: ${keys[0]}`)
+  if (record === undefined)
+    throw new Error('verify_task takes no arguments other than optional pending_action')
+  const unexpected = Object.keys(record).find((key) => key !== 'pending_action')
+  if (unexpected !== undefined) throw new Error(`verify_task received an unexpected argument: ${unexpected}`)
+  if (!Object.hasOwn(record, 'pending_action')) return {}
+  const description = record['pending_action']
+  if (
+    typeof description !== 'string' ||
+    description.trim().length === 0 ||
+    description.length > MAX_PENDING_ACTION_CHARS
+  ) {
+    throw new Error('verify_task pending_action must be a non-empty string within its size limit')
   }
-  return {}
+  return { pending_action: description }
 }
 
 function validTurnOf(value: unknown): number | undefined {
@@ -1642,8 +1844,11 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
               let status: PublicStatus | null = null
               let history: PublicStatus[] = []
               if (validTurn && sessionId !== null && sessionId.length > 0 && sessionId.length <= 200) {
-                status = controller.statusFor(sessionId, turn)
-                history = controller.historyFor(sessionId, turn)
+                const agent = optionalService<AgentsServiceLike>(ctx, 'agents')?.get?.(sessionId)
+                if (agent === undefined || !isChatAgent(ctx, agent)) {
+                  status = controller.statusFor(sessionId, turn)
+                  history = controller.historyFor(sessionId, turn)
+                }
               }
               return Promise.resolve(
                 Response.json({ status, history }, { headers: { 'cache-control': 'no-store' } }),
@@ -1667,6 +1872,8 @@ function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean, isEn
       text: (assembly) => {
         const session = assembly.session
         if (!isEnabled() || session === undefined || !isMainAgentHeader(session.header)) return ''
+        const agent = optionalService<AgentsServiceLike>(ctx, 'agents')?.get?.(String(session.id))
+        if (isChatSession(ctx, session, agent)) return ''
         // Only promise the managed tool while it is actually registered. If the
         // Host has no tools service (or registration failed), the safe
         // fallback tells the main Agent to pause instead of citing a missing tool.
@@ -1823,7 +2030,8 @@ export function apply(ctx: Context, config?: Config): void {
     readonly events: readonly EventLike[]
     readonly projectRoot: string | undefined
     readonly workspace: WorkspaceState
-    readonly verifierState: { childId: string | undefined }
+    readonly candidateObservation: CandidateObservation | undefined
+    readonly verifierState: { childIds: Set<string> }
     readonly verifierPlan: VerifierSelectionPlan
   }) => {
     const verify = (
@@ -1831,12 +2039,12 @@ export function apply(ctx: Context, config?: Config): void {
       signal: AbortSignal,
       report: ActivityReporter,
     ): Promise<VerifyResult> => {
-      if (!resolved.enabled) return Promise.resolve({ kind: 'cancelled' })
+      if (!resolved.enabled || isChatAgent(ctx, review.agent)) return Promise.resolve({ kind: 'cancelled' })
       const attemptKey = `${review.sessionId}:${review.turn}`
       const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
       reviewAttempts.set(attemptKey, attempt)
       const reservedChildId = String(randomUUID())
-      review.verifierState.childId = reservedChildId
+      review.verifierState.childIds.add(reservedChildId)
       activeVerifierChildIds.add(reservedChildId)
       rememberVerifierChild(review.sessionId, reservedChildId)
       return verifyWithHost(
@@ -1864,7 +2072,8 @@ export function apply(ctx: Context, config?: Config): void {
     }
     const isCurrent = async (): Promise<boolean> => {
       const sessionIsFresh = async (): Promise<boolean> => {
-        if (!accepting || lifecycle.signal.aborted || review.signal.aborted) return false
+        if (!accepting || lifecycle.signal.aborted || review.signal.aborted || isChatAgent(ctx, review.agent))
+          return false
         const currentSeq = Number(review.agent.session.seq)
         if (!Number.isFinite(currentSeq) || currentSeq < review.boundarySeq) return false
         if (currentSeq === review.boundarySeq) return true
@@ -1919,7 +2128,7 @@ export function apply(ctx: Context, config?: Config): void {
       }
       if (!(await sessionIsFresh())) return false
       const excluded = new Set(activeVerifierChildIds)
-      if (review.verifierState.childId !== undefined) excluded.add(review.verifierState.childId)
+      for (const childId of review.verifierState.childIds) excluded.add(childId)
       const currentGate = await evaluatePassiveGate(ctx, review.agent, activeRuns, excluded, review.signal)
       // Abort/unload or new root evidence during the query must win over an
       // unavailable lookup's legacy fallback.
@@ -1940,6 +2149,15 @@ export function apply(ctx: Context, config?: Config): void {
         ) {
           return false
         }
+        if (!(await sessionIsFresh())) return false
+      }
+      if (review.candidateObservation?.reliable === true) {
+        const currentCandidate = await readCandidateObservation(review.projectRoot)
+        if (
+          currentCandidate?.reliable !== true ||
+          currentCandidate.content !== review.candidateObservation.content
+        )
+          return false
         if (!(await sessionIsFresh())) return false
       }
       if (currentGate.kind === 'unavailable') warnGateUnavailable(currentGate.reason)
@@ -1965,11 +2183,18 @@ export function apply(ctx: Context, config?: Config): void {
 
   /** The one Agent class allowed to discover and call verify_task. */
   const isVerifyTaskPrincipal = (agent: Agent): boolean =>
-    isMainAgentHeader(agent.session.header) && isVerifyTaskRootAgent(agent)
+    !isChatAgent(ctx, agent) && isMainAgentHeader(agent.session.header) && isVerifyTaskRootAgent(agent)
 
   const restrictVerifyTaskForAgent = (agent: Agent): void => {
     if (!verifyTaskToolReady) return
-    if (isVerifyTaskPrincipal(agent)) return
+    if (isVerifyTaskPrincipal(agent)) {
+      const dispose = verifyTaskRestrictions.get(agent)
+      if (dispose !== undefined) {
+        dispose()
+        verifyTaskRestrictions.delete(agent)
+      }
+      return
+    }
     if (verifyTaskRestrictions.has(agent)) return
     try {
       const disposer = agent.ctx.tools.restrict({ deny: [VERIFY_TASK_TOOL_NAME] })
@@ -2015,7 +2240,7 @@ export function apply(ctx: Context, config?: Config): void {
       render: (_args, value) => [{ type: 'text', text: renderVerifyTaskResultText(value) }],
     },
     async execute(rawArgs, exec): Promise<unknown> {
-      validateVerifyTaskArgs(rawArgs)
+      const args = validateVerifyTaskArgs(rawArgs)
       const agent = exec.agent
       if (agent === undefined) {
         throw new Error('verify_task requires the calling main root Agent; no approval was issued.')
@@ -2068,7 +2293,7 @@ export function apply(ctx: Context, config?: Config): void {
       // consuming shared review budget. A deferred gate is a NOT-STARTED error,
       // never an approval; an unavailable lookup follows the legacy allow+warning.
       const gate = await evaluatePassiveGate(ctx, agent, activeRuns, activeVerifierChildIds, exec.signal)
-      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted) {
+      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted || !isVerifyTaskPrincipal(agent)) {
         throw new Error(
           'verify_task was cancelled or unloaded before the review started; no verification verdict was issued and no approval was given.',
         )
@@ -2103,20 +2328,36 @@ export function apply(ctx: Context, config?: Config): void {
         })),
         boundarySeq,
       }
-      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted || seqAt() !== boundarySeq) {
+      const candidateObservation =
+        args.pending_action !== undefined || collectTaskWorkspaceFacts(events, turn)?.executionTool === true
+          ? await readCandidateObservation(projectRoot)
+          : undefined
+      if (
+        !accepting ||
+        lifecycle.signal.aborted ||
+        exec.signal.aborted ||
+        !isVerifyTaskPrincipal(agent) ||
+        seqAt() !== boundarySeq
+      ) {
         throw new Error(
           'verify_task was cancelled or the task evidence changed while reading the workspace; call verify_task again. No verification verdict was issued; this is NOT a PASS.',
         )
       }
 
       const verifierPlan = await prepareVerifier(agent, exec.signal)
-      if (!accepting || lifecycle.signal.aborted || exec.signal.aborted || seqAt() !== boundarySeq) {
+      if (
+        !accepting ||
+        lifecycle.signal.aborted ||
+        exec.signal.aborted ||
+        !isVerifyTaskPrincipal(agent) ||
+        seqAt() !== boundarySeq
+      ) {
         throw new Error(
           'verify_task was cancelled or the task evidence changed while resolving verification settings; call verify_task again. No verification verdict was issued; this is NOT a PASS.',
         )
       }
 
-      const verifierState: { childId: string | undefined } = { childId: undefined }
+      const verifierState: { childIds: Set<string> } = { childIds: new Set() }
       const hooks = makeReviewHooks({
         agent,
         sessionId,
@@ -2126,6 +2367,7 @@ export function apply(ctx: Context, config?: Config): void {
         events,
         projectRoot,
         workspace,
+        candidateObservation,
         verifierState,
         verifierPlan,
       })
@@ -2141,6 +2383,8 @@ export function apply(ctx: Context, config?: Config): void {
         eligible: true,
         waitingQuestions: waitingQuestionsOf(ctx, agent),
         workspace,
+        ...(candidateObservation === undefined ? {} : { candidateObservation }),
+        ...(args.pending_action === undefined ? {} : { pendingAction: { description: args.pending_action } }),
         ...(projectRoot === undefined ? {} : { projectRoot }),
         ...(outcomes === undefined ? {} : { outcomes }),
         ...(readArtifact === undefined ? {} : { readArtifact }),
@@ -2158,6 +2402,11 @@ export function apply(ctx: Context, config?: Config): void {
           return toVerifyTaskResult(result.verdict)
         }
         if (result.kind === 'error') {
+          if (result.code === 'stage-inconsistent') {
+            throw new Error(
+              'verify_task: the verifier requested post-action-only evidence during a pre-action review; unchanged scope will not be retried. This is NOT a PASS and no approval was given.',
+            )
+          }
           throw new Error(
             `verify_task ended with a verifier error (${result.code ?? 'unknown'}); the work is not verified and no approval was given.`,
           )
@@ -2179,7 +2428,7 @@ export function apply(ctx: Context, config?: Config): void {
         active.delete(work)
         // Keep the reserved id known through the async freshness check; only
         // this review's own catalog append may be tolerated.
-        if (verifierState.childId !== undefined) activeVerifierChildIds.delete(verifierState.childId)
+        for (const childId of verifierState.childIds) activeVerifierChildIds.delete(childId)
       }
     },
   }
@@ -2208,7 +2457,7 @@ export function apply(ctx: Context, config?: Config): void {
                 if (exec.agent === undefined) {
                   return 'verify_task requires the calling main root Agent.'
                 }
-                if (!isMainAgentHeader(exec.agent.session.header) || !isVerifyTaskRootAgent(exec.agent)) {
+                if (!isVerifyTaskPrincipal(exec.agent)) {
                   return 'verify_task is only available to the main root Agent.'
                 }
                 return undefined
@@ -2236,6 +2485,7 @@ export function apply(ctx: Context, config?: Config): void {
       const work = (async (): Promise<void> => {
         try {
           const agent = payload.agent
+          if (isChatAgent(ctx, agent)) return
           if (!isMainAgentHeader(agent.session.header)) return
           if (payload.signal.aborted) return
           const subagents = optionalService<SubagentServiceLike>(ctx, 'subagents')
@@ -2257,6 +2507,8 @@ export function apply(ctx: Context, config?: Config): void {
             activeVerifierChildIds,
             payload.signal,
           )
+          if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || isChatAgent(ctx, agent))
+            return
           if (gate.kind === 'defer') return
           if (gate.kind === 'unavailable') warnGateUnavailable(gate.reason)
           const sessionId = String(agent.session.id)
@@ -2288,14 +2540,30 @@ export function apply(ctx: Context, config?: Config): void {
             })),
             boundarySeq,
           }
-          if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || seqNow() !== boundarySeq) {
+          const candidateObservation =
+            collectTaskWorkspaceFacts(events, payload.turn)?.executionTool === true
+              ? await readCandidateObservation(projectRoot)
+              : undefined
+          if (
+            !accepting ||
+            lifecycle.signal.aborted ||
+            payload.signal.aborted ||
+            isChatAgent(ctx, agent) ||
+            seqNow() !== boundarySeq
+          ) {
             return
           }
           const verifierPlan = await prepareVerifier(agent, payload.signal)
-          if (!accepting || lifecycle.signal.aborted || payload.signal.aborted || seqNow() !== boundarySeq) {
+          if (
+            !accepting ||
+            lifecycle.signal.aborted ||
+            payload.signal.aborted ||
+            isChatAgent(ctx, agent) ||
+            seqNow() !== boundarySeq
+          ) {
             return
           }
-          const verifierState: { childId: string | undefined } = { childId: undefined }
+          const verifierState: { childIds: Set<string> } = { childIds: new Set() }
           const hooks = makeReviewHooks({
             agent,
             sessionId,
@@ -2305,6 +2573,7 @@ export function apply(ctx: Context, config?: Config): void {
             events,
             projectRoot,
             workspace,
+            candidateObservation,
             verifierState,
             verifierPlan,
           })
@@ -2318,6 +2587,7 @@ export function apply(ctx: Context, config?: Config): void {
               eligible: true,
               waitingQuestions: waitingQuestionsOf(ctx, agent),
               workspace,
+              ...(candidateObservation === undefined ? {} : { candidateObservation }),
               ...(projectRoot === undefined ? {} : { projectRoot }),
               ...(outcomes === undefined ? {} : { outcomes }),
               ...(readArtifact === undefined ? {} : { readArtifact }),
@@ -2327,7 +2597,7 @@ export function apply(ctx: Context, config?: Config): void {
                 if (!accepting || lifecycle.signal.aborted) {
                   throw new Error('fortisloop: plugin is unloading')
                 }
-                if (!resolved.enabled) return
+                if (!resolved.enabled || isChatAgent(ctx, agent)) return
                 agent.steer(makeSteerMessage(text))
               },
               isCurrent: hooks.isCurrent,
@@ -2335,9 +2605,7 @@ export function apply(ctx: Context, config?: Config): void {
           } finally {
             // Keep the reserved id known through the async freshness check;
             // only this review's own catalog append may be tolerated.
-            if (verifierState.childId !== undefined) {
-              activeVerifierChildIds.delete(verifierState.childId)
-            }
+            for (const childId of verifierState.childIds) activeVerifierChildIds.delete(childId)
           }
         } catch {
           // A verification integration failure must never turn into a main-agent error.
@@ -2377,6 +2645,7 @@ export function apply(ctx: Context, config?: Config): void {
 
     yield ctx.on('tools/result', (exec, result) => {
       try {
+        if (exec.agent !== undefined && isChatAgent(ctx, exec.agent)) return
         recordFinalOutcome(exec.agent, exec.callId, result)
       } catch {
         // Observation only: a malformed final value must not affect tool dispatch.
@@ -2384,6 +2653,7 @@ export function apply(ctx: Context, config?: Config): void {
     })
 
     yield ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+      if (isChatAgent(ctx, agent)) return
       const kind = String(message.source.kind)
       const sessionId = String(agent.session.id)
       if (kind === 'user') {
@@ -2401,6 +2671,13 @@ export function apply(ctx: Context, config?: Config): void {
       const eventType = String(event.type)
       const data = asRecord(event.data)
       const sessionId = String(session.id)
+      if (eventType === 'agent-preset/selected') {
+        controller.invalidateInFlight(sessionId, 'fortisloop: agent preset changed')
+        const agent = optionalService<AgentsServiceLike>(ctx, 'agents')?.get?.(sessionId)
+        if (agent !== undefined) restrictVerifyTaskForAgent(agent)
+      }
+      const eventAgent = optionalService<AgentsServiceLike>(ctx, 'agents')?.get?.(sessionId)
+      if (isChatSession(ctx, session, eventAgent)) return
       try {
         const ownVerifierCatalog =
           eventType === 'subagent/catalog' && activeVerifierChildIds.has(String(data?.['childId'] ?? ''))

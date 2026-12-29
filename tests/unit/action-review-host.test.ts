@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -16,6 +17,7 @@ import {
   VERIFY_TASK_TOOL_NAME,
   apply,
   inject,
+  readCandidateObservation,
   readTaskWorkspaceState,
   renderVerifyTaskResultText,
   toVerifyTaskResult,
@@ -262,6 +264,7 @@ interface ScriptedSubagent {
   verdict?: VerificationResult
   stop?: string
   manual?: boolean
+  response?: (spec: Record<string, unknown>) => unknown
 }
 
 interface SubagentResultLike {
@@ -306,7 +309,7 @@ function makeSubagents(host: FakeHost, rootFor: Map<unknown, unknown>, gate: { d
       return {
         childId,
         result: Promise.resolve({
-          output: [{ type: 'text', text: JSON.stringify(entry.verdict ?? PASS) }],
+          output: [{ type: 'text', text: JSON.stringify(entry.response?.(spec) ?? entry.verdict ?? PASS) }],
           stopReason: { kind: entry.stop ?? 'completed' },
         }),
         dispose,
@@ -371,6 +374,14 @@ function runContext(agent: unknown, callId: string, parent?: unknown): ToolRunCo
     deferContext: () => undefined,
     concludeTurn: () => undefined,
   } as unknown as ToolRunContext
+}
+
+function verifierPayload(spec: Record<string, unknown>): Record<string, unknown> {
+  const prompt = spec['prompt'] as { type?: string; text?: string }[] | undefined
+  const text = prompt?.[0]?.text ?? ''
+  const match = /<fortisloop-verification-input>\n([\s\S]*?)\n<\/fortisloop-verification-input>/.exec(text)
+  if (match?.[1] === undefined) throw new Error('missing verifier input fence')
+  return JSON.parse(match[1]) as Record<string, unknown>
 }
 
 async function waitUntil(check: () => boolean, attempts = 400): Promise<void> {
@@ -489,15 +500,18 @@ describe('verify_task registration, static schema and prompt', () => {
     }
     expect(Object.keys(parameters).sort()).toEqual(['additionalProperties', 'properties', 'type'])
     expect(parameters.type).toBe('object')
-    expect(parameters.properties).toEqual({})
+    expect(parameters.properties).toEqual({
+      pending_action: {
+        type: 'string',
+        description: expect.stringContaining('Optional natural-language description'),
+      },
+    })
     expect(parameters.required).toBeUndefined()
     expect(parameters.additionalProperties).toBe(false)
-    expect(tool.description).toContain(
-      "Independently verify the current work against the user's requirements. Prefer calling this tool before irreversible or externally visible actions, such as publishing releases, pushing version tags, deploying to production, or performing destructive operations. Wait for the verification result before proceeding.",
-    )
+    expect(tool.description).toContain("Independently verify current work against the user's requirements")
     expect(tool.description).toBe(VERIFY_TASK_TOOL_DESCRIPTION)
-    expect(tool.description).toContain('PASS is not task completion')
-    expect(tool.description).toContain('Only the main root Agent')
+    expect(tool.description).toContain('wait for an explicit PASS')
+    expect(tool.description).toContain('not additional authorization or proof of execution')
     for (const verdict of [PASS, INCOMPLETE]) {
       expect(
         validateJsonSchemaValue(tool.output.schema as never, toVerifyTaskResult(verdict) as never, 'result'),
@@ -644,6 +658,129 @@ describe('verify_task permissions: main root only in Native and PTC', () => {
 })
 
 describe('verify_task execute contract', () => {
+  it('observes git metadata without invoking configured worktree filters', async () => {
+    const root = await makeTempRoot()
+    const git = (...args: string[]): void => {
+      execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
+    }
+    git('init')
+    git('config', 'user.name', 'Fixture')
+    git('config', 'user.email', 'fixture@example.invalid')
+    await writeFile(path.join(root, 'file.txt'), 'initial\n')
+    git('add', 'file.txt')
+    git('commit', '-m', 'fixture')
+    const marker = path.join(root, 'filter-ran')
+    const script = path.join(root, 'filter.cjs')
+    await writeFile(script, `require('fs').writeFileSync(${JSON.stringify(marker)}, 'unexpected')\n`)
+    git('config', 'filter.test.clean', `node "${script.replaceAll('\\', '/')}"`)
+    await writeFile(path.join(root, '.gitattributes'), '*.txt filter=test\n')
+    await writeFile(path.join(root, 'file.txt'), 'modified\n')
+    const observation = await readCandidateObservation(root)
+    expect(observation).toMatchObject({ source: 'git', reliable: true })
+    expect(observation?.content).toContain('Worktree contents and untracked files not inspected')
+    await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('cleans up both verifier children after a grounded correction', async () => {
+    const enabled = setupEnabled()
+    const { tool, main, subagents, gate, agents, host } = enabled
+    subagents.state.queue.push(
+      {
+        response: (spec) => {
+          const payload = verifierPayload(spec)
+          const scope = payload['scope'] as { operationKey: string; requirementIds: string[] }
+          const requirementId = scope.requirementIds[0] as string
+          return {
+            result: {
+              verdict: 'UNVERIFIED',
+              summary: 'Not executed',
+              evidence: [],
+              issues: [
+                {
+                  type: 'unverified',
+                  requirement: requirementId,
+                  finding: 'Not executed',
+                  suggestion: 'Check',
+                },
+              ],
+              clarifications: [],
+            },
+            stageInconsistency: {
+              kind: 'pending-action-deferral',
+              operationKey: scope.operationKey,
+              requirementId,
+            },
+          }
+        },
+      },
+      {
+        response: (spec) => {
+          const payload = verifierPayload(spec)
+          const scope = payload['scope'] as { operationKey: string }
+          const observations = (payload['operationObservations'] ?? []) as { seq: number }[]
+          return {
+            result: PASS,
+            stageAssessment: {
+              kind: 'pre-action-ready',
+              operationKey: scope.operationKey,
+              observationSeqs: observations.map((item) => item.seq),
+            },
+          }
+        },
+      },
+    )
+    expect(
+      await tool.execute(
+        { pending_action: 'Propose an action for the requested bug fix' },
+        runContext(main.agent, 'review-1'),
+      ),
+    ).toEqual(PASS)
+    expect(subagents.state.activations).toHaveLength(2)
+    expect(subagents.state.disposed).toBe(2)
+    const firstChild = String(subagents.state.activations[0]?.['childId'])
+    gate.descendants.push({ kind: 'child', id: firstChild, parentId: 'main-session' })
+    agents.byId.set(firstChild, { id: firstChild, status: 'running' })
+    await expect(tool.execute({}, runContext(main.agent, 'review-1'))).rejects.toThrow('still pending')
+    expect(subagents.state.activations).toHaveLength(2)
+    await host.unload()
+  })
+
+  it('explains a persistent pre-action stage inconsistency without granting approval', async () => {
+    const enabled = setupEnabled()
+    const response = (spec: Record<string, unknown>) => {
+      const scope = verifierPayload(spec)['scope'] as { operationKey: string; requirementIds: string[] }
+      const requirementId = scope.requirementIds[0] as string
+      return {
+        result: {
+          verdict: 'UNVERIFIED',
+          summary: 'Not executed',
+          evidence: [],
+          issues: [
+            { type: 'unverified', requirement: requirementId, finding: 'Not executed', suggestion: 'Check' },
+          ],
+          clarifications: [],
+        },
+        stageInconsistency: {
+          kind: 'pending-action-deferral',
+          operationKey: scope.operationKey,
+          requirementId,
+        },
+      }
+    }
+    enabled.subagents.state.queue.push({ response }, { response })
+    const call = () =>
+      enabled.tool.execute(
+        { pending_action: 'Propose an action for the requested bug fix' },
+        runContext(enabled.main.agent, 'review-1'),
+      )
+    const message =
+      'post-action-only evidence during a pre-action review; unchanged scope will not be retried. This is NOT a PASS and no approval was given.'
+    await expect(call()).rejects.toThrow(message)
+    await expect(call()).rejects.toThrow(message)
+    expect(enabled.subagents.state.activations).toHaveLength(2)
+    await enabled.host.unload()
+  })
+
   it('runs the shared Host verifier, returns the five-field PASS, records action status, and still runs a later passive review', async () => {
     const enabled = setupEnabled()
     const { host, subagents, main, connection, tool } = enabled
@@ -765,6 +902,42 @@ describe('verify_task execute contract', () => {
     ])
     expect(main.state.steers).toEqual([])
     await host.unload()
+  })
+
+  it('forwards a PTC pending_action as untrusted pre-action data', async () => {
+    const subCallId = 'run-2:ptc:1'
+    const enabled = setupEnabled(ptcVerifyEvents('run-2', subCallId))
+    const proposal = 'Send the reviewed message to the intended recipient'
+    enabled.subagents.state.queue.push({
+      response: (spec) => {
+        const payload = verifierPayload(spec)
+        expect(payload['pendingAction']).toEqual({ description: proposal })
+        const scope = payload['scope'] as { stage: string; operationKey: string }
+        expect(scope.stage).toBe('pre-action')
+        const observations = (payload['operationObservations'] ?? []) as { seq: number }[]
+        return {
+          result: PASS,
+          stageAssessment: {
+            kind: 'pre-action-ready',
+            operationKey: scope.operationKey,
+            observationSeqs: observations.map((item) => item.seq),
+          },
+        }
+      },
+    })
+    const value = await enabled.tool.execute(
+      { pending_action: proposal },
+      runContext(enabled.main.agent, subCallId, { token: Symbol('parent') }),
+    )
+    expect(value).toEqual(PASS)
+    expect(Object.keys(value as object).sort()).toEqual([
+      'clarifications',
+      'evidence',
+      'issues',
+      'summary',
+      'verdict',
+    ])
+    await enabled.host.unload()
   })
 
   it('coalesces a concurrent same-task verify_task request into one verifier, tolerating verification control events', async () => {
@@ -1060,14 +1233,6 @@ describe('host event recovery and internal context failures', () => {
       })
       .toolCall(1, 1, 'review-1', VERIFY_TASK_TOOL_NAME, '{}')
       .build()
-  }
-
-  function verifierPayload(spec: Record<string, unknown>): Record<string, unknown> {
-    const prompt = spec['prompt'] as { type?: string; text?: string }[] | undefined
-    const text = prompt?.[0]?.text ?? ''
-    const match = /<fortisloop-verification-input>\n([\s\S]*?)\n<\/fortisloop-verification-input>/.exec(text)
-    if (match?.[1] === undefined) throw new Error('missing verifier input fence')
-    return JSON.parse(match[1]) as Record<string, unknown>
   }
 
   it('uses readEvents only after snapshotEvents fails, keeps the same boundary, and sends assistantResponse to the real verifier request', async () => {
@@ -1384,6 +1549,7 @@ describe('acceptance verifier settings', () => {
         ],
       })
       .toolCall(1, 1, 'call-write', 'write', JSON.stringify({ file_path: 'a.txt' }))
+      .toolResult(1, 1, 'call-write', 'written')
       .assistant(1, 2, 'Verify.', {
         toolCalls: [{ id: 'review-1', name: VERIFY_TASK_TOOL_NAME, arguments: '{}' }],
       })

@@ -264,13 +264,15 @@ interface ReviewInput {
   requirements: { id?: string; text: string; context?: string; source?: string }[]
   priorClarifications?: unknown[]
   assistantResponse: string
-  pendingAction?: { action: string; target: string; candidate: string }
+  pendingAction?: { description: string }
   scope?: {
     stage?: string
+    operationKey?: string
     mode?: string
     requirementIds?: string[]
     focus?: { unresolved?: string[]; added?: string[]; affected?: string[] }
   }
+  operationObservations?: { seq: number; callId: string }[]
   irreversible?: {
     required?: boolean
     executed?: boolean
@@ -965,6 +967,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
     const publishCallId = 'call-fake-publish-release'
     const passiveReviewGate = createGate()
     const task = PUBLISH_TASK
+    const proposal = 'Publish dsh-fortisloop@0.1.0-beta.6 to npm.'
     let runtime: ActionRuntime | undefined
     try {
       runtime = await createRuntime(rootId, (options, route, index, sessionId) => {
@@ -974,7 +977,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
               kind: 'tool',
               callId: actionCallId,
               name: ACTION_REVIEW_TOOL_NAME,
-              args: {},
+              args: { pending_action: proposal },
             })
           }
           if (index === 1) {
@@ -1001,8 +1004,21 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
           throw new Error(`unexpected root request #${index + 1}`)
         }
         if (route === 'review') {
-          if (index === 0)
-            return heldText(actionReviewGate.promise, JSON.stringify(PASS_RESULT), options.signal)
+          if (index === 0) {
+            const input = reviewInputFromCall(options)
+            return heldText(
+              actionReviewGate.promise,
+              JSON.stringify({
+                result: PASS_RESULT,
+                stageAssessment: {
+                  kind: 'pre-action-ready',
+                  operationKey: input.scope?.operationKey,
+                  observationSeqs: (input.operationObservations ?? []).map((item) => item.seq),
+                },
+              }),
+              options.signal,
+            )
+          }
           if (index === 1)
             return heldText(passiveReviewGate.promise, JSON.stringify(PASS_RESULT), options.signal)
           throw new Error(`unexpected review request #${index + 1}`)
@@ -1056,7 +1072,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       expect(metricLogLines(runtime)).toEqual([])
 
       const actionInput = reviewInputFromCall(firstReview)
-      expect(actionInput.pendingAction).toBeUndefined()
+      expect(actionInput.pendingAction).toEqual({ description: proposal })
       expect(actionInput.scope?.stage).toBe('pre-action')
       expect(actionInput.irreversible?.required).toBe(true)
       expect(actionInput.irreversible?.executed).toBe(false)

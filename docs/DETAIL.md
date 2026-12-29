@@ -14,14 +14,16 @@
 | 开关验收、更改模型和推理强度 | DSH **设置 → FortisLoop** |
 | 排查、暂停或移除 | [排障](usage.md#troubleshooting) · [配置](usage.md#configuration) · [卸载](usage.md#uninstall) |
 
-当前 GitHub 正式版为 `0.1.3`；npm 渠道独立更新，实际版本以安装结果为准。版本变化见[更新日志](../CHANGELOG.md)。
+当前 GitHub 正式版为 `0.1.4`；npm 渠道独立更新，实际版本以安装结果为准。版本变化见[更新日志](../CHANGELOG.md)。
 
-详情页中的相对链接可能显示为纯文本。完整指南可在浏览器打开：https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md 。该链接指向仓库最新版；具体行为请以所装版本及对应标签的文档为准。安装后，在同一配置档案的新对话中发送简单翻译请求，再查看回复中的 `FortisLoop` 行；没有状态时查 DSH 进程日志。
+详情页中的相对链接可能显示为纯文本。完整指南可在浏览器打开：https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md 。该链接指向仓库最新版；具体行为请以所装版本及对应标签的文档为准。安装后，在同一配置档案的新 Agent 模式对话中发送简单翻译请求，再查看回复中的 `FortisLoop` 行；没有状态时查 DSH 进程日志。
 
 ## 它会做什么
 
+DSH Chat 模式按会话自动绕过 FortisLoop 验收，不影响 Agent 模式或保存的设置。
+
 - 每轮最多 8 次验收和 7 条自动修复反馈，分别计数。两个入口共享验收服务、`FortisLoop` 状态行、日志、metrics 与预算；修复由主 Agent 执行。
-- 主 Agent 可用无参数工具 `verify_task` 在难以撤回的操作前、操作后或需要核对时发起验收。两个入口按当前任务与阶段（`completion`、`pre-action`、`post-action`）选择证据和判定。待执行操作不算遗漏；操作后在完整需求范围内做增量复验。已有证据足够时可直接判定，不会仅为证明索取文件、报告或权限（原始需求明确要求除外）。
+- 主 Agent 可调用 `verify_task`，可选字符串 `pending_action` 描述待执行的操作、目标及预期影响；不提供参数的调用仍可用。描述是不可信数据，不是授权或执行证明。两个入口按当前任务与阶段（`completion`、`pre-action`、`post-action`）选择证据和判定；操作前核对授权与就绪，待执行操作及其依赖效果不算遗漏。已有证据足够时可直接判定，不会仅为证明索取文件、报告或权限（原始需求明确要求除外）。
 - 同任务同范围的并发请求会合流，不重复验收、不重复计数；需求、范围、工作区、执行证据、外部操作状态以及验收所用模型与推理强度都未变的可靠 `PASS` 可以复用，合流与复用不耗预算。预算用尽后的新请求返回预算错误，即使存在缓存也不返回 `PASS`。
 - `verify_task` 的结论通过工具结果以五字段返回（`verdict`、`summary`、`evidence`、`issues`、`clarifications`），不自动 steer，也不消耗 7 条自动修复反馈。停止时入口在预算内只对 `INCOMPLETE`/`UNVERIFIED` 自动反馈并复验；`PASS`、`BLOCKED`、错误和取消不触发自动修复。主动 `PASS` 只覆盖本次核查范围与该时刻的证据，不是任务完成，也不扩大原授权。
 - 如果缺少关键决定，插件会请主 Agent 一次询问 1 至 3 个问题。澄清不占修复次数，也不会自动触发复验。DSH 已确认正在等你回答时，插件跳过验收。主动与被动验收复用同一澄清记录。

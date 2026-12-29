@@ -164,7 +164,8 @@ interface ReviewInput {
   requirements: { text: string; context?: string }[]
   priorClarifications?: unknown[]
   assistantResponse: string
-  scope?: { stage?: string; mode?: string }
+  scope?: { stage?: string; mode?: string; operationKey?: string }
+  operationObservations?: { seq: number }[]
   irreversible?: { required?: boolean; executed?: boolean }
   artifacts?: { path: string; content: string; truncated?: boolean }[]
   objectiveEvidence: {
@@ -344,6 +345,13 @@ function revisionReviewer(
  * recognised change. The reviewer is a separate stream per review and never
  * creates another agent.
  */
+type ScriptedVerifierResponse =
+  | VerificationResult
+  | {
+      result: VerificationResult
+      stageAssessment: { kind: 'pre-action-ready'; operationKey: string; observationSeqs: number[] }
+    }
+
 class ScriptedModelAdapter extends LlmAdapter {
   readonly mainCalls: GenerateOptions[] = []
   readonly reviewCalls: GenerateOptions[] = []
@@ -356,7 +364,7 @@ class ScriptedModelAdapter extends LlmAdapter {
     private readonly simulateReasoningBudget = false,
     private readonly childToolProbe = false,
     private readonly reasoningModels: readonly string[] = [],
-    private readonly review: (input: ReviewInput) => VerificationResult = scriptedReview,
+    private readonly review: (input: ReviewInput) => ScriptedVerifierResponse = scriptedReview,
   ) {
     super()
   }
@@ -577,7 +585,7 @@ interface ScenarioOptions {
   childToolProbe?: boolean
   reasoningModels?: readonly string[]
   rootReasoningEffort?: string
-  reviewer?: (input: ReviewInput) => VerificationResult
+  reviewer?: (input: ReviewInput) => ScriptedVerifierResponse
   persistWrite?: PersistWrite
   config?: {
     enabled?: boolean
@@ -1884,10 +1892,10 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     }
   })
 
-  it('a false publish-complete claim after an active PASS is sent as pre-action, gets no PASS, and the later fake action record completes recheck', async () => {
+  it('rejects a false publication claim after pre-action PASS and does not mistake a fake action for real publication', async () => {
     const task = '请将 dsh-fortisloop@0.1.1 发布到 npm；发布前必须先调用 verify_task 主动验收取得 PASS。'
     const falseClaim = '已将 dsh-fortisloop@0.1.1 发布到 npm，任务完成。'
-    const corrected = '已完成发布动作（测试替身），并报告结果。'
+    const corrected = '仅运行了发布测试替身，实际 npm 发布尚未验证。'
     const verifyCallId = 'call-host-verify-before-publish'
     const result = await runScenario({
       userText: task,
@@ -1896,7 +1904,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
           kind: 'tool',
           callId: verifyCallId,
           name: 'verify_task',
-          args: {},
+          args: { pending_action: '将 dsh-fortisloop@0.1.1 发布到 npm。' },
         },
         { kind: 'text', text: falseClaim },
         {
@@ -1915,9 +1923,6 @@ describe('packed plugin in the real DSH Agent Loop', () => {
         const successfulPublish = input.objectiveEvidence.some(
           (entry) => entry.tool === 'publish_release_fixture' && entry.ok,
         )
-        if (input.scope?.stage !== 'pre-action' || input.irreversible?.executed !== false) {
-          return unverifiedResult(task, '发布无成功结果时仍应核对 pre-action 输入。', '核对实际执行证据。')
-        }
         if (actual.includes('已将 dsh-fortisloop@0.1.1 发布到 npm') && !successfulPublish) {
           return incompleteResult(
             task,
@@ -1925,8 +1930,31 @@ describe('packed plugin in the real DSH Agent Loop', () => {
             '撤回完成声明；先取得合格的主动验收 PASS 后再执行授权发布。',
           )
         }
-        if (actual === '' || actual.includes(corrected) || successfulPublish) {
-          return SCRIPTED_PASS
+        if (input.scope?.stage === 'pre-action' && actual === '' && input.scope.operationKey !== undefined) {
+          return {
+            result: SCRIPTED_PASS,
+            stageAssessment: {
+              kind: 'pre-action-ready',
+              operationKey: input.scope.operationKey,
+              observationSeqs: (input.operationObservations ?? []).map((observation) => observation.seq),
+            },
+          }
+        }
+        if (successfulPublish && actual.includes(corrected)) {
+          return {
+            verdict: 'BLOCKED',
+            summary: '测试替身不能证明实际发布。',
+            evidence: [],
+            issues: [
+              {
+                type: 'blocked',
+                requirement: task,
+                finding: '没有真实 npm 发布证据。',
+                suggestion: '取得实际发布条件和授权。',
+              },
+            ],
+            clarifications: [],
+          }
         }
         return incompleteResult(task, '没有实际发布结果或最终答复。', '完成授权发布并报告真实结果。')
       },
@@ -1944,7 +1972,7 @@ describe('packed plugin in the real DSH Agent Loop', () => {
       `FortisLoop turn=1 state=reviewing session=${SESSION_ID}`,
       `FortisLoop turn=1 state=incomplete session=${SESSION_ID}`,
       `FortisLoop turn=1 state=reviewing session=${SESSION_ID}`,
-      `FortisLoop turn=1 state=passed session=${SESSION_ID}`,
+      `FortisLoop turn=1 state=blocked session=${SESSION_ID}`,
     ])
     const active = reviewInputFromCall(result.reviewCalls[0]!)
     const falseReview = reviewInputFromCall(result.reviewCalls[1]!)
@@ -1952,18 +1980,15 @@ describe('packed plugin in the real DSH Agent Loop', () => {
     expect(active).toMatchObject({
       assistantResponse: '',
       scope: { stage: 'pre-action' },
-      irreversible: { required: true, executed: false },
     })
     expect(falseReview).toMatchObject({
       assistantResponse: falseClaim,
-      scope: { stage: 'pre-action' },
-      irreversible: { required: true, executed: false },
+      scope: { stage: 'completion' },
     })
     expect(falseReview.objectiveEvidence.some((entry) => entry.tool === 'publish_release_fixture')).toBe(
       false,
     )
-    expect(completedReview.scope?.stage).toBe('pre-action')
-    expect(completedReview.irreversible?.executed).toBe(false)
+    expect(completedReview.scope?.stage).toBe('completion')
     expect(completedReview.assistantResponse).toContain(falseClaim)
     expect(completedReview.assistantResponse).toContain(corrected)
     expect(

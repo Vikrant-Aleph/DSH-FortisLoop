@@ -191,6 +191,8 @@ const ERROR_DETAILS: Record<Language, Record<ReviewErrorCode, string>> = {
     'invalid-json': 'Independent verification did not complete: the response was not valid JSON.',
     'invalid-verdict':
       'Independent verification did not complete: the response did not match the required schema.',
+    'stage-inconsistent':
+      'Independent verification did not complete: the pending-action deferral could not be reconciled. This is not approval; unchanged evidence will not be retried.',
     'invalid-stream': 'Independent verification did not complete: the response stream was interrupted.',
     'steer-failed': 'Independent verification did not complete: the feedback could not be delivered.',
   },
@@ -199,6 +201,8 @@ const ERROR_DETAILS: Record<Language, Record<ReviewErrorCode, string>> = {
     'truncated-output': '独立验收未完成：验收子 Agent 以 max-tokens 结束（输出预算耗尽）。',
     'invalid-json': '独立验收未完成：响应不是有效 JSON。',
     'invalid-verdict': '独立验收未完成：响应不符合规定的结构。',
+    'stage-inconsistent':
+      '独立验收未完成：待执行操作的延后结论无法协调。此结果不是批准；证据不变时不会重试。',
     'invalid-stream': '独立验收未完成：响应流中断。',
     'steer-failed': '独立验收未完成：反馈消息未能送达主 Agent。',
   },

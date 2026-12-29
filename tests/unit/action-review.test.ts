@@ -1115,7 +1115,7 @@ describe('unified verify_task: PASS reuse, previous findings and stage evidence'
     expect(h.verifyCalls[1]?.snapshot.scope?.requirementIds.length).toBeGreaterThan(1)
   })
 
-  it('keeps a pre-action PASS from being reused after an irreversible operation executes', async () => {
+  it('does not reuse a no-argument completion PASS after new execution evidence', async () => {
     const h = makeHarness()
     const prepared = new Events(1)
       .turnStart(1)
@@ -1125,7 +1125,7 @@ describe('unified verify_task: PASS reuse, previous findings and stage evidence'
     const options = { workspace: reliableWorkspace('ws-release'), projectRoot: ROOT }
     const pre = await h.controller.handleVerifyTask(actionInput(h, prepared, PASS, options))
     expect(pre).toMatchObject({ kind: 'verdict', attempt: 1 })
-    expect(h.verifyCalls[0]?.snapshot.scope?.stage).toBe('pre-action')
+    expect(h.verifyCalls[0]?.snapshot.scope?.stage).toBe('completion')
     expect(h.verifyCalls[0]?.snapshot.irreversible).toMatchObject({
       required: true,
       executed: false,
@@ -1148,11 +1148,14 @@ describe('unified verify_task: PASS reuse, previous findings and stage evidence'
     )
     expect(post).toMatchObject({ kind: 'verdict', attempt: 2 })
     expect(h.verifyCalls).toHaveLength(2)
-    expect(h.verifyCalls[1]?.snapshot.scope?.stage).toBe('post-action')
+    expect(h.verifyCalls[1]?.snapshot.scope?.stage).toBe('completion')
     expect(h.verifyCalls[1]?.snapshot.irreversible).toMatchObject({
       required: true,
-      executed: true,
+      executed: false,
     })
+    expect(h.verifyCalls[1]?.snapshot.operationObservations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ callId: 'publish-call', ok: true })]),
+    )
   })
 
   it('carries specific previous findings in stable deduped order and clears them on PASS', async () => {

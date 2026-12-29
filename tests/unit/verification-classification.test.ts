@@ -19,7 +19,11 @@ interface ToolCallInput {
   isError?: boolean
 }
 
-function buildFrom(calls: readonly ToolCallInput[], request = DEFAULT_REQUEST): EvidenceSnapshot {
+function buildFrom(
+  calls: readonly ToolCallInput[],
+  request = DEFAULT_REQUEST,
+  pending?: string,
+): EvidenceSnapshot {
   const b = new Events().turnStart(1).user(request)
   calls.forEach((call, index) => {
     const callId = `classification-${index}`
@@ -38,6 +42,7 @@ function buildFrom(calls: readonly ToolCallInput[], request = DEFAULT_REQUEST): 
     turn: 1,
     sessionId: SESSION,
     projectRoot: PROJECT,
+    ...(pending === undefined ? {} : { pendingAction: { description: pending } }),
   })
   if (snapshot === null) throw new Error('expected a verification snapshot')
   return snapshot
@@ -46,7 +51,7 @@ function buildFrom(calls: readonly ToolCallInput[], request = DEFAULT_REQUEST): 
 /** Run one shell command as a successful pwsh call; actual action kinds come from the tool result. */
 function commandSnapshot(
   command: string,
-  options: { request?: string; isError?: boolean; output?: string } = {},
+  options: { request?: string; isError?: boolean; output?: string; pending?: string } = {},
 ): EvidenceSnapshot {
   return buildFrom(
     [
@@ -57,6 +62,7 @@ function commandSnapshot(
       },
     ],
     options.request,
+    options.pending,
   )
 }
 
@@ -543,11 +549,14 @@ describe('required action execution and stage boundaries', () => {
     ['请发布正式版本。', 'git push --dry-run --tags', 'pre-action'],
     ['请发布正式版本。', 'git push -n origin v1.0.0', 'pre-action'],
     ['请发送邮件。', 'curl -X GET https://example.test', 'pre-action'],
-  ])('derives the stage from requirement and actual execution: %s / %s', (request, command, expected) => {
+  ])('does not infer correspondence from categories: %s / %s', (request, command, expected) => {
     const snapshot = commandSnapshot(command, { request })
-    expect(snapshot.scope?.stage).toBe(expected)
+    expect(snapshot.scope?.stage).toBe('completion')
     expect(snapshot.irreversible?.required).toBe(true)
-    expect(snapshot.irreversible?.executed).toBe(expected === 'post-action')
+    expect(snapshot.irreversible?.executed).toBe(false)
+    expect(JSON.parse(snapshot.operationObservations?.[0]?.input ?? '{}').command).toBe(command)
+    if (expected === 'post-action') expect(snapshot.irreversible?.executedKinds?.length).toBeGreaterThan(0)
+    expect(commandSnapshot(command, { request, pending: request }).scope?.stage).toBe('pre-action')
   })
 
   it('stays pre-action when the only matching attempt failed and keeps no-action tasks at completion', () => {
@@ -555,7 +564,8 @@ describe('required action execution and stage boundaries', () => {
       request: '请发布正式版本。',
       isError: true,
     })
-    expect(failed.scope?.stage).toBe('pre-action')
+    expect(failed.scope?.stage).toBe('completion')
+    expect(failed.operationObservations?.[0]?.ok).toBe(false)
     expect(failed.irreversible?.executed).toBe(false)
     expect(failed.irreversible?.summary).toContain('failed attempt')
 

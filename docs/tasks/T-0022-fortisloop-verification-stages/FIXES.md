@@ -1,0 +1,13 @@
+# T-0022 · 审查发现处理
+
+原始独立审查及适用范围见 [REVIEW-001.md](REVIEW-001.md)；该报告与 [IMPLEMENTATION-001.md](IMPLEMENTATION-001.md) 保留为原候选历史。修复候选的独立复核见 [REVIEW-002.md](REVIEW-002.md)，低级别文档项的补充复核见 [REVIEW-003.md](REVIEW-003.md)；其正文均由独立审查者维护，本轮未修改。
+
+| 发现 | 当前状态 | 验证与后续 |
+| --- | --- | --- |
+| R1：有界历史可能丢失通用操作，导致重复操作的就绪判断缺少关键事实 | 修复已实施，自检完成；独立复核见 [REVIEW-002.md](REVIEW-002.md)，未再发现 R1 开放的高风险或阻断性问题，可从源码与回归层面关闭；未声明最终验收或发布。源码保留重要操作与只读观察的独立范围、共享预算及历史不完整标记，控制器对历史不完整的操作前通过/阶段纠正结果给出确定性未验证结论并阻止重复；双语文档已按修复边界校准。 | 冻结树最终自检通过：定向 3 个文件 80 项（含 `phase-evidence` 8 项与 `action-review` 58 项）、`test:unit` 39/1197、`test:host` 4/50、`typecheck` 与 `build` 退出 0；R1 的保留、守卫和缓存路径由 ds-verify 核实，独立复核依据见 REVIEW-002。证据见 [IMPLEMENTATION-002.md](IMPLEMENTATION-002.md)。 |
+| R2：不同范围的 pre-action 在途时 passive completion 可能返回 busy 并丢失 | 修复已实施，自检完成；独立复核见 [REVIEW-002.md](REVIEW-002.md)，未再发现 R2 开放的高风险或阻断性问题，可从源码与回归层面关闭；未声明最终验收或发布。停止时完成验收等待同轮不同范围的 pre-action 或暂定 post-action 释放后重新评估新鲜度、任务与预算，再独立完成核对；普通主动调用遇其他范围仍返回 busy；双语文档已同步。 | 冻结树最终自检通过：`phase-regressions` 14 项（含延迟先后、证据失效、取消、等待后预算耗尽与无关 completion flight）、定向 3 个文件 80 项、`test:unit` 39/1197、`test:host` 4/50；证据见 [IMPLEMENTATION-002.md](IMPLEMENTATION-002.md)。 |
+| R2 自检补充：等待释放后的重试可能绕过待用户回答的澄清门槛 | ds-verify 在自检中发现并修复；独立复核见 [REVIEW-002.md](REVIEW-002.md)，确认统一请求循环顶部会重新检查澄清门槛，未再发现阻断性问题。若在途验收返回 `NEEDS_CLARIFICATION` 并等待用户回答，passive completion 不启动，真实用户回复解除等待后才重新评估。双语文档已同步该边界。 | 冻结树最终自检通过：`phase-regressions` 新增 4 项、共 14 项，覆盖 active 返回澄清请求后 passive 不启动、用户回复后恢复、取消、等待后预算耗尽及无关 completion flight 保持 busy；证据见 [IMPLEMENTATION-002.md](IMPLEMENTATION-002.md)。 |
+| REVIEW-002 低（非阻断）：CONTRIBUTING 双语贡献指南及模板仍把 `verify_task` 描述为静态空参数 schema、拒绝任何参数或单一空参数工具 | 文档修正已实施；此前为待独立复审复核，现已由 [REVIEW-003.md](REVIEW-003.md) 关闭，未发现新的阻断性问题，不重新评估或扩展 REVIEW-002 的 R1/R2 结论。两份贡献指南及两个模板已改为：静态 schema 允许唯一可选字符串 `pending_action`；普通主动调用仍可无参，待执行前行动可带该描述；`validateVerifyTaskArgs` 接受无参，拒绝额外字段、非字符串、空串或超长 `pending_action`。 | 仅更新 `CONTRIBUTING.md`、`CONTRIBUTING.en.md` 及对应模板，未改代码、其他文档、历史 001/REVIEW-001 或 [REVIEW-002.md](REVIEW-002.md) 正文。`tests/docs` 2 个文件/33 项通过，`doc-version --check` 与 `git diff --check` 通过；当时待 root 与 ds-review 复核，现已由 REVIEW-003 关闭（见下行）。 |
+| REVIEW-003 补充复核：REVIEW-002 的低级别贡献指南/模板文档项已关闭 | 独立补充复核 [REVIEW-003.md](REVIEW-003.md) 已关闭该文档项，未发现新的阻断性问题；本次只做文档补充复核，不重新评估或扩展 REVIEW-002 的 R1/R2 结论。 | REVIEW-003 独立复跑 `tests/docs` 2 个文件/33 项通过、`doc-version --check` 与 `git diff --check` 通过，并确认冻结源码、测试与评审哈希未变；文档修正只涉及四个 CONTRIBUTING 文件。 |
+
+最终状态：修复候选自检完成；[IMPLEMENTATION-002.md](IMPLEMENTATION-002.md) 是当前冻结修复候选的适用实施报告，记录最终自检证据与限制。独立复核 [REVIEW-002.md](REVIEW-002.md) 未再发现 R1/R2（含澄清门槛）开放的高风险或阻断性问题并关闭两项发现，[REVIEW-003.md](REVIEW-003.md) 已关闭低级别文档项且未发现新的阻断性问题，当前无开放阻断。该结论是任务候选的独立复核结论，不等于最终验收、代码集成或正式发布；候选代码与任务记录未提交、未推送，未升版或修改用户档案。此前阶段性状态按时间保留在 PROGRESS 历史与相关评审记录中，本表不代替独立审查、最终验收或发布授权。

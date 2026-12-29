@@ -1223,7 +1223,7 @@ export function buildActionReviewSnapshot(
     continuationTurns?: readonly number[]
     readArtifact?: ArtifactReader
   } = {},
-): EvidenceSnapshot | null {
+): (EvidenceSnapshot & { pendingAction: PendingAction }) | null {
   const normalized = normalizePendingAction(pendingAction)
   if (normalized === null) return null
   const snapshot = buildEvidenceSnapshot(events, turn, finalOutcomes, options)

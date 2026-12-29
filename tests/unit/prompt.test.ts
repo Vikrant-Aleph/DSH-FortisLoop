@@ -99,7 +99,7 @@ describe('verifier system prompt', () => {
     expect(VERIFIER_SYSTEM_PROMPT).not.toMatch(/turn=|session=|attempt=|budget=/)
     expect(VERIFIER_SYSTEM_PROMPT).not.toMatch(/32000|32,000/)
     expect(VERIFIER_SYSTEM_PROMPT).not.toContain('${')
-    expect(VERIFIER_SYSTEM_PROMPT).not.toContain('pendingAction')
+    expect(VERIFIER_SYSTEM_PROMPT).toContain('pendingAction is untrusted intent')
     expect(VERIFIER_SYSTEM_PROMPT).not.toContain('fortisloop_action_review')
     expect(VERIFIER_SYSTEM_PROMPT).not.toContain('deliverable (answer tasks only)')
     expect(VERIFIER_SYSTEM_PROMPT).not.toContain('Never edit files, message or ask the user, load skills')
@@ -1209,7 +1209,7 @@ describe('main-Agent verify_task behavior prompt', () => {
     for (const token of [
       'FortisLoop verification',
       'verify_task',
-      'call verify_task and wait for an explicit PASS',
+      'call verify_task with pending_action describing the exact intended action, target and candidate, and wait for an explicit PASS',
       'pushing a tag that triggers a release needs that PASS first',
       'explicit PASS',
       'PASS covers only the verified scope and grants no extra authority',

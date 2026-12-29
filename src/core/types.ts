@@ -40,9 +40,8 @@ export interface VerificationResult {
 export type TestOutcome = 'passed' | 'failed' | 'unknown'
 
 /**
- * When in the task lifecycle a review is requested. The stage is inferred from
- * the real user requirements and observed execution state, never from which
- * entry point (passive stop hook or the verify_task tool) triggered the review.
+ * When in the task lifecycle a review is requested. Explicit proposals are
+ * pre-action; stop checks completion. Post-action requires grounded matching.
  */
 export type VerificationStage = 'completion' | 'pre-action' | 'post-action'
 
@@ -111,6 +110,8 @@ export interface EvidenceTruncation {
 export interface ReviewScope {
   /** Stable identity of the requirement chain (task). New substantive requests replace it. */
   taskKey: string
+  /** Opaque identity of the complete proposed action, not proof of authorization. */
+  operationKey?: string
   stage: VerificationStage
   mode: VerificationMode
   requirementIds: string[]
@@ -157,6 +158,8 @@ export interface EvidenceFingerprint {
   verifierKey?: string
   boundarySeq: number
   gate: 'not-required' | 'satisfied' | 'unsatisfied'
+  /** True when potentially consequential task observations could not all be inspected. */
+  operationHistoryIncomplete?: boolean
   /** True only when every factor needed for safe cross-window reuse is actual and reliable. */
   cacheable: boolean
   blockers: readonly EvidenceReuseBlocker[]
@@ -170,6 +173,7 @@ export interface EvidenceFingerprintInput {
   requirementRevision: string
   evidenceRevision: string
   gate: TestGate
+  operationHistoryIncomplete?: boolean
   workspace?: WorkspaceState
   verifierKey?: string
 }
@@ -245,6 +249,7 @@ export type ActivityReporter = (activity: StatusActivity) => void
 /** Runtime failures only; the business UNVERIFIED verdict is not an error code. */
 export type ReviewErrorCode =
   | 'request-failed'
+  | 'stage-inconsistent'
   | 'truncated-output'
   | 'invalid-json'
   | 'invalid-verdict'
@@ -348,6 +353,32 @@ export interface PendingAction {
   candidate: string
 }
 
+/** Freeform, untrusted proposal supplied to the active verification tool. */
+export interface PendingActionProposal {
+  description: string
+}
+
+/** Bounded actual tool observation; its relevance and effects require verification. */
+export interface OperationObservation {
+  seq: number
+  callId: string
+  tool: string
+  input: string
+  output: string
+  /** Tool settlement, not proof that an intended external effect occurred. */
+  ok: boolean
+  truncated?: boolean
+}
+
+/** Read-only candidate state observed by the host, not evidence of execution. */
+export interface CandidateObservation {
+  source: string
+  content: string
+  reliable: boolean
+  /** Host-derived stable identity, excluding observed operation effects. */
+  stableIdentity?: string
+}
+
 export interface EvidenceSnapshot {
   turn: number
   evidence: EvidenceRecord[]
@@ -384,13 +415,29 @@ export interface EvidenceSnapshot {
   /**
    * Present only for a pre-execution action authorization gate. It is data the
    * main Agent proposes to execute, not one of the requirements or evidence.
-   * Legacy compatibility only; unified reviews express this with `scope.stage`
-   * and `irreversible`.
+   * Legacy structured input or the current freeform proposal.
    */
-  pendingAction?: PendingAction
+  pendingAction?: PendingAction | PendingActionProposal
+  pendingActionTruncated?: true
+  operationObservations?: readonly OperationObservation[]
+  /** Potentially consequential task history was omitted or cannot be represented faithfully. */
+  operationHistoryIncomplete?: true
+  candidateObservation?: CandidateObservation
+  postActionBaseline?: import('./post-action.js').PostActionBaseline
+  priorOperations?: readonly {
+    proposal: PendingActionProposal
+    operationKey: string
+    requirementRevision: string
+    workspace?: string
+    boundStableCandidateId?: string
+    candidate?: CandidateObservation
+    observations: readonly OperationObservation[]
+  }[]
+  /** Internal verifier retry instruction, not a requirement. */
+  stageCorrection?: true
 }
 
-/** Unified input for both the passive entry point and the no-argument verify_task tool. */
+/** Unified input for both the passive entry point and the verify_task tool. */
 export interface VerificationSnapshotInput {
   events: readonly EventLike[]
   turn: number
@@ -415,8 +462,10 @@ export interface VerificationSnapshotInput {
   continuationTurns?: readonly number[] | undefined
   /** Disable incremental reuse and recompute a full scope. */
   forceFull?: boolean | undefined
-  /** Entry-point metadata only; never influences stage inference. */
+  /** Completion explicitly requests a full completion review. */
   trigger?: ReviewTrigger | undefined
+  pendingAction?: PendingActionProposal | undefined
+  candidateObservation?: CandidateObservation | undefined
   /** Effective verifier identity; changes invalidate a prior PASS without touching task state. */
   verifierKey?: string | undefined
 }
@@ -446,7 +495,19 @@ export interface ReviewOutcomeBase {
 }
 
 export type ReviewOutcome =
-  | ({ kind: 'verdict'; verdict: VerificationResult } & ReviewOutcomeBase)
+  | ({
+      kind: 'verdict'
+      verdict: VerificationResult
+      stageInconsistency?: { kind: 'pending-action-deferral'; requirementId: string; operationKey: string }
+      stageAssessment?: {
+        kind: 'pre-action-ready'
+        operationKey: string
+        observationSeqs: number[]
+        /** Verifier assertion, not independent proof that unobserved inputs are unchanged. */
+        boundStableCandidateId?: string
+      }
+      postActionCorrespondence?: import('./post-action.js').PostActionCorrespondence
+    } & ReviewOutcomeBase)
   | ({ kind: 'error'; code: ReviewErrorCode } & ReviewOutcomeBase)
   | ({ kind: 'cancelled' } & ReviewOutcomeBase)
 

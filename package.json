@@ -1,6 +1,6 @@
 {
   "name": "dsh-fortisloop",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "为 DeepSeek Harness 加入自适应的独立验收环节，打造更强大、更可靠的 Agent Loop。 | FortisLoop adds adaptive, independent verification to DeepSeek Harness for a more powerful, more reliable Agent Loop.",
   "type": "module",
   "license": "MIT",

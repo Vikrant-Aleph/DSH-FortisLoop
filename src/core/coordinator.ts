@@ -86,7 +86,10 @@ export class ReviewFlight {
   readonly language: Language
   readonly abort = new AbortController()
   readonly done: Promise<ReviewResolution>
+  /** Resolves when this flight leaves the coordinator, after terminal handling. */
+  readonly released: Promise<void>
   private resolveDone!: (resolution: ReviewResolution) => void
+  private resolveReleased!: () => void
   private completedFlag = false
   private sealedFlag = false
   private finalizedFlag = false
@@ -103,6 +106,9 @@ export class ReviewFlight {
     this.language = options.language
     this.done = new Promise<ReviewResolution>((resolve) => {
       this.resolveDone = resolve
+    })
+    this.released = new Promise<void>((resolve) => {
+      this.resolveReleased = resolve
     })
   }
 
@@ -161,6 +167,10 @@ export class ReviewFlight {
     this.resolveDone(resolution)
   }
 
+  release(): void {
+    this.resolveReleased()
+  }
+
   /**
    * Invalidate the attempt: abort the verifier and resolve cancellation for
    * waiters immediately without waiting for a verifier that ignores signals.
@@ -188,6 +198,7 @@ export class ReviewCoordinator {
   static scopeKey(scope: ReviewScope): string {
     return JSON.stringify([
       scope.taskKey,
+      scope.operationKey ?? null,
       scope.stage,
       scope.mode,
       scope.requirementIds,
@@ -248,10 +259,14 @@ export class ReviewCoordinator {
   releaseFlight(flight: ReviewFlight): void {
     const sessionFlights = this.flights.get(flight.sessionId)
     const turnFlights = sessionFlights?.get(flight.turn)
-    if (turnFlights?.get(flight.scopeKey) !== flight) return
+    if (turnFlights?.get(flight.scopeKey) !== flight) {
+      flight.release()
+      return
+    }
     turnFlights.delete(flight.scopeKey)
     if (turnFlights.size === 0) sessionFlights?.delete(flight.turn)
     if (sessionFlights?.size === 0) this.flights.delete(flight.sessionId)
+    flight.release()
   }
 
   /** Remember the most recent PASS for this task turn. */

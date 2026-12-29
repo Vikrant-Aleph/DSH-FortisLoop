@@ -14,7 +14,7 @@ import type {
   ReviewMetrics,
   VerifyResult,
 } from './types.js'
-import { enforceTestGate, parseVerificationResult } from './verdict.js'
+import { enforceTestGate, parseVerifierResponse } from './verdict.js'
 
 export type StreamReadResult =
   | { kind: 'text'; text: string; usage?: UsageSnapshot | undefined }
@@ -242,13 +242,18 @@ export async function runVerification(input: VerificationInput): Promise<VerifyR
     return { kind: 'error', code: winner.result.code, metrics: finishMetrics(winner.result.usage) }
   }
 
-  const parsed = parseVerificationResult(winner.result.text)
+  const parsed = parseVerifierResponse(winner.result.text)
   if (!parsed.ok) {
     return { kind: 'error', code: parsed.code, metrics: finishMetrics(winner.result.usage) }
   }
   return {
     kind: 'verdict',
     verdict: enforceTestGate(parsed.verdict, snapshot),
+    ...(parsed.stageInconsistency === undefined ? {} : { stageInconsistency: parsed.stageInconsistency }),
+    ...(parsed.stageAssessment === undefined ? {} : { stageAssessment: parsed.stageAssessment }),
+    ...(parsed.postActionCorrespondence === undefined
+      ? {}
+      : { postActionCorrespondence: parsed.postActionCorrespondence }),
     metrics: finishMetrics(winner.result.usage),
   }
 }

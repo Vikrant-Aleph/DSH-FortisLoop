@@ -133,8 +133,8 @@ describe('unified evidence: bounded execution record recovery', () => {
     const records = toolRecords(snapshot)
     expect(records.some((record) => record.call.includes('git push origin main'))).toBe(true)
     expect(records.some((record) => record.call.includes('npm publish'))).toBe(true)
-    expect(snapshot.scope?.stage).toBe('post-action')
-    expect(snapshot.irreversible?.executed).toBe(true)
+    expect(snapshot.scope?.stage).toBe('completion')
+    expect(snapshot.irreversible?.executed).toBe(false)
     expect(snapshot.irreversible?.executedKinds).toEqual(expect.arrayContaining(['publish', 'push']))
     expect(records.length).toBeLessThanOrEqual(MAX_VERIFICATION_EVIDENCE_RECORDS)
     expect(JSON.stringify(snapshot.evidence).length).toBeLessThan(MAX_VERIFICATION_EVIDENCE_CHARS)
@@ -155,8 +155,8 @@ describe('unified evidence: bounded execution record recovery', () => {
     expect(pushes).toHaveLength(2)
     expect(pushes.some((record) => record.ok)).toBe(true)
     expect(pushes.some((record) => !record.ok)).toBe(true)
-    expect(snapshot.scope?.stage).toBe('post-action')
-    expect(snapshot.irreversible?.executed).toBe(true)
+    expect(snapshot.scope?.stage).toBe('completion')
+    expect(snapshot.irreversible?.executed).toBe(false)
   })
 
   it('recovers a stage-deciding external action alongside large records', () => {
@@ -179,7 +179,7 @@ describe('unified evidence: bounded execution record recovery', () => {
     expect(push?.output.length).toBeLessThanOrEqual(1_200)
     expect(snapshot.truncated?.evidence).toBe(true)
     expect(JSON.stringify(snapshot.evidence).length).toBeLessThan(MAX_VERIFICATION_EVIDENCE_CHARS)
-    expect(snapshot.scope?.stage).toBe('post-action')
+    expect(snapshot.scope?.stage).toBe('completion')
   })
 
   it('compacts large forced records to recover the action without accepting stale tests', () => {
@@ -194,7 +194,7 @@ describe('unified evidence: bounded execution record recovery', () => {
     expect(records.some((record) => record.call.includes('edit-change') && record.change)).toBe(true)
     expect(records.some((record) => record.call.includes('edit-failure') && !record.ok)).toBe(true)
     expect(snapshot.gate.satisfied).toBe(false)
-    expect(snapshot.scope?.stage).toBe('post-action')
+    expect(snapshot.scope?.stage).toBe('completion')
     expect(records.length).toBeLessThanOrEqual(MAX_VERIFICATION_EVIDENCE_RECORDS)
     expect(JSON.stringify(snapshot.evidence).length).toBeLessThan(MAX_VERIFICATION_EVIDENCE_CHARS)
   })
@@ -212,7 +212,7 @@ describe('unified evidence: bounded execution record recovery', () => {
     expect(records.some((record) => record.call.includes('edit-change') && record.change)).toBe(true)
     expect(records.some((record) => record.call.includes('edit-failure') && !record.ok)).toBe(true)
     expect(snapshot.gate.satisfied).toBe(false)
-    expect(snapshot.scope?.stage).toBe('post-action')
+    expect(snapshot.scope?.stage).toBe('completion')
     expect(snapshot.truncated?.evidence).toBe(true)
     expect(records.length).toBeLessThanOrEqual(MAX_VERIFICATION_EVIDENCE_RECORDS)
     expect(JSON.stringify(snapshot.evidence).length).toBeLessThan(MAX_VERIFICATION_EVIDENCE_CHARS)

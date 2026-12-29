@@ -22,6 +22,11 @@ import {
 import { isContinuationRequirementText, isTruncatedTurn, normalizePendingAction } from './evidence.js'
 import { buildVerificationSnapshot, canReusePass } from './evidence-unified.js'
 import {
+  createPostActionBaseline,
+  validatePostActionCorrespondence,
+  type PostActionBaseline,
+} from './post-action.js'
+import {
   clarificationKey,
   dedupeClarifications,
   formatVerificationFeedback,
@@ -33,6 +38,7 @@ import {
 import type {
   ActivityReporter,
   ArtifactReader,
+  CandidateObservation,
   Clarification,
   EventLike,
   EvidenceFingerprint,
@@ -41,6 +47,7 @@ import type {
   FinalToolOutcome,
   Language,
   LogEntry,
+  PendingActionProposal,
   PendingAction,
   PriorFinding,
   PublicStatus,
@@ -112,7 +119,8 @@ interface ReviewInputBase {
   /** Reliable workspace observation from the Host; absence disables PASS reuse. */
   workspace?: WorkspaceState | undefined
   /** Legacy pre-execution candidate; unified `scope.stage` replaces it. */
-  pendingAction?: PendingAction | undefined
+  pendingAction?: PendingActionProposal | PendingAction | undefined
+  candidateObservation?: CandidateObservation | undefined
   /** Effective verifier identity; a change invalidates cached PASS without resetting task state. */
   verifierKey?: string | undefined
   verify: (snapshot: EvidenceSnapshot, signal: AbortSignal, report: ActivityReporter) => Promise<VerifyResult>
@@ -191,6 +199,13 @@ interface TaskState {
   unresolved?: readonly string[] | undefined
   /** Concrete short findings from the preceding review, in stable order. */
   previousFindings?: readonly PriorFinding[] | undefined
+  invalidEvidenceKeys?: Set<string> | undefined
+  lastStage?: ReviewScope['stage'] | undefined
+  lastReviewProvisional?: boolean | undefined
+  postActionBaseline?: PostActionBaseline | undefined
+  priorOperations?: NonNullable<EvidenceSnapshot['priorOperations']> | undefined
+  priorOperationsOverflow?: boolean | undefined
+  incompleteHistoryResults?: Map<string, { verdict: VerificationResult; attempt: number }> | undefined
 }
 
 /** Per-session clarification memory: asked/pending/answered keys survive turn boundaries. */
@@ -211,6 +226,8 @@ interface FlightArgs {
   verifierSnapshot: EvidenceSnapshot
   report: ActivityReporter
   state: TaskState
+  suppressFeedback?: boolean
+  boundStableCandidateId?: string
 }
 
 /**
@@ -348,6 +365,29 @@ export class FortisLoopController {
     return `${scopeKey}|fp:${(snapshot.fingerprint as EvidenceFingerprint).key}`
   }
 
+  /** Ignore tool-call boundary bookkeeping while retaining the actual evidence factors. */
+  private invalidEvidenceKey(snapshot: EvidenceSnapshot, input: ReviewInputBase): string {
+    const fp = snapshot.fingerprint as EvidenceFingerprint
+    const scope = snapshot.scope as ReviewScope
+    return JSON.stringify([
+      scope.taskKey,
+      scope.stage,
+      scope.operationKey,
+      scope.requirementIds,
+      fp.requirementRevision,
+      fp.evidenceRevision,
+      fp.workspace,
+      fp.gate,
+      fp.verifierKey,
+      input.workspace?.reliable,
+      input.workspace?.root,
+      input.workspace?.fingerprint,
+      input.workspace?.files,
+      input.candidateObservation,
+      snapshot.priorOperations,
+    ])
+  }
+
   /**
    * True only when the prior PASS may be reused without running a verifier.
    * A missing/unreliable fingerprint, changed scope/fingerprint factors, or a
@@ -456,18 +496,16 @@ export class FortisLoopController {
     if (isTruncatedTurn(input.events, input.turn)) return this.skipped('gate')
     if ((input.waitingQuestions?.length ?? 0) > 0) return this.skipped('gate')
 
-    let ledger = this.ensureClarification(input.sessionId)
-    // Clarification is a real user decision, not an entry-point strategy.
-    // Until the user actually answers, neither the passive stop hook nor an
-    // explicit verify_task call may start another attempt.
-    if (ledger.pending.length > 0 && !ledger.userResponded && ledger.awaitingUser) {
-      return this.skipped('gate')
-    }
-
     // A cache/freshness check or a coalesced flight can change the right move
     // while it is awaited; retry re-evaluates the current facts.
     for (;;) {
-      ledger = this.ensureClarification(input.sessionId)
+      const ledger = this.ensureClarification(input.sessionId)
+      // Clarification is a real user decision, not an entry-point strategy.
+      // Re-check on every iteration: a flight awaited below may have produced
+      // a new question (and an awaiting-user wait) before this pass retries.
+      if (ledger.pending.length > 0 && !ledger.userResponded && ledger.awaitingUser) {
+        return this.skipped('gate')
+      }
 
       const existingTask = this.tasks.get(input.sessionId)?.get(input.turn)
       const recentPass = this.coordinator.recentPass(input.sessionId, input.turn)
@@ -491,17 +529,20 @@ export class FortisLoopController {
             : { previousFindings: existingTask.previousFindings }),
           ...(input.readArtifact === undefined ? {} : { readArtifact: input.readArtifact }),
           ...(input.verifierKey === undefined ? {} : { verifierKey: input.verifierKey }),
+          ...(input.pendingAction !== undefined && 'description' in input.pendingAction
+            ? { pendingAction: input.pendingAction }
+            : {}),
+          ...(input.candidateObservation === undefined
+            ? {}
+            : { candidateObservation: input.candidateObservation }),
           trigger: source,
           ...(answeredPending ? { continuationTurns: [...ledger.answerTurns] } : {}),
         })
         if (snapshot !== null) {
           if (existingTask !== undefined) existingTask.language = snapshot.language
-          if (input.pendingAction !== undefined) {
+          if (input.pendingAction !== undefined && !('description' in input.pendingAction)) {
             const normalized = normalizePendingAction(input.pendingAction)
-            if (normalized === null) snapshot = null
-            // Legacy pendingAction is additional untrusted data; it never erases
-            // the actual main-Agent responses carried for the verifier.
-            else snapshot = { ...snapshot, pendingAction: normalized }
+            snapshot = normalized === null ? null : { ...snapshot, pendingAction: normalized }
           }
         }
       } catch {
@@ -516,11 +557,42 @@ export class FortisLoopController {
         })
       }
       if (snapshot === null) return this.skipped('no-snapshot')
+      if (existingTask?.priorOperations !== undefined)
+        snapshot = { ...snapshot, priorOperations: existingTask.priorOperations }
 
-      const scopeKey = this.scopeKeyFor(snapshot)
+      const evidenceKey = this.invalidEvidenceKey(snapshot, input)
+      const incompleteHistory = existingTask?.incompleteHistoryResults?.get(evidenceKey)
+      if (
+        snapshot.scope?.stage === 'pre-action' &&
+        snapshot.operationHistoryIncomplete === true &&
+        incompleteHistory !== undefined
+      ) {
+        if (
+          !(await this.fresh(input, input.signal)) ||
+          this.disposed ||
+          !this.deps.config.enabled ||
+          this.tasks.get(input.sessionId)?.get(input.turn) !== existingTask
+        )
+          return this.skipped('aborted')
+        return { kind: 'verdict', verdict: incompleteHistory.verdict, attempt: incompleteHistory.attempt }
+      }
+      if (existingTask?.invalidEvidenceKeys?.has(evidenceKey)) {
+        return { kind: 'error', code: 'stage-inconsistent', attempt: existingTask.reviewCount }
+      }
+
+      const provisional =
+        source === 'action' && input.pendingAction === undefined
+          ? existingTask?.postActionBaseline
+          : undefined
+      const priorOperations = existingTask?.priorOperations
+      const scopeKey = `${this.scopeKeyFor(snapshot)}|prior:${JSON.stringify(priorOperations ?? [])}:${existingTask?.priorOperationsOverflow === true}${provisional === undefined ? '' : `|provisional-post:${provisional.operationKey}`}${snapshot.scope?.stage === 'pre-action' ? '|pending-pre' : ''}`
       const priorClarifications = ledger.pending.length > 0 ? ledger.pending : undefined
-      const verifierSnapshot: EvidenceSnapshot =
-        priorClarifications === undefined ? snapshot : { ...snapshot, priorClarifications }
+      const verifierSnapshot: EvidenceSnapshot = {
+        ...snapshot,
+        ...(priorClarifications === undefined ? {} : { priorClarifications }),
+        ...(provisional === undefined ? {} : { postActionBaseline: provisional }),
+        ...(priorOperations === undefined ? {} : { priorOperations }),
+      }
 
       const flight = this.coordinator.findFlight(input.sessionId, input.turn, scopeKey)
       if (flight !== undefined) {
@@ -539,17 +611,40 @@ export class FortisLoopController {
       }
 
       // One attempt per session at a time (same-scope attempts were merged above).
-      if (this.coordinator.hasFlight(input.sessionId)) return this.skipped('busy')
+      if (this.coordinator.hasFlight(input.sessionId)) {
+        const other = this.coordinator
+          .flightsInSession(input.sessionId)
+          .find((item) => item.turn === input.turn)
+        if (
+          !passive ||
+          other === undefined ||
+          (!other.scopeKey.includes('|provisional-post:') && !other.scopeKey.includes('|pending-pre'))
+        )
+          return this.skipped('busy')
+        const released = await raceWithSignal(other.released, input.signal)
+        if (released === ABORTED || !(await this.fresh(input, input.signal))) return this.skipped('aborted')
+        if (existingTask !== this.tasks.get(input.sessionId)?.get(input.turn)) return this.skipped('aborted')
+        continue
+      }
 
       if (passive) {
         if (existingTask !== undefined) {
           // Duplicate/stale stop boundaries and terminal non-recheckable states.
-          if (input.boundarySeq <= existingTask.lastBoundarySeq) return this.skipped('busy')
+          if (
+            input.boundarySeq <= existingTask.lastBoundarySeq &&
+            existingTask.lastStage === 'completion' &&
+            !existingTask.lastReviewProvisional
+          )
+            return this.skipped('busy')
           if (existingTask.awaitingUser) {
             // The entry gate above already confirmed that a real user reply
             // exists whenever a pending clarification is still awaited.
             existingTask.awaitingUser = false
-          } else if (!existingTask.awaitingNextReview) {
+          } else if (
+            !existingTask.awaitingNextReview &&
+            existingTask.lastStage === 'completion' &&
+            !existingTask.lastReviewProvisional
+          ) {
             return this.skipped('busy')
           }
         }
@@ -560,7 +655,13 @@ export class FortisLoopController {
 
       // Recent PASS reuse is budget-free, but never bypasses an exhausted
       // verification budget. The feedback budget is intentionally irrelevant.
-      if (recentPass !== undefined && this.passIsReusable(recentPass, snapshot)) {
+      if (
+        provisional === undefined &&
+        priorOperations === undefined &&
+        snapshot.operationHistoryIncomplete !== true &&
+        recentPass !== undefined &&
+        this.passIsReusable(recentPass, snapshot)
+      ) {
         const current = await this.fresh(input, input.signal)
         if (this.disposed || !this.deps.config.enabled) return this.skipped('disabled')
         if (input.signal.aborted) return this.skipped('aborted')
@@ -602,6 +703,8 @@ export class FortisLoopController {
         sessionTasks.set(input.turn, state)
       }
       state.reviewCount += 1
+      state.lastStage = snapshot.scope?.stage
+      state.lastReviewProvisional = provisional !== undefined
       state.lastBoundarySeq = Math.max(state.lastBoundarySeq, input.boundarySeq)
       if (passive) state.awaitingUser = false
       const attempt = state.reviewCount
@@ -686,9 +789,9 @@ export class FortisLoopController {
     }
     waiter.confirm(true)
     if (raced.kind === 'error') {
-      return { kind: 'error', code: raced.code, attempt }
+      return { kind: 'error', code: raced.code, attempt: raced.attempt }
     }
-    return { kind: 'verdict', verdict: raced.verdict, attempt }
+    return { kind: 'verdict', verdict: raced.verdict, attempt: raced.attempt }
   }
 
   /**
@@ -735,8 +838,190 @@ export class FortisLoopController {
         return this.finishWithoutVerdict(args)
       }
       if (result.kind === 'cancelled') return this.finishWithoutVerdict(args)
+      if (
+        result.kind === 'verdict' &&
+        snapshot.scope?.stage === 'pre-action' &&
+        snapshot.operationHistoryIncomplete === true &&
+        (result.verdict.verdict === 'PASS' || result.stageInconsistency !== undefined)
+      ) {
+        const zh = snapshot.language === 'zh'
+        const firstRequirementId = snapshot.scope?.requirementIds[0]
+        const firstRequirement = snapshot.requirements?.find((item) => item.id === firstRequirementId)
+        result = {
+          kind: 'verdict',
+          verdict: {
+            verdict: 'UNVERIFIED',
+            summary: zh
+              ? '无法确认待执行操作是否已执行。'
+              : 'Cannot establish whether the proposed action has already occurred.',
+            evidence: [],
+            issues: [
+              {
+                type: 'unverified',
+                requirement:
+                  firstRequirementId ??
+                  firstRequirement?.text ??
+                  (zh ? '原任务要求' : 'Original task requirements'),
+                finding: zh
+                  ? '部分可能产生实际影响的操作记录缺失或不完整，无法确认是否存在对应的先前操作。'
+                  : 'Some potentially consequential operation records are missing or incomplete, so a corresponding prior action cannot be ruled out.',
+                suggestion: zh
+                  ? '先核实相关操作的实际历史和目标；仍无法确认时，向用户说明并等待明确决定。'
+                  : 'Establish the relevant operation history and target first; if it remains uncertain, explain the uncertainty and wait for the user’s explicit decision.',
+              },
+            ],
+            clarifications: [],
+          },
+        }
+        state.incompleteHistoryResults ??= new Map()
+        state.incompleteHistoryResults.set(this.invalidEvidenceKey(snapshot, input), {
+          verdict: result.verdict,
+          attempt: state.reviewCount,
+        })
+      }
+      if (result.kind === 'verdict' && result.stageInconsistency !== undefined) {
+        const signal = result.stageInconsistency
+        const pending = snapshot.pendingAction
+        const requirement = snapshot.requirements?.find((item) => item.id === signal.requirementId)
+        const grounded =
+          snapshot.scope?.stage === 'pre-action' &&
+          pending !== undefined &&
+          'description' in pending &&
+          signal.kind === 'pending-action-deferral' &&
+          signal.operationKey === snapshot.scope.operationKey &&
+          snapshot.scope.requirementIds.includes(signal.requirementId) &&
+          (result.verdict.verdict === 'INCOMPLETE' || result.verdict.verdict === 'UNVERIFIED') &&
+          result.verdict.issues.some(
+            (issue) =>
+              issue.requirement === signal.requirementId ||
+              (requirement !== undefined && issue.requirement === requirement.text),
+          )
+        if (!grounded || state.reviewCount >= MAX_REVIEWS_PER_TASK) {
+          return this.finishStageInconsistency(args, true)
+        }
+        // Reconsider only this exact frozen evidence; this is a new, charged
+        // verifier call and does not send the main Agent a remediation steer.
+        state.reviewCount += 1
+        let correction: VerifyResult
+        try {
+          const task = Promise.resolve(
+            input.verify({ ...verifierSnapshot, stageCorrection: true }, executionSignal, report),
+          )
+          const retried = await raceWithSignal(task, executionSignal)
+          correction = retried === ABORTED ? { kind: 'cancelled' } : retried
+        } catch {
+          correction = executionSignal.aborted
+            ? { kind: 'cancelled' }
+            : { kind: 'error', code: 'request-failed' }
+        }
+        if (flight.invalidated) return { kind: 'cancelled', attempt: state.reviewCount }
+        const stillCurrent = await this.fresh(input, executionSignal)
+        if (!stillCurrent || executionSignal.aborted || correction.kind === 'cancelled')
+          return this.finishWithoutVerdict(args)
+        if (correction.kind === 'verdict' && correction.stageInconsistency !== undefined) {
+          return this.finishStageInconsistency(args, true)
+        }
+        result = correction
+        args.suppressFeedback = true
+      }
+      if (
+        result.kind === 'verdict' &&
+        result.verdict.verdict === 'PASS' &&
+        snapshot.scope?.stage === 'pre-action' &&
+        snapshot.scope.operationKey !== undefined
+      ) {
+        const assessment = result.stageAssessment
+        const expected = (snapshot.operationObservations ?? []).map((observation) => observation.seq)
+        const alreadyPerformed =
+          state.priorOperations?.some(
+            (prior) =>
+              prior.operationKey === snapshot.scope?.operationKey &&
+              prior.requirementRevision === snapshot.fingerprint?.requirementRevision &&
+              ((prior.workspace !== undefined && prior.workspace === snapshot.fingerprint?.workspace) ||
+                (prior.boundStableCandidateId !== undefined &&
+                  prior.boundStableCandidateId === snapshot.candidateObservation?.stableIdentity)) &&
+              (prior.candidate === undefined ||
+                (prior.candidate.stableIdentity !== undefined &&
+                  prior.candidate.stableIdentity === snapshot.candidateObservation?.stableIdentity)),
+          ) === true
+        if (
+          snapshot.pendingActionTruncated === true ||
+          state.priorOperationsOverflow === true ||
+          alreadyPerformed ||
+          assessment?.kind !== 'pre-action-ready' ||
+          assessment.operationKey !== snapshot.scope.operationKey ||
+          (assessment.boundStableCandidateId !== undefined &&
+            (snapshot.candidateObservation?.reliable !== true ||
+              assessment.boundStableCandidateId !== snapshot.candidateObservation.stableIdentity)) ||
+          assessment.observationSeqs.length !== expected.length ||
+          expected.some((seq) => !assessment.observationSeqs.includes(seq))
+        ) {
+          result = { kind: 'error', code: 'invalid-verdict' }
+        } else if (assessment.boundStableCandidateId !== undefined) {
+          args.boundStableCandidateId = assessment.boundStableCandidateId
+        }
+      }
+      if (result.kind === 'verdict' && result.postActionCorrespondence !== undefined) {
+        const baseline = verifierSnapshot.postActionBaseline
+        if (
+          baseline === undefined ||
+          !validatePostActionCorrespondence(baseline, snapshot, result.postActionCorrespondence)
+        ) {
+          result = { kind: 'error', code: 'invalid-verdict' }
+        } else {
+          const observations = (snapshot.operationObservations ?? []).filter(
+            (observation) =>
+              result.kind === 'verdict' &&
+              result.postActionCorrespondence?.observationRefs.some(
+                (ref) => ref.seq === observation.seq && ref.callId === observation.callId,
+              ),
+          )
+          const prior = state.priorOperations ?? []
+          const duplicate = prior.some(
+            (item) =>
+              item.operationKey === baseline.operationKey &&
+              item.observations.some((old) =>
+                observations.some((item) => item.seq === old.seq && item.callId === old.callId),
+              ),
+          )
+          if (duplicate) {
+            // The same observation must not exhaust the bounded history.
+          } else if (
+            prior.length >= 8 ||
+            prior.reduce((count, item) => count + item.observations.length, 0) + observations.length > 24
+          ) {
+            state.priorOperationsOverflow = true
+          } else {
+            state.priorOperations = [
+              ...prior,
+              {
+                operationKey: baseline.operationKey,
+                proposal: baseline.proposal,
+                requirementRevision: baseline.fingerprint.requirementRevision,
+                ...(baseline.fingerprint.workspace === undefined
+                  ? {}
+                  : { workspace: baseline.fingerprint.workspace }),
+                ...(baseline.boundStableCandidateId === undefined
+                  ? {}
+                  : { boundStableCandidateId: baseline.boundStableCandidateId }),
+                ...(baseline.candidate === undefined ? {} : { candidate: baseline.candidate }),
+                observations,
+              },
+            ]
+          }
+          const scope = snapshot.scope as ReviewScope
+          const fingerprint = snapshot.fingerprint as EvidenceFingerprint
+          args.snapshot = {
+            ...snapshot,
+            scope: { ...scope, stage: 'post-action', operationKey: baseline.operationKey },
+            fingerprint: { ...fingerprint, stage: 'post-action', cacheable: false },
+          }
+          state.lastStage = 'post-action'
+        }
+      }
       if (result.kind === 'error') {
         flight.seal()
+        this.coordinator.forgetPass(flight.sessionId, flight.turn)
         state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
         state.awaitingUser = false
         this.publishStatus(flight.sessionId, 'error', flight.turn, {
@@ -744,8 +1029,8 @@ export class FortisLoopController {
           detail: publicDetailForError(result.code, snapshot.language),
           ...this.sourceExtras(flight),
         })
-        flight.complete({ kind: 'error', code: result.code, attempt })
-        return { kind: 'error', code: result.code, attempt }
+        flight.complete({ kind: 'error', code: result.code, attempt: state.reviewCount })
+        return { kind: 'error', code: result.code, attempt: state.reviewCount }
       }
       return await this.processVerdict(args, result.verdict)
     } catch {
@@ -756,9 +1041,30 @@ export class FortisLoopController {
     }
   }
 
+  private finishStageInconsistency(args: FlightArgs, remember: boolean): ActionReviewResult {
+    const { flight, snapshot, state, input } = args
+    const attempt = state.reviewCount
+    const code: ReviewErrorCode = 'stage-inconsistent'
+    if (remember) {
+      state.invalidEvidenceKeys ??= new Set()
+      state.invalidEvidenceKeys.add(this.invalidEvidenceKey(snapshot, input))
+    }
+    state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
+    state.awaitingUser = false
+    this.coordinator.forgetPass(flight.sessionId, flight.turn)
+    flight.seal()
+    this.publishStatus(flight.sessionId, 'error', flight.turn, {
+      code,
+      detail: publicDetailForError(code, snapshot.language),
+      ...this.sourceExtras(flight),
+    })
+    flight.complete({ kind: 'error', code, attempt })
+    return { kind: 'error', code, attempt }
+  }
+
   private async processInternalError(args: FlightArgs): Promise<ActionReviewResult> {
     const { flight, snapshot, state } = args
-    const attempt = flight.attempt
+    const attempt = state.reviewCount
     const code: ReviewErrorCode = 'request-failed'
     flight.seal()
     this.coordinator.forgetPass(flight.sessionId, flight.turn)
@@ -780,7 +1086,7 @@ export class FortisLoopController {
    */
   private finishWithoutVerdict(args: FlightArgs): ActionReviewResult {
     const { flight, snapshot, state } = args
-    const attempt = flight.attempt
+    const attempt = state.reviewCount
     flight.seal()
     this.coordinator.forgetPass(flight.sessionId, flight.turn)
     state.awaitingUser = false
@@ -803,7 +1109,7 @@ export class FortisLoopController {
 
   private async processVerdict(args: FlightArgs, verdict: VerificationResult): Promise<ActionReviewResult> {
     const { flight, input, source, snapshot, state } = args
-    const attempt = flight.attempt
+    const attempt = state.reviewCount
     const language = snapshot.language
     const sessionId = flight.sessionId
     // This verdict is now the most recent review outcome; a stale prior PASS
@@ -811,6 +1117,8 @@ export class FortisLoopController {
     this.coordinator.forgetPass(sessionId, flight.turn)
 
     if (verdict.verdict === 'PASS') {
+      if (snapshot.scope?.stage === 'pre-action')
+        state.postActionBaseline = createPostActionBaseline(snapshot, args.boundStableCandidateId)
       this.completeClarifications(sessionId, true)
       state.awaitingNextReview = state.reviewCount < MAX_REVIEWS_PER_TASK
       state.awaitingUser = false
@@ -827,10 +1135,12 @@ export class FortisLoopController {
       // Remember every PASS baseline, even when it cannot safely be reused
       // (for example without a reliable workspace read), so the next review
       // can still be incremental. Safe reuse is enforced separately above.
-      this.coordinator.rememberPass(sessionId, flight.turn, {
-        baseline,
-        resolution: { kind: 'verdict', verdict, attempt },
-      })
+      if (args.verifierSnapshot.postActionBaseline === undefined) {
+        this.coordinator.rememberPass(sessionId, flight.turn, {
+          baseline,
+          resolution: { kind: 'verdict', verdict, attempt },
+        })
+      }
       flight.seal()
       flight.complete({ kind: 'verdict', verdict, attempt })
       return { kind: 'verdict', verdict, attempt }
@@ -883,7 +1193,10 @@ export class FortisLoopController {
       const waiters = flight.seal()
       flight.complete({ kind: 'verdict', verdict: filtered, attempt })
       const wantsClarificationSteer =
-        source === 'completion' && clarifications.length > 0 && (input.waitingQuestions?.length ?? 0) === 0
+        !args.suppressFeedback &&
+        source === 'completion' &&
+        clarifications.length > 0 &&
+        (input.waitingQuestions?.length ?? 0) === 0
       if (wantsClarificationSteer) {
         const delivery = await this.activeDeliveryOutcome(waiters, input)
         if (
@@ -929,6 +1242,7 @@ export class FortisLoopController {
 
     const canFeedback =
       source === 'completion' &&
+      !args.suppressFeedback &&
       isFeedbackVerdict(verdict.verdict) &&
       state.reviewCount < MAX_REVIEWS_PER_TASK &&
       state.steerCount < MAX_STEERS_PER_TASK

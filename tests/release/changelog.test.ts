@@ -463,6 +463,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   const labels = [
     'Unreleased',
     CURRENT_VERSION,
+    '0.1.3',
     '0.1.2',
     '0.1.1',
     PREVIOUS_VERSION,
@@ -475,6 +476,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   ]
   const releaseVersions = [
     CURRENT_VERSION,
+    '0.1.3',
     '0.1.2',
     '0.1.1',
     PREVIOUS_VERSION,
@@ -489,6 +491,7 @@ describe('checked-in release changelogs and release notes snapshot', () => {
   // SHA-256 of the frozen release-notes fixtures. Every published historical
   // snapshot must stay byte-for-byte intact, including the 0.1.1 release.
   const fixtureHashes: Record<string, string> = {
+    '0.1.3': '65e56eb0d757cfced00ace736fa2b00a71cf95ebc15925d60a195c22d9d988ed',
     '0.1.2': '47bd565b229174417dab7a63dbbac245a72d5fa028a81af7f3eabe726842e45f',
     '0.1.1': '35d18bce4b0a921f912a47b6f6518eb64c52e45a4abf634957481aea5018d057',
     '0.1.0': 'd28a03035d40c7e5734bfdab4d6401c1adac5ba0760ccba7de29bba3965fed81',
@@ -518,7 +521,8 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(enEntries.map((entry) => entry.label)).toEqual(labels)
     expect(zhEntries.map((entry) => entry.label)).toEqual(labels)
     const dates: Record<string, string> = {
-      [CURRENT_VERSION]: '2026-12-29',
+      [CURRENT_VERSION]: '2026-12-30',
+      '0.1.3': '2026-12-29',
       '0.1.2': '2026-12-28',
       '0.1.1': '2026-12-28',
       [PREVIOUS_VERSION]: PREVIOUS_RELEASE_DATE,
@@ -541,6 +545,14 @@ describe('checked-in release changelogs and release notes snapshot', () => {
 
     expect(findEntry(enEntries, 'Unreleased').body).toBe('')
     expect(findEntry(zhEntries, 'Unreleased').body).toBe('')
+    const currentEn = findEntry(enEntries, CURRENT_VERSION).body
+    const currentZh = findEntry(zhEntries, CURRENT_VERSION).body
+    for (const body of [currentEn, currentZh]) {
+      expect(body).toContain('`pending_action`')
+      expect(body).toContain('Chat')
+    }
+    expect(currentEn).toContain('operation history')
+    expect(currentZh).toContain('操作历史')
     const previousEn = findEntry(enEntries, '0.1.2').body
     const previousZh = findEntry(zhEntries, '0.1.2').body
     expect(previousEn).toContain('assistant responses and revisions in order')
@@ -549,6 +561,14 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(previousZh).toContain('宿主事件读取')
     expect(bulletCount(previousEn)).toBe(2)
     expect(bulletCount(previousZh)).toBe(2)
+    const previousStableEn = findEntry(enEntries, '0.1.3').body
+    const previousStableZh = findEntry(zhEntries, '0.1.3').body
+    expect(previousStableEn).toContain('**Acceptance checks** switch')
+    expect(previousStableEn).toContain('Already-open sessions')
+    expect(previousStableZh).toContain('“独立验收”开关')
+    expect(previousStableZh).toContain('已开启的会话')
+    expect(bulletCount(previousStableEn)).toBe(2)
+    expect(bulletCount(previousStableZh)).toBe(2)
 
     for (const version of releaseVersions) {
       expect(findEntry(enEntries, version).version).toBe(version)
@@ -855,10 +875,14 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     expect(result.notes).not.toContain('暂无未发布变更')
     expect(result.notes).not.toContain('assistant responses and revisions in order')
     expect(result.notes).not.toContain('助手回答与修订')
-    expect(result.english).toContain('Acceptance checks')
-    expect(result.english).toContain('Already-open sessions')
-    expect(result.chinese).toContain('独立验收')
-    expect(result.chinese).toContain('后续验收时读取')
+    expect(result.english).toContain('`pending_action`')
+    expect(result.english).toContain('Chat mode')
+    expect(result.english).toContain('operation history')
+    expect(result.chinese).toContain('`pending_action`')
+    expect(result.chinese).toContain('Chat 模式')
+    expect(result.chinese).toContain('操作历史')
+    expect(result.notes).not.toContain('Acceptance checks')
+    expect(result.notes).not.toContain('独立验收')
     expect(result.notes).not.toContain('DSH Settings')
     const previous = extractReleaseNotes({ version: PREVIOUS_VERSION, english: en, chinese: zh })
     expect(previous.notes).toBe(await readFile(PREVIOUS_NOTES_SNAPSHOT, 'utf8'))
@@ -975,13 +999,13 @@ describe('checked-in release changelogs and release notes snapshot', () => {
     const en = await readFile(CHANGELOG_EN, 'utf8')
     const zh = await readFile(CHANGELOG_ZH, 'utf8')
     const result = extractReleaseNotes({ version: CURRENT_VERSION, english: en, chinese: zh })
-    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
-    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(2)
+    expect(result.english.split('\n').filter((line) => line.startsWith('- ')).length).toBe(4)
+    expect(result.chinese.split('\n').filter((line) => line.startsWith('- ')).length).toBe(4)
     expect(result.english.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
     expect(result.chinese.split('\n').filter((line) => line.startsWith('### ')).length).toBe(2)
-    expect(result.english).toContain('### Added')
+    expect(result.english).toContain('### Changed')
     expect(result.english).toContain('### Fixed')
-    expect(result.chinese).toContain('### 新增')
+    expect(result.chinese).toContain('### 变更')
     expect(result.chinese).toContain('### 修复')
   })
 })

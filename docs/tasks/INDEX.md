@@ -23,3 +23,5 @@
 | T-0019 | [双语产品简介统一](T-0019-product-description/TASK.md) |
 | T-0020 | [存量会话验收设置与 0.1.3 候选](T-0020-live-settings-release/TASK.md) |
 | T-0021 | [修正 0.1.3 主分支文档版本引用](T-0021-docs-published-version/TASK.md) |
+| T-0022 | [验收阶段识别与聊天模式隔离](T-0022-fortisloop-verification-stages/TASK.md) |
+| T-0023 | [准备 DSH-FortisLoop 0.1.4 发布候选](T-0023-release-0.1.4/TASK.md) |

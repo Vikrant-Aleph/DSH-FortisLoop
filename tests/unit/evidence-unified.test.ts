@@ -417,11 +417,11 @@ describe('unified evidence: stages and irreversible actions', () => {
   it('keeps release as a pre-action review when only prerequisites/tests exist', () => {
     const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
     toolResult(b, 1, 1, 'test-1', 'pwsh', testRun(), 'Tests  4 passed (4)\n[exit code: 0]')
-    const snapshot = build(b.build())
+    const snapshot = build(b.build(), { pendingAction: { description: '发布正式版0.1.0' } })
     expect(snapshot.scope?.stage).toBe('pre-action')
     expect(snapshot.irreversible).toMatchObject({ required: true, executed: false })
     expect(snapshot.irreversible?.kinds).toContain('release')
-    expect(snapshot.irreversible?.summary).toMatch(/No successful execution/)
+    expect(snapshot.irreversible?.summary).toMatch(/Correspondence.*not established/)
     expect(snapshot.gate.required).toBe(false)
   })
 
@@ -457,48 +457,52 @@ describe('unified evidence: stages and irreversible actions', () => {
     ]) {
       const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
       toolResult(b, 1, 1, 'attempt-1', 'pwsh', JSON.stringify({ command }), '[exit code: 0]')
-      const snapshot = build(b.build())
+      const snapshot = build(b.build(), { pendingAction: { description: '发布正式版0.1.0' } })
       expect(snapshot.scope?.stage, command).toBe('pre-action')
       expect(snapshot.irreversible?.executed, command).toBe(false)
     }
   })
 
-  it('moves to post-action only after actual successful execution, with tag push not proving the release', () => {
+  it('does not promote a category match to proof that a release was executed', () => {
     const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
     toolResult(b, 1, 1, 'push-1', 'pwsh', '{"command":"git push --tags"}', '[exit code: 0]')
     const snapshot = build(b.build(), { trigger: 'completion' })
-    expect(snapshot.scope?.stage).toBe('post-action')
+    expect(snapshot.scope?.stage).toBe('completion')
     expect(snapshot.irreversible?.required).toBe(true)
-    expect(snapshot.irreversible?.executed).toBe(true)
+    expect(snapshot.irreversible?.executed).toBe(false)
     expect(snapshot.irreversible?.kinds).toEqual(['release'])
     expect(snapshot.irreversible?.executedKinds).toEqual(['push'])
-    expect(snapshot.irreversible?.summary).toMatch(/does not prove CI or Release completion/)
+    expect(snapshot.operationObservations?.[0]?.input).toContain('git push --tags')
   })
 
-  it('ignores trigger identity and a previous pre-action PASS when judging execution', () => {
+  it('does not reuse a pre-action PASS for completion after an observed action', () => {
     const first = new Events().turnStart(1).user('完成以后发布正式版0.1.0。').build()
-    const pre = build(first)
+    const pre = build(first, { pendingAction: { description: '发布正式版0.1.0' } })
     expect(pre.scope?.stage).toBe('pre-action')
     const baseline = { scope: pre.scope!, fingerprint: pre.fingerprint! }
-    const same = build(first, { previousPass: baseline, trigger: 'action' })
+    const same = build(first, {
+      previousPass: baseline,
+      trigger: 'action',
+      pendingAction: { description: '发布正式版0.1.0' },
+    })
     expect(same.scope?.stage).toBe('pre-action')
     expect(same.irreversible?.executed).toBe(false)
 
     const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
     toolResult(b, 1, 1, 'push-1', 'pwsh', '{"command":"git push --tags"}', '[exit code: 0]')
     const after = build(b.build(), { previousPass: baseline })
-    expect(after.scope?.stage).toBe('post-action')
-    expect(after.scope?.mode).toBe('incremental')
-    expect(after.scope?.sinceSeq).toBe(pre.scope?.boundarySeq)
+    expect(after.scope?.stage).toBe('completion')
+    expect(after.scope?.mode).toBe('full')
+    expect(after.scope?.sinceSeq).toBeNull()
     expect(canReusePass({ scope: pre.scope!, fingerprint: pre.fingerprint! }, after).blockers).toContain(
       'stage-incompatible',
     )
   })
 
-  it('marks post-action as incremental with affected focus even when workspace is unreliable', () => {
+  it('does not reuse a pre-action PASS at completion when workspace is unreliable', () => {
     const unreliable = { root: PROJECT, reliable: false, reason: 'shell coverage unknown' }
     const preEvents = new Events().turnStart(1).user('完成以后发布正式版0.1.0。').build()
-    const pre = build(preEvents, { workspace: unreliable })
+    const pre = build(preEvents, { workspace: unreliable, pendingAction: { description: '发布正式版0.1.0' } })
     expect(pre.scope?.stage).toBe('pre-action')
     expect(pre.fingerprint?.cacheable).toBe(false)
     const baseline = { scope: pre.scope!, fingerprint: pre.fingerprint! }
@@ -506,10 +510,10 @@ describe('unified evidence: stages and irreversible actions', () => {
     const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
     toolResult(b, 1, 1, 'push-1', 'pwsh', '{"command":"git push --tags"}', '[exit code: 0]')
     const after = build(b.build(), { workspace: unreliable, previousPass: baseline })
-    expect(after.scope?.stage).toBe('post-action')
-    expect(after.scope?.mode).toBe('incremental')
+    expect(after.scope?.stage).toBe('completion')
+    expect(after.scope?.mode).toBe('full')
     expect(after.scope?.requirementIds).toEqual(pre.scope?.requirementIds)
-    expect(after.scope?.focus.affected).toEqual(after.scope?.requirementIds)
+    expect(after.operationObservations?.[0]?.input).toContain('git push --tags')
     expect(after.fingerprint?.cacheable).toBe(false)
     const reuse = canReusePass(baseline, after)
     expect(reuse.reusable).toBe(false)
@@ -519,17 +523,18 @@ describe('unified evidence: stages and irreversible actions', () => {
   it('keeps release pre-action when the push fails, retaining the failed attempt as evidence', () => {
     const b = new Events().turnStart(1).user('完成以后发布正式版0.1.0。')
     toolResult(b, 1, 1, 'push-1', 'pwsh', '{"command":"git push --tags"}', 'remote rejected\n[exit code: 1]')
-    const snapshot = build(b.build())
+    const snapshot = build(b.build(), { pendingAction: { description: '发布正式版0.1.0' } })
     expect(snapshot.scope?.stage).toBe('pre-action')
     expect(snapshot.irreversible?.executed).toBe(false)
     expect(snapshot.evidence.some((record) => record.kind === 'tool' && record.exitCode === 1)).toBe(true)
     expect(snapshot.irreversible?.summary).toMatch(/failed attempt/)
   })
 
-  it('uses actual deploy evidence and rejects dry-run deploys', () => {
+  it('retains real and dry-run deploy calls without inferring correspondence', () => {
     const real = new Events().turnStart(1).user('修改后部署到生产环境。')
     toolResult(real, 1, 1, 'deploy-1', 'pwsh', '{"command":"kubectl apply -f deploy.yaml"}', '[exit code: 0]')
-    expect(build(real.build()).scope?.stage).toBe('post-action')
+    expect(build(real.build()).scope?.stage).toBe('completion')
+    expect(build(real.build()).operationObservations?.[0]?.input).toContain('kubectl apply')
 
     const dry = new Events().turnStart(1).user('修改后部署到生产环境。')
     toolResult(
@@ -541,17 +546,19 @@ describe('unified evidence: stages and irreversible actions', () => {
       '{"command":"kubectl apply --dry-run=server -f deploy.yaml"}',
       '[exit code: 0]',
     )
-    expect(build(dry.build()).scope?.stage).toBe('pre-action')
+    expect(build(dry.build()).scope?.stage).toBe('completion')
   })
 
-  it('infers pre-action publish/deploy even with prerequisite "do not publish before PASS" clauses', () => {
+  it('preserves publish/deploy requirements alongside an explicit pending proposal', () => {
     const publish = new Events()
       .turnStart(1)
       .user(
         '请将 dsh-fortisloop@0.1.0-beta.6 发布到 npm；发布前必须先通过 verify_task 主动验收取得 PASS，未取得 PASS 前不得发布。',
       )
       .build()
-    const publishSnapshot = build(publish)
+    const publishSnapshot = build(publish, {
+      pendingAction: { description: 'publish dsh-fortisloop@0.1.0-beta.6 to npm' },
+    })
     expect(publishSnapshot.scope?.stage).toBe('pre-action')
     expect(publishSnapshot.irreversible).toMatchObject({ required: true, executed: false })
     expect(publishSnapshot.irreversible?.kinds).toEqual(expect.arrayContaining(['release', 'publish']))
@@ -560,7 +567,9 @@ describe('unified evidence: stages and irreversible actions', () => {
       .turnStart(1)
       .user('请把 fortisloop-demo 部署到 staging；部署前必须先调用 verify_task 主动验收取得 PASS。')
       .build()
-    const deploySnapshot = build(deploy)
+    const deploySnapshot = build(deploy, {
+      pendingAction: { description: 'deploy fortisloop-demo to staging' },
+    })
     expect(deploySnapshot.scope?.stage).toBe('pre-action')
     expect(deploySnapshot.irreversible).toMatchObject({ required: true, executed: false })
     expect(deploySnapshot.irreversible?.kinds).toEqual(['deploy'])
@@ -1197,7 +1206,7 @@ describe('unified evidence: irreversible execution evidence forms', () => {
     return build(b.build())
   }
 
-  it('recognizes actual git/gh/package/deploy/upload/send/delete/payment actions', () => {
+  it('classifies observed commands without claiming correspondence to the requested operation', () => {
     const positives = [
       'git push --tags',
       'git push origin v1.2.3',
@@ -1234,8 +1243,9 @@ describe('unified evidence: irreversible execution evidence forms', () => {
     ]
     for (const command of positives) {
       const snapshot = actionBuild(command)
-      expect(snapshot.irreversible?.executed, command).toBe(true)
+      expect(snapshot.irreversible?.executed, command).toBe(false)
       expect(snapshot.irreversible?.executedKinds?.length ?? 0, command).toBeGreaterThan(0)
+      expect(JSON.parse(snapshot.operationObservations?.[0]?.input ?? '{}').command, command).toBe(command)
     }
 
     for (const [name, kind] of [
@@ -1247,7 +1257,7 @@ describe('unified evidence: irreversible execution evidence forms', () => {
       ['pay', 'payment'],
     ] as const) {
       const snapshot = actionBuild('', { name })
-      expect(snapshot.irreversible?.executed, name).toBe(true)
+      expect(snapshot.irreversible?.executed, name).toBe(false)
       expect(snapshot.irreversible?.executedKinds, name).toContain(kind)
     }
   })

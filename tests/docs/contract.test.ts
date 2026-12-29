@@ -154,6 +154,44 @@ describe('documentation contract', () => {
     expect(validateDocs(root)).toHaveLength(0)
   })
 
+  it('documents optional pending actions and the Chat-mode boundary in both languages', () => {
+    for (const file of [
+      'README.md',
+      'README.en.md',
+      'docs/usage.md',
+      'docs/usage.en.md',
+      'docs/DETAIL.md',
+      'docs/DETAIL.en.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toContain('`pending_action`')
+      expect(text, file).toContain('Chat')
+    }
+    expect(read('docs/architecture.md')).toContain('内部纠正')
+    expect(read('docs/architecture.en.md')).toContain('internal correction')
+  })
+
+  it('documents bounded consequential history and independent completion checks in both languages', () => {
+    for (const file of [
+      'docs/usage.md',
+      'docs/usage.en.md',
+      'docs/architecture.md',
+      'docs/architecture.en.md',
+    ]) {
+      const text = read(file)
+      expect(text, file).toContain('operationHistoryIncomplete')
+      expect(text, file).toContain('48,000')
+      expect(text, file).toContain('96')
+      expect(text, file).toContain('24')
+      expect(text, file).toContain('pre-action')
+      expect(text, file).toContain('completion')
+    }
+    expect(read('docs/usage.md')).toContain('单条观察的输出被裁剪')
+    expect(read('docs/usage.en.md')).toContain('Clipping one observation')
+    expect(read('docs/architecture.md')).toContain('不同范围的操作前验收与停止')
+    expect(read('docs/architecture.en.md')).toContain('Distinct-scope pre-action and stop checks')
+  })
+
   it('keeps the fixed opening order, Chinese-only default prose, and English-only overview', () => {
     for (const readme of READMES) {
       expect(validateReadme(root, readme)).toEqual([])
@@ -278,7 +316,7 @@ describe('documentation contract', () => {
     for (const label of [
       'Hard-to-reverse action',
       'Main Agent calls verify_task directly',
-      'no arguments',
+      'optional pending_action',
       'the pending action is not counted as a gap or missing deliverable',
       'FortisLoop-hosted verification: same verification service and independent verifier subagent',
       'a FortisLoop status row is shown at the tool call',
@@ -306,7 +344,7 @@ describe('documentation contract', () => {
     for (const label of [
       '难以撤回的操作',
       '主 Agent 直接调用 verify_task',
-      '无参数',
+      '可选 pending_action',
       '待执行操作不算遗漏或缺失交付',
       'FortisLoop 托管验收：同一验收服务与独立 verifier 子 Agent',
       '调用工具处显示 FortisLoop 状态行',
@@ -409,9 +447,9 @@ describe('documentation contract', () => {
       expect.arrayContaining(['遇到不可逆操作怎么验收？', '多个 Agent 并行怎么验收？']),
     )
     for (const token of [
-      'no-argument `verify_task` tool',
+      '`pending_action`',
       'one verification service',
-      'regardless of entry point',
+      'ordinary stop',
       'not task completion',
       'no automatic steer',
       '8-review limit is shared',
@@ -446,9 +484,9 @@ describe('documentation contract', () => {
       expect(en, token).toContain(token)
     }
     for (const token of [
-      '无参数工具 `verify_task`',
+      '`pending_action`',
       '共享验收服务',
-      '与入口无关',
+      '普通停止时',
       '不是任务完成',
       '不自动 steer',
       '共享每轮 8 次验收',

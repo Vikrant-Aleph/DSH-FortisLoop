@@ -2,7 +2,7 @@
 
 简体中文 | [English](architecture.en.md)
 
-DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常结束一轮时自动验收，也可由主 Agent 调用无参数工具 `verify_task` 主动验收。两个入口共享服务、证据规则与预算；独立 verifier 判断后，插件校验并交付结论，实际修改和向用户提问的仍是主 Agent。
+DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常结束一轮时自动验收，也可由主 Agent 调用 `verify_task`（可选字符串 `pending_action`） 主动验收。两个入口共享服务、证据规则与预算；独立 verifier 判断后，插件校验并交付结论，实际修改和向用户提问的仍是主 Agent。
 
 ## 设计概览
 
@@ -28,7 +28,7 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常�
 先看[阶段与证据](#snapshot)理解送审内容，再看[预算与合流](#controller)理解请求生命周期；排障可直接使用下方代码与测试索引。模型提供方接收的数据和脱敏限制见[数据边界](#data-boundaries)。
 
 - **一个服务**：`FortisLoopController` 管理预算、状态与历史、澄清、取消、合流、PASS 复用与结果交付。两个入口方法 `handleTurnStopping`（被动）与 `handleVerifyTask`（主动）都进入统一内部路径 `requestReview`；`src/core/coordinator.ts` 的 `ReviewCoordinator` 只保存按 `(sessionId, turn, scopeKey)` 索引的在途 `ReviewFlight` 与每个 `(sessionId, turn)` 最近的 `PASS`。未真正启动的请求、缓存复用与合流不增加验收计数；停止时入口只有实际成功投递自动修复消息才增加反馈计数。
-- **阶段由证据决定**：`VerificationStage` 为 `completion`、`pre-action` 或 `post-action`，由真实用户有效需求和实际成功执行证据推断，不由停止钩子或 `verify_task` 触发；入口只影响结果交付方式和状态诊断字段。
+- **阶段与证据**：`VerificationStage` 为 `completion`、`pre-action` 或 `post-action`。明确的待执行描述用于操作前核对；普通停止及无参主动核对以完成阶段为基准。操作类别相同的历史成功不证明当前操作已执行。
 - **两套权限边界分开**：`verify_task` 仅主 root Agent 可见可调用（Native 与主 Agent 的 PTC 程序内调用均可）；普通子 Agent、侧聊和 verifier 通过 `tools.restrict({ deny: [...] })` 与 guard/execute 复核看不到它。verifier 在隔离作用域中还会隐藏已知写入、管理操作、代理委派与媒体生成类工作流工具，保留宿主原本的权限与只读检查、查询工具；只读检查仍是提示词约束。
 - **指令与已知工具隔离不是沙箱**：`src/core/isolation.ts` 精简 verifier 子 Agent 的系统说明、已知无关 section/context、项目指令消息和已知工作流工具；主 Agent 与普通子 Agent 不受影响，保留的工具仍由宿主权限和只读提示约束，不是只读沙箱。
 - **精简协议**：verifier 返回固定五字段 `verdict`、`summary`、`evidence`、`issues`、`clarifications`；`verify_task` 的短结果就是这五字段，不再包一层 outcome。阶段、范围、不可逆操作状态、执行证据、工作区变更与文件按固定顺序进入请求；指纹、task key、边界序号、会话与轮次等缓存/执行元数据不发往模型。
@@ -50,13 +50,13 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常�
 
 ## <a id="proactive-service"></a>主动验收入口与工具
 
-**注册与提示。** 除非初始配置静态为 `enabled: false`，Host 在 `apply` 中注册 `verify_task`，但实际执行和提示内容会在运行时重新读取 `resolved.enabled`。插件仍声明 `inject = []`，没有必选依赖；工具经可选 `ctx.inject(['tools'], scope => ...)` 的 scope 注册，定义是原始 `ToolDefinition`，不静态依赖 `dsh-tools` 运行时。工具名常量 `VERIFY_TASK_TOOL_NAME = 'verify_task'`；参数 schema 固定为空对象 `{ type: 'object', properties: {}, additionalProperties: false }`，`validateVerifyTaskArgs` 接受省略参数并拒绝任何额外字段。完整使用指导在静态 `VERIFY_TASK_TOOL_DESCRIPTION` 中；主 Agent 的短系统行为约束通过可选 `systemPrompt.section` 注册（名 `fortisloop-verify-task`、order 700、`interpolate: false`），仅对 `isMainAgentHeader` 的会话在启用时返回 `VERIFY_TASK_SYSTEM_PROMPT` 或无 `tools` 服务时的 `VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT`；运行时关闭后返回空字符串。运行时关闭时，已注册工具的 `execute` 返回禁用错误（不返回 `PASS`、不启动门控或 verifier），控制器跳过新启动与自动反馈，已经启动的验收继续用自己的启动参数完成。若宿主有网页连接服务，状态路由仍注册并可访问，禁用时不发布新状态，查询只返回 `{ status: null, history: [] }`。
+**注册与提示。** 除非初始配置静态为 `enabled: false`，Host 在 `apply` 中注册 `verify_task`，但实际执行和提示内容会在运行时重新读取 `resolved.enabled`。插件仍声明 `inject = []`，没有必选依赖；工具经可选 `ctx.inject(['tools'], scope => ...)` 的 scope 注册，定义是原始 `ToolDefinition`，不静态依赖 `dsh-tools` 运行时。工具名常量 `VERIFY_TASK_TOOL_NAME = 'verify_task'`；参数 schema 允许唯一可选字符串 `pending_action`；`validateVerifyTaskArgs` 接受省略参数，拒绝其他字段及无效字符串。完整使用指导在静态 `VERIFY_TASK_TOOL_DESCRIPTION` 中；主 Agent 的短系统行为约束通过可选 `systemPrompt.section` 注册（名 `fortisloop-verify-task`、order 700、`interpolate: false`），仅对 `isMainAgentHeader` 的会话在启用时返回 `VERIFY_TASK_SYSTEM_PROMPT` 或无 `tools` 服务时的 `VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT`；运行时关闭后返回空字符串。运行时关闭时，已注册工具的 `execute` 返回禁用错误（不返回 `PASS`、不启动门控或 verifier），控制器跳过新启动与自动反馈，已经启动的验收继续用自己的启动参数完成。若宿主有网页连接服务，状态路由仍注册并可访问，禁用时不发布新状态，查询只返回 `{ status: null, history: [] }`。
 
 **权限。** 仅主 root Agent 可发现和调用 `verify_task`；Native 直接调用和主 Agent 的 PTC 程序内调用（`exec.parent` 存在）都允许。`scope.tools.guard` 与 `execute` 都复核 `exec.agent`、`isMainAgentHeader` 与 `subagents.rootOf(agent) === agent`（存在时）。对其它 Agent，插件通过 `agent.ctx.tools.restrict({ deny: ['verify_task'] })` 在注册表与 PTC SDK 中隐藏该控制工具，并在启用时对已有 Agent、在 `agent/created` 时对新 Agent 应用，作用域卸载时解除；verifier 子 Agent 在隔离作用域内额外 deny（见[指令隔离](#verifier-isolation)）。普通子 Agent、侧聊和 verifier 仍继承其余工具、运行权限、预设与默认模型路线；verifier 的模型和推理强度可由[验收设置](#acceptance-settings)单独覆盖，并另受隔离工具清单限制。插件不拦截实际工具调用或不可逆操作；提示是软约束，模型仍可能不调用或绕过。
 
-**调用与快照。** `execute` 先校验空参数与调用身份，再经 `readSessionEvents` 读取主会话事件（先 `snapshotEvents()`，仅当抛错、不可用或不完整时才在同一会话、同一已捕获边界内用 `readEvents()` 补取一次）；取数失败或取消时返回 `isError` 固定错误文本，不发布状态、不耗预算、不写 metrics。再用 `turnForVerifyTaskCall` 按 `exec.callId` 定位工具调用所在 turn：Native 调用查 `tool/call` 的 `callId`；PTC 子调用查 `tool/ptc-dispatch-start` 的 `subCallId`，经 `parentCallId`/`rootCallId` 找到外层 `run_code` 调用，必要时回退到前一个 `turn/start`。记录 `session.seq` 为 `boundarySeq`，先走与停止时相同的 `evaluatePassiveGate`。证据变化、参数错误、权限、取消、卸载或门控暂缓都不启动：不发状态、不耗预算、不写 metrics；工具返回 `isError` 错误文本，绝不批准。`handleVerifyTask` 还会拒绝 disabled、等待用户、截断轮次、无快照、预算耗尽（`not-started('budget')`）等情形。启动前读取并哈希工作区（见[范围与指纹](#scope-fingerprint)）。`verify_task` 的结果是五字段 `VerificationResult`，由 `VERIFY_TASK_OUTPUT_SCHEMA` 约束，不添加 outcome、候选或待执行字段；`PASS` 时 `issues` 与 `clarifications` 为空数组。每个 issue 保留 `type`、`requirement`、`finding`、`suggestion`；`NEEDS_CLARIFICATION` 的 `clarifications` 原样返回，供主 Agent 向用户提问。它不自动 steer，不改 `steerCount`。
+**调用与快照。** `execute` 先校验可选参数与调用身份，再经 `readSessionEvents` 读取主会话事件（先 `snapshotEvents()`，仅当抛错、不可用或不完整时才在同一会话、同一已捕获边界内用 `readEvents()` 补取一次）；取数失败或取消时返回 `isError` 固定错误文本，不发布状态、不耗预算、不写 metrics。再用 `turnForVerifyTaskCall` 按 `exec.callId` 定位工具调用所在 turn：Native 调用查 `tool/call` 的 `callId`；PTC 子调用查 `tool/ptc-dispatch-start` 的 `subCallId`，经 `parentCallId`/`rootCallId` 找到外层 `run_code` 调用，必要时回退到前一个 `turn/start`。记录 `session.seq` 为 `boundarySeq`，先走与停止时相同的 `evaluatePassiveGate`。证据变化、参数错误、权限、取消、卸载或门控暂缓都不启动：不发状态、不耗预算、不写 metrics；工具返回 `isError` 错误文本，绝不批准。`handleVerifyTask` 还会拒绝 disabled、等待用户、截断轮次、无快照、预算耗尽（`not-started('budget')`）等情形。启动前读取并哈希工作区（见[范围与指纹](#scope-fingerprint)）。`verify_task` 的结果是五字段 `VerificationResult`，由 `VERIFY_TASK_OUTPUT_SCHEMA` 约束，不添加 outcome、候选或待执行字段；`PASS` 时 `issues` 与 `clarifications` 为空数组。每个 issue 保留 `type`、`requirement`、`finding`、`suggestion`；`NEEDS_CLARIFICATION` 的 `clarifications` 原样返回，供主 Agent 向用户提问。它不自动 steer，不改 `steerCount`。
 
-**状态与错误。** 状态历史沿用 `PublicStatus`：`verify_task` 触发写 `trigger: 'action'` 与 `callId`（Native 为工具调用 ID；PTC 为 `subCallId`，形如 `<parentCallId>:ptc:<n>`），停止时缺省为 completion。已启动后 verifier 错误发布带 `code` 的 `error` 终态并让工具返回 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`，绝不发布 `PASS`；插件卸载或会话/Agent 销毁立即清除当前状态与历史，不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始的尝试不退次数；`steer-failed` 只属于停止时入口。`verify_task` 没有新增错误码，也没有参数、候选、范围、模型、推理强度或提示词可选；验收模型与推理强度由[验收设置](#acceptance-settings)或当前会话决定。
+**状态与错误。** 状态历史沿用 `PublicStatus`：`verify_task` 触发写 `trigger: 'action'` 与 `callId`（Native 为工具调用 ID；PTC 为 `subCallId`，形如 `<parentCallId>:ptc:<n>`），停止时缺省为 completion。已启动后 verifier 错误发布带 `code` 的 `error` 终态并让工具返回 `isError`；取消或失效发布不带 `code`、固定 `detail` 的 `error` 终态并返回 `isError`，绝不发布 `PASS`；插件卸载或会话/Agent 销毁立即清除当前状态与历史，不发布或复活 `error` 行，工具仍返回错误。未启动不发布状态。已开始的尝试不退次数；`steer-failed` 只属于停止时入口。`verify_task` 没有新增错误码；除可选 `pending_action` 外不能按次选择模型、推理强度或提示词；验收模型与推理强度由[验收设置](#acceptance-settings)或当前会话决定。
 
 ## <a id="acceptance-settings"></a>验收模型与推理强度设置
 
@@ -74,15 +74,21 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常�
 
 ### 阶段与范围
 
-`VerificationStage` 为 `completion`、`pre-action`、`post-action`；`VerificationMode` 为 `full` 或 `incremental`。阶段由统一快照构建器根据真实用户需求和实际成功执行证据推断，**不由调用入口、工具调用名或主 Agent 自述决定**（`VerificationSnapshotInput.trigger` 只是入口元数据）。信息不足时保守处理。
+阶段矛盾只在有依据的待执行操作误判为缺口时触发最多一次内部纠正；纠正仍消耗共享验收预算，不自动 steer。重复矛盾保持非 `PASS`，同一证据不重复反馈。明确操作的 `PASS` 需要与操作及观察证据绑定的内部核对；无参主动复验只有在新观察记录与此前操作的对应关系得到核实时才可进入 `post-action`，不明确时回退完整 `completion`。操作描述是不可信数据，不能代替用户授权或实际效果证据。
 
-- `pre-action`：用户要求发布、部署、对外发送、上传、推送会触发发布的标签等不可逆外部操作，且尚无成功执行记录。待执行操作本身不算遗漏或缺失交付；核对授权、前置条件、测试与就绪。
-- `post-action`：用户要求的不可逆操作已有实际成功执行证据（不要求此前单独调用过 `verify_task`），进入增量复验；仍覆盖全部有效需求，先核对未解决、新增与受影响项。
-- 其余为 `completion`：按当前有效要求和执行证据完整核对。
+操作前后的工作区指纹均可靠时必须一致；工作区覆盖缺失或未知（包括常见 Git shell 历史）时，只有 verifier 明确将就绪结论绑定到独立观察到的稳定候选标识，且该标识涵盖所有实质输入（例如不可变提交对象），才能用它与真实新工具记录核对对应关系。此路径不是不可靠工作区的就绪 `PASS` 缓存，也不证明远端效果。Git 候选观测只读取本地 HEAD、tree、标签、分支和 index 路由摘要，不运行工作树 status/diff、辅助程序或远端命令；证据不足仍回退完整核对。
+
+`VerificationStage` 为 `completion`、`pre-action`、`post-action`；`VerificationMode` 为 `full` 或 `incremental`。统一快照将明确待执行描述用于 `pre-action`；普通停止和无参主动调用以 `completion` 为基准。描述、工具名或主 Agent 自述不证明执行；信息不足时保守处理。
+
+- `pre-action`：明确待执行操作时核对授权、实际候选、目标、前提、测试与就绪；只暂缓该操作和依赖效果，不把它们当作缺失交付。
+- `post-action`：复验须有对应操作的实际执行证据，不能仅凭同类别历史成功或此前 `PASS`。
+- `completion`：完整核对有效要求，包括要求实际执行的外部步骤。
+
+快照把可能产生实际影响的操作与只读结果分开：最多 96 条重要操作观察和最近 24 条只读观察共用 48,000 字符预算。单条输出裁剪仅在该观察上标记 `truncated`；关键调用身份、工具或参数缺失或不完整、潜在重要调用未结算、重要操作超过 96 条上限，或压缩单条输出后仍无法在共享预算内保留全部重要观察时，设置 `operationHistoryIncomplete`（不证明先前操作已执行或未发生）。该状态阻止可靠 `PASS` 复用。操作前验收中，若 verifier 给出通过或阶段纠正结果，控制器将其转为 `UNVERIFIED` 并提示核实历史；其它非通过结果保留。同证据重复请求复用该未验证结果，证据变化后重新判断。
 
 `ReviewScope` 包含 `taskKey`、`stage`、`mode`、完整的 `requirementIds`（不是子集）、`boundarySeq`、`sinceSeq` 与 `focus: { unresolved, added, affected }`。`focus` 只决定复验优先级与呈现顺序，阶段和范围从不缩小授权。`mode: incremental` 只允许复用仍有效的证据，每条需求仍须得到结论，不能沿用旧结论或旧 `PASS`。
 
-`IrreversibleState` 记录当前任务是否要求不可逆操作（`required`）、是否已有成功执行（`executed`）、需求中的操作类别 `kinds`、实际观察到的 `executedKinds`、证据序号与可选摘要。`pre-action` 不要求操作已经发生；用户要求的操作出现实际成功执行证据后进入 `post-action`，不依据助手声称。助手声称不可逆操作已完成或外部结果已存在、却无支持执行证据时，按实质缺证或矛盾处理，不得以 `pre-action` 的 `PASS` 背书；一次成功的标签推送只证明推送，不证明其后的 CI 或 Release 完成。`detectIrreversibleRequirement` 从真实需求推理所需操作类别，成功的工具结果才计入 `executed`。
+`IrreversibleState` 记录当前任务是否要求不可逆操作（`required`）、是否已有成功执行（`executed`）、需求中的操作类别 `kinds`、实际观察到的 `executedKinds`、证据序号与可选摘要。`pre-action` 不要求操作已经发生；助手声称或同类历史成功不证明对应操作实际执行。助手声称不可逆操作已完成或外部结果已存在、却无支持执行证据时，按实质缺证或矛盾处理，不得以 `pre-action` 的 `PASS` 背书；一次成功的标签推送只证明推送，不证明其后的 CI 或 Release 完成。`detectIrreversibleRequirement` 从真实需求推理所需操作类别，成功的工具结果才计入 `executed`。
 
 ### 需求如何跨轮延续
 
@@ -251,6 +257,7 @@ Attempt: 1/8
 
 - **同任务同范围合流**：`ReviewCoordinator.findFlight` 按 `(sessionId, turn, ReviewCoordinator.scopeKey(scope))` 找到在途 `ReviewFlight`。同范围主动调用在停止时验收后到达时，`attachActiveWaiter()` 加入等待并在收到共享结果时 `confirm(true)`；被动发起方在发布终态前 `seal()` 等待调用方，只对确认真实收到结果的主动调用方抑制自己的自动 steer；发起方仍按原规则记录状态、结果与 `PASS`。主动在途时停止时入口等待同一个 flight，不重复启动、不重复状态、不重复 steer。两个主动调用同范围都在 `done` 上得到同一 `ReviewResolution`。`seal()` 之后的新调用不能再合流；不同范围不合并。合流不消耗额外 `reviewCount`，也不记 metrics 的新 attempt。
 - **预算与合流**：第八次已在途且同范围的主动调用仍可合流；预算用尽后的新请求不合流且返回预算错误，即使 `ReviewCoordinator` 有最近 `PASS`。合流优先向主动调用方交付；一条记录保留真实 `initiator`，不因合流改写来源或 `attempt`。
+- **不同范围的操作前验收与停止**：同轮已有不同范围、等待新观察确认对应关系的 post-action（`provisional-post`）或 `pre-action` flight 时，只有 passive completion 等待其释放，再复核新鲜度与预算，独立进入统一服务启动完整 `completion`；普通主动调用遇到其他范围的已有验收仍返回 `busy`，不等待也不合并。等待后的每次重试在循环顶部重新检查澄清门槛；被等待的 flight 返回 `NEEDS_CLARIFICATION` 并等待用户回答时，passive completion 不启动，只有真实用户回复解除等待后才重新评估。不共享 readiness 结论，不把不同范围合并。操作前结果不能替代完成核对；等待后未真正启动（例如证据失效、取消或预算耗尽）不消耗新次数。
 - **可靠 `PASS` 复用**：仅 `PASS` 写入最近记录，按 `canReusePass` 与指纹校验决定复用：`scopeKey` 与 `EvidencePassBaseline` 一致、指纹与全部因子可靠未变、无阻断项、`cacheable` 为真、`isCurrent()` 通过且未被失效。复用不调用 verifier、不增加真实 `attempt` 或预算，也不写新状态或日志（返回原 attempt 的原结论）。`PASS` 只覆盖该范围；`pre-action` 的 `PASS` 不使操作算已执行，操作执行产生新执行证据后会重新计算阶段与指纹并验收。`cacheable: false` 时不允许跨执行边界复用，只允许同窗口合流。
 - **失效与取消**：真实用户新输入、新执行/工作区事件、相关子 Agent 新结果或 `isCurrent()` 复核失败会使在途或待复用结果失效；`invalidateInFlight` 取消 `ReviewFlight`（`abort.abort()`）并给合流调用方 `cancelled`，控制器仍释放自己持有的 flight，已用次数不退。`ReviewFlight.complete` 只解析一次，之后的陈旧结果不会覆盖新 flight。
 
