@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH-FortisLoop",
-    "description": "在 DeepSeek Harness 结束一轮任务前独立核对完成证据，给出五种证据驱动的业务结论，并在有限预算内反馈缺口、请求澄清与复验。",
+    "description": "为 DeepSeek Harness 加入自适应的独立验收环节，打造更强大、更可靠的 Agent Loop。",
     "detail": "docs/DETAIL.md"
   }
 }

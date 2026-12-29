@@ -2,18 +2,20 @@
 
 简体中文 | [English](RESULTS.en.md)
 
-本次用 11 个合成任务比较旧策略模拟与当前核心实现。两组都用脚本代替模型，每次请求模拟等待 5 ms。结果只反映这些用例，不能用于估算线上准确率或账单。
+本次用 11 个合成任务比较旧策略模拟与运行时构建的核心。两组均使用脚本化判断，每次请求模拟等待 5 ms。结果适用于采样时的构建和用例，不能估算真实模型准确率或线上账单。
 
 [方法与指标定义](README.md) · [原始数据](results.json) · 采样时间：2026-12-27T20:07:18.824Z
 
 ## 汇总
 
-| 指标 | 旧策略模拟 | 当前实现 |
+四类错误计数以全部任务为分母，类别可能重叠。请求和反馈为总数；字符与耗时的口径见[指标定义](README.md#如何读结果)。
+
+| 指标 | 旧策略模拟 | 快照中的核心 |
 | --- | ---: | ---: |
-| falsePass | 2 | 0 |
-| falseReject | 3 | 0 |
-| extraClarification | 2 | 0 |
-| missingClarification | 1 | 0 |
+| falsePass | 2/11 | 0/11 |
+| falseReject | 3/11 | 0/11 |
+| extraClarification | 2/11 | 0/11 |
+| missingClarification | 1/11 | 0/11 |
 | requests | 26 | 33 |
 | steers | 15 | 23 |
 | fixedPromptCharsPerRequest | 3851 | 5332 |

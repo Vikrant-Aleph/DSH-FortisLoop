@@ -623,6 +623,26 @@ describe('FortisLoopController verification protocol', () => {
     expect(h.controller.statusFor('session-1')?.state).toBe('passed')
   })
 
+  it('handles synchronous invalidation from verify without retaining or accepting the flight', async () => {
+    const h = makeHarness()
+    const pending = deferred<VerifyResult>()
+    const run = h.controller.handleTurnStopping(
+      inputFor(h, noTestEvents(), () => {
+        h.controller.invalidateInFlight('session-1')
+        return pending.promise
+      }),
+    )
+    expect(h.verifyCalls).toHaveLength(1)
+    expect(h.verifyCalls[0]?.signal.aborted).toBe(true)
+    pending.resolve({ kind: 'verdict', verdict: INCOMPLETE })
+    await run
+    expect(h.controller.statusFor('session-1')).toBeNull()
+    expect(h.steers).toEqual([])
+    await h.controller.handleTurnStopping(inputFor(h, noTestEvents(), PASS, { boundarySeq: 600 }))
+    expect(h.verifyCalls).toHaveLength(2)
+    expect(h.controller.statusFor('session-1')?.state).toBe('passed')
+  })
+
   it('invalidates only the in-flight attempt while retaining its consumed budget', async () => {
     const h = makeHarness()
     const events = noTestEvents()

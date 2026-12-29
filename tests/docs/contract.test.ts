@@ -63,8 +63,8 @@ const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const PUBLISHED_DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
-const CANDIDATE_VERSION = '0.1.2'
-const CURRENT_VERSION = '0.1.1'
+const CANDIDATE_VERSION = '0.1.3'
+const CURRENT_VERSION = '0.1.2'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const PREVIOUS_VERSION = '0.1.0'
@@ -166,6 +166,14 @@ describe('documentation contract', () => {
     expect(read('README.md')).toContain(ZH_INTRO)
     expect(read('README.en.md')).toContain(EN_TAGLINE)
     expect(read('README.md')).toContain(ZH_TAGLINE)
+    const enTitle = read('README.en.md').split('## Overview')[0] ?? ''
+    const zhTitle = read('README.md').split('## 简介')[0] ?? ''
+    expect(enTitle).toMatch(/Agent Loop/i)
+    expect(zhTitle).toContain('Agent Loop')
+    const enOverview = read('README.en.md').split('## Overview')[1]?.split('## Installation')[0] ?? ''
+    const zhOverview = read('README.md').split('## 简介')[1]?.split('## 安装方式')[0] ?? ''
+    expect(enOverview).toMatch(/gaps back to the \*\*same main Agent\*\*.*(?:verify or fix).*checked again/i)
+    expect(zhOverview).toMatch(/缺口反馈给\*\*同一个主 Agent\*\*.*补测或修复.*再检查结果/)
     expect(read('README.en.md')).not.toContain(ZH_TAGLINE)
     expect(read('README.md')).not.toContain(EN_TAGLINE)
     for (const forbidden of [
@@ -537,20 +545,33 @@ describe('documentation contract', () => {
     for (const readme of READMES) expect(read(readme)).not.toMatch(/\bnpm\s+install\b/)
   })
 
-  it('documents the GitHub Release as the primary README install and the npm channel separately', () => {
+  it('recommends online npm installation in the plugin page before the GitHub alternative', () => {
     const facts = {
       'README.en.md': {
         current: `available from the [GitHub v${CURRENT_VERSION} Release]`,
         ui: ['Plugins → Add plugin', 'Add plugin', 'Enable now', 'npm registry', 'npm mirror'],
+        recommended: /^### .*Recommended.*npm.*Plugins page/im,
+        alternative: /^### .*Alternative.*GitHub.*(?:package|tarball)/im,
       },
       'README.md': {
         current: `已发布为 [GitHub v${CURRENT_VERSION} Release]`,
         ui: ['插件 → 添加插件', '添加插件', '立即启用', 'npm registry', 'npm 镜像'],
+        recommended: /^### .*推荐.*插件页面.*npm.*安装/m,
+        alternative: /^### .*备选.*GitHub.*(?:包|压缩包)/m,
       },
     }
     for (const [readme, expected] of Object.entries(facts)) {
       const text = read(readme)
       expect(text, readme).toContain(expected.current)
+      const recommended = text.search(expected.recommended)
+      const alternative = text.search(expected.alternative)
+      expect(recommended, readme).toBeGreaterThan(-1)
+      expect(alternative, readme).toBeGreaterThan(recommended)
+      const recommendedSection = text.slice(recommended, text.indexOf('\n### ', recommended + 1))
+      expect(recommendedSection, readme).toContain(expected.ui[0])
+      expect(recommendedSection, readme).toContain('dsh-fortisloop')
+      expect(recommendedSection, readme).toContain(expected.ui[2])
+      expect(recommendedSection, readme).toContain('npm registry')
       for (const token of expected.ui) expect(text, `${readme}: ${token}`).toContain(token)
       expect(text, readme).toContain('dsh plugin --profile web add dsh-fortisloop')
       expect(text, readme).toContain('npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop')
@@ -779,16 +800,21 @@ describe('documentation contract', () => {
       'docs/DETAIL.md': ['最多 8 次验收', '7 条自动修复反馈', '没有插件设置的超时或截止时间'],
       'CONTRIBUTING.en.md': ['timeoutMs', 'no plugin-side timeout or deadline'],
       'CONTRIBUTING.md': ['timeoutMs', '验收不设插件侧超时或截止时间'],
-      'locale/en.json': ['five business verdicts', 'bounded rechecks'],
-      'locale/zh.json': ['五种证据驱动的业务结论', '有限预算'],
     }
     for (const [file, tokens] of Object.entries(caps)) {
       for (const token of tokens) expect(read(file), `${file} should contain ${token}`).toContain(token)
+    }
+    for (const [file, verdicts] of Object.entries({
+      'docs/DETAIL.en.md': ['Check passed', 'Incomplete', 'Unverified', 'Needs clarification', 'Blocked'],
+      'docs/DETAIL.md': ['验收通过', '仍有遗漏', '未验证', '需要澄清', '受阻'],
+    })) {
+      for (const verdict of verdicts) expect(read(file), `${file}: ${verdict}`).toContain(verdict)
     }
   })
 
   it('fixes brand names, taglines, version pins, config defaults, and release asset naming', () => {
     const pkg = readJson('package.json')
+    expect(pkg.description).toBe(`${ZH_TAGLINE} | ${EN_TAGLINE}`)
     expect(pkg.name).toBe('dsh-fortisloop')
     expect(pkg.version).toBe(CANDIDATE_VERSION)
     expect(pkg.engines).toEqual({ node: NODE_RANGE, dsh: DSH_RANGE })
@@ -830,17 +856,15 @@ describe('documentation contract', () => {
     }
     expect(read('README.en.md')).toContain('GitHub prereleases')
     expect(read('README.md')).toContain('GitHub 预发布版')
-    expect(read('README.en.md')).toContain(
-      `Install the ${CURRENT_VERSION} release (recommended: download the GitHub tarball)`,
-    )
+    expect(read('README.en.md')).toMatch(/^### .*Recommended.*npm.*Plugins page/im)
     expect(read('README.en.md')).toContain(
       `Alternative: install the ${CURRENT_VERSION} tarball from the command line`,
     )
-    expect(read('README.en.md')).toContain('Alternative: use the npm channel')
+    expect(read('README.en.md')).toMatch(/^### .*Alternative.*GitHub.*(?:package|tarball)/im)
     expect(read('README.en.md')).toContain('Build from source')
-    expect(read('README.md')).toContain(`安装 ${CURRENT_VERSION} 正式版（推荐：从 GitHub 下载压缩包）`)
-    expect(read('README.md')).toContain('备选：通过命令行安装 0.1.1 压缩包')
-    expect(read('README.md')).toContain('备选：使用 npm 渠道')
+    expect(read('README.md')).toMatch(/^### .*推荐.*插件页面.*npm.*安装/m)
+    expect(read('README.md')).toContain(`备选：通过命令行安装 ${CURRENT_VERSION} 压缩包`)
+    expect(read('README.md')).toMatch(/^### .*备选.*GitHub.*(?:包|压缩包)/m)
     expect(read('README.md')).toContain('从源码构建')
     for (const readme of READMES) {
       const text = read(readme)
@@ -1384,6 +1408,8 @@ describe('documentation contract', () => {
     expect(zh.meta.title).toBe('DSH-FortisLoop')
     expect(zh.meta.description).toBe(ZH_DESCRIPTION)
     expect(zh.meta.detail).toBe('docs/DETAIL.md')
+    expect(read('docs/DETAIL.en.md')).toContain(EN_TAGLINE)
+    expect(read('docs/DETAIL.md')).toContain(ZH_TAGLINE)
     for (const detail of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
       const text = read(detail)
       expect(text.length).toBeGreaterThanOrEqual(200)

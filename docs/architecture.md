@@ -2,9 +2,30 @@
 
 简体中文 | [English](architecture.en.md)
 
-DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口：主 Agent 准备正常结束一轮时的停止时自动验收，以及主 Agent 直接调用无参数工具 `verify_task` 的主动验收。两者共用同一个 `FortisLoopController` 验收服务、同一个独立 verifier 子 Agent、同一套阶段与证据规则、每轮 8 次真实验收与 7 条自动修复反馈的共享上限、`FortisLoop` 状态行、日志、metrics 和权限边界。插件从根会话事件和工作区选取证据；verifier 继承宿主原本的工具权限与运行权限，隔离作用域只在 verifier 子作用域隐藏 `verify_task` 控制工具以及已知会写文件或配置、执行管理操作、委派代理或生成媒体等无关工作流工具；保留宿主原本的只读检查工具（包括 goal、schedule、timeline 等只读查询入口）、read/search/shell、按需 skill、未知第三方工具与 PTC `run_code`。它不重放主 Agent 历史；给出判断后，插件校验结果并按入口交付结论。实际修改和向用户提问的仍是同一个主 Agent。
+DSH-FortisLoop 是一个 DeepSeek Harness Host 插件：主 Agent 准备正常结束一轮时自动验收，也可由主 Agent 调用无参数工具 `verify_task` 主动验收。两个入口共享服务、证据规则与预算；独立 verifier 判断后，插件校验并交付结论，实际修改和向用户提问的仍是主 Agent。
 
 ## 设计概览
+
+```text
+停止时验收 / 主动工具调用
+           ↓
+门控与证据快照（阶段、范围）
+           ↓
+统一服务（预算、合流、复用）
+           ↓
+独立 verifier → 五字段结论
+           ↓
+本地校验 → 停止时反馈 / 工具结果
+```
+
+| 边界 | 职责 | 不负责什么 |
+| --- | --- | --- |
+| Host 适配层 `src/index.ts` | 接入 DSH 事件、工具、子 Agent 和状态路由 | 不替主 Agent 执行修复 |
+| 核心 `src/core/` | 选择证据、协调验收、校验结论和生成反馈 | 不把模型结论当作事实证明 |
+| verifier 子 Agent | 独立判断选定材料，可按需检查 | 不是文件系统或只读沙箱 |
+| 客户端 `client/client.js` | 展示状态和可选设置 | 不决定验收结论 |
+
+先看[阶段与证据](#snapshot)理解送审内容，再看[预算与合流](#controller)理解请求生命周期；排障可直接使用下方代码与测试索引。模型提供方接收的数据和脱敏限制见[数据边界](#data-boundaries)。
 
 - **一个服务**：`FortisLoopController` 管理预算、状态与历史、澄清、取消、合流、PASS 复用与结果交付。两个入口方法 `handleTurnStopping`（被动）与 `handleVerifyTask`（主动）都进入统一内部路径 `requestReview`；`src/core/coordinator.ts` 的 `ReviewCoordinator` 只保存按 `(sessionId, turn, scopeKey)` 索引的在途 `ReviewFlight` 与每个 `(sessionId, turn)` 最近的 `PASS`。未真正启动的请求、缓存复用与合流不增加验收计数；停止时入口只有实际成功投递自动修复消息才增加反馈计数。
 - **阶段由证据决定**：`VerificationStage` 为 `completion`、`pre-action` 或 `post-action`，由真实用户有效需求和实际成功执行证据推断，不由停止钩子或 `verify_task` 触发；入口只影响结果交付方式和状态诊断字段。
@@ -14,22 +35,22 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 
 核心不变量（改动前先确认）：每轮最多 8 次真实验收与 7 条自动修复反馈，分别计数；验收预算由两个入口共享，自动修复只由停止时入口成功投递时计数，`verify_task` 从不自动 steer；业务结论只有 `PASS` / `INCOMPLETE` / `UNVERIFIED` / `NEEDS_CLARIFICATION` / `BLOCKED`，`ERROR` 是插件侧失败；没有插件侧超时或输出字符上限；每次真实验收都是独立子 Agent；真实验收才 +1 `reviewCount`，启动后取消或失效不退；轮次预算随 `(sessionId, turn)` 结束释放，澄清记录按会话跨轮保留；可靠 `PASS` 仅在同一任务、范围与完整指纹且未失效时复用；提示词不拦截工具或不可逆操作。
 
-| 排查问题 | 代码入口 | 相关测试（`tests/unit/` 下） |
+| 排查问题 | 代码入口 | 相关测试（均相对于 `tests/`） |
 | --- | --- | --- |
-| [统一服务、预算与合流](#controller) | `src/core/controller.ts`、`src/core/coordinator.ts` | `controller*.test.ts`、`verification-*.test.ts` |
-| [主动工具为什么没启动或没有行？](#proactive-service) | `src/index.ts`（`VERIFY_TASK_TOOL_*`、`validateVerifyTaskArgs`、`registerVerifyTaskTool`、`registerVerifyTaskPrompt`）、`src/core/controller.ts`（`handleVerifyTask`）、`client/client.js` | `action-review*.test.ts`、`host/fortisloop-action-review.test.ts` |
-| [阶段推断与证据快照](#snapshot) | `src/core/evidence-unified.ts`（统一快照、阶段、指纹与复用）、`src/core/types.ts`、`src/core/prompt.ts`；`evidence.ts` 保留旧构建器 | `evidence.test.ts`、统一证据/阶段测试、`prompt.test.ts` |
-| [verifier 指令隔离](#verifier-isolation) | `src/core/isolation.ts`、`src/index.ts` | `isolation.test.ts`、`host/isolation.test.ts` |
-| [协议与本地裁决](#protocol) | `src/core/verdict.ts`、`src/core/prompt.ts`、`src/index.ts`（`verifyWithHost`） | `verdict.test.ts`、`host/fortisloop-host.test.ts` |
-| [没有验收或结果被丢弃](#stop-hook) | `src/index.ts`（`evaluatePassiveGate`）、`src/core/controller.ts` | `passive-gate.test.ts`、`host-waiting.test.ts`、`controller-lifecycle.test.ts` |
-| [为什么没有再修复或又提问](#controller) | `src/core/controller.ts`、`src/core/feedback.ts` | `feedback.test.ts`、`clarification.test.ts` |
-| [网页行](#status-route)与[日志用量](#metrics) | `client/client.js`、`src/core/activity.ts`、`src/core/metrics.ts` | `client.test.ts`、`activity.test.ts`、`metrics.test.ts` |
+| [统一服务、预算与合流](#controller) | `src/core/controller.ts`、`src/core/coordinator.ts` | `unit/controller.test.ts`、`unit/coordinator.test.ts` |
+| [主动工具为什么没启动或没有行？](#proactive-service) | `src/index.ts`（`VERIFY_TASK_TOOL_*`、`validateVerifyTaskArgs`、`registerVerifyTaskTool`、`registerVerifyTaskPrompt`）、`src/core/controller.ts`（`handleVerifyTask`）、`client/client.js` | `unit/action-review.test.ts`、`unit/action-review-host.test.ts`、`host/fortisloop-action-review.test.ts` |
+| [阶段推断与证据快照](#snapshot) | `src/core/evidence-unified.ts`（统一快照、阶段、指纹与复用）、`src/core/types.ts`、`src/core/prompt.ts`；`evidence.ts` 保留旧构建器 | `unit/evidence.test.ts`、`unit/evidence-unified.test.ts`、`unit/prompt.test.ts` |
+| [verifier 指令隔离](#verifier-isolation) | `src/core/isolation.ts`、`src/index.ts` | `unit/isolation.test.ts`、`host/isolation.test.ts` |
+| [协议与本地裁决](#protocol) | `src/core/verdict.ts`、`src/core/prompt.ts`、`src/index.ts`（`verifyWithHost`） | `unit/verdict.test.ts`、`host/fortisloop-host.test.ts` |
+| [没有验收或结果被丢弃](#stop-hook) | `src/index.ts`（`evaluatePassiveGate`）、`src/core/controller.ts` | `unit/passive-gate.test.ts`、`unit/host-waiting.test.ts`、`unit/controller-lifecycle.test.ts` |
+| [为什么没有再修复或又提问](#controller) | `src/core/controller.ts`、`src/core/feedback.ts` | `unit/feedback.test.ts`、`unit/controller.test.ts` |
+| [网页行](#status-route)与[日志用量](#metrics) | `client/client.js`、`src/core/activity.ts`、`src/core/metrics.ts` | `unit/client.test.ts`、`unit/activity.test.ts`、`unit/metrics.test.ts` |
 
 安装见 [README](../README.md)，日常操作见[使用指南](usage.md)，版本和验证范围见[兼容性](#compatibility)。
 
 ## <a id="proactive-service"></a>主动验收入口与工具
 
-**注册与提示。** 仅 `resolved.enabled` 为真时，Host 在 `apply` 中注册 `verify_task`。插件仍声明 `inject = []`，没有必选依赖；工具经可选 `ctx.inject(['tools'], scope => ...)` 的 scope 注册，定义是原始 `ToolDefinition`，不静态依赖 `dsh-tools` 运行时。工具名常量 `VERIFY_TASK_TOOL_NAME = 'verify_task'`；参数 schema 固定为空对象 `{ type: 'object', properties: {}, additionalProperties: false }`，`validateVerifyTaskArgs` 接受省略参数并拒绝任何额外字段。完整使用指导在静态 `VERIFY_TASK_TOOL_DESCRIPTION` 中；主 Agent 的短系统行为约束通过可选 `systemPrompt.section` 注册（名 `fortisloop-verify-task`、order 700、`interpolate: false`），仅对 `isMainAgentHeader` 的会话在 `VERIFY_TASK_SYSTEM_PROMPT` 与 `VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT` 之间切换，后者在无 `tools` 服务时不承诺不存在的工具。`enabled: false` 时不注册工具、不注入提示，也不启动门控或 verifier。若宿主有网页连接服务，状态路由仍注册并可访问，但只返回 `{ status: null, history: [] }`。
+**注册与提示。** 除非初始配置静态为 `enabled: false`，Host 在 `apply` 中注册 `verify_task`，但实际执行和提示内容会在运行时重新读取 `resolved.enabled`。插件仍声明 `inject = []`，没有必选依赖；工具经可选 `ctx.inject(['tools'], scope => ...)` 的 scope 注册，定义是原始 `ToolDefinition`，不静态依赖 `dsh-tools` 运行时。工具名常量 `VERIFY_TASK_TOOL_NAME = 'verify_task'`；参数 schema 固定为空对象 `{ type: 'object', properties: {}, additionalProperties: false }`，`validateVerifyTaskArgs` 接受省略参数并拒绝任何额外字段。完整使用指导在静态 `VERIFY_TASK_TOOL_DESCRIPTION` 中；主 Agent 的短系统行为约束通过可选 `systemPrompt.section` 注册（名 `fortisloop-verify-task`、order 700、`interpolate: false`），仅对 `isMainAgentHeader` 的会话在启用时返回 `VERIFY_TASK_SYSTEM_PROMPT` 或无 `tools` 服务时的 `VERIFY_TASK_UNAVAILABLE_SYSTEM_PROMPT`；运行时关闭后返回空字符串。运行时关闭时，已注册工具的 `execute` 返回禁用错误（不返回 `PASS`、不启动门控或 verifier），控制器跳过新启动与自动反馈，已经启动的验收继续用自己的启动参数完成。若宿主有网页连接服务，状态路由仍注册并可访问，禁用时不发布新状态，查询只返回 `{ status: null, history: [] }`。
 
 **权限。** 仅主 root Agent 可发现和调用 `verify_task`；Native 直接调用和主 Agent 的 PTC 程序内调用（`exec.parent` 存在）都允许。`scope.tools.guard` 与 `execute` 都复核 `exec.agent`、`isMainAgentHeader` 与 `subagents.rootOf(agent) === agent`（存在时）。对其它 Agent，插件通过 `agent.ctx.tools.restrict({ deny: ['verify_task'] })` 在注册表与 PTC SDK 中隐藏该控制工具，并在启用时对已有 Agent、在 `agent/created` 时对新 Agent 应用，作用域卸载时解除；verifier 子 Agent 在隔离作用域内额外 deny（见[指令隔离](#verifier-isolation)）。普通子 Agent、侧聊和 verifier 仍继承其余工具、运行权限、预设与默认模型路线；verifier 的模型和推理强度可由[验收设置](#acceptance-settings)单独覆盖，并另受隔离工具清单限制。插件不拦截实际工具调用或不可逆操作；提示是软约束，模型仍可能不调用或绕过。
 
@@ -39,9 +60,9 @@ DSH-FortisLoop 是一个 DeepSeek Harness Host 插件。它有两个验收入口
 
 ## <a id="acceptance-settings"></a>验收模型与推理强度设置
 
-**配置与实时读取。** Host `Config` 在 `enabled`（布尔开关，默认 `true`，非 volatile、不在设置页显示）之外声明两个独立可选 `.volatile()` 字段：`acceptanceModel`（`{ provider: string, model: string }`，两者非空）与 `acceptanceReasoningEffort`（非空字符串，显式 `'off'` 是合法值而非未设置）。`apply` 保存字段的读取引用，并在每次验收尝试前调用 `.get()`，所以设置页保存后下一次验收直接读取新值，无需重启插件；旧 `timeoutMs` 仍忽略。`resolveConfig` 只解析 `enabled`；`parseVerifierSettings` 把缺省保留为继承、显式值保留为覆盖，并对 `null`、空字符串、数组或非法对象等失败关闭，不把它们静默当作未设置。
+**配置与实时读取。** Host `Config` 在 `enabled`（布尔开关，默认 `true`，volatile，可在设置页保存）之外声明两个独立可选 `.volatile()` 字段：`acceptanceModel`（`{ provider: string, model: string }`，两者非空）与 `acceptanceReasoningEffort`（非空字符串，显式 `'off'` 是合法值而非未设置）。`apply` 保存字段的读取引用，并在每次验收尝试前调用 `.get()`，所以设置页保存后下一次验收直接读取新值，无需重启插件；已开启的会话同样在后续验收读取新值，已经启动的验收保留启动时的路线。旧 `timeoutMs` 仍忽略。`resolveConfig` 只解析 `enabled`；`parseVerifierSettings` 把缺省保留为继承、显式值保留为覆盖，并对 `null`、空字符串、数组或非法对象等失败关闭，不把它们静默当作未设置。
 
-**设置页与持久化。** 浏览器端在 DSH 设置导航注册 `settings.section`（`id: 'fortisloop'`、导航和标题 `FortisLoop`），通过 `ctx.configForms.get('fortisloop')` 读取表单，并在 `ctx.configForms.whileServed(['fortisloop'], ...)` 内注册；仅当 Host 服务该配置命名空间且提供设置表单与模型目录服务时出现，旧宿主缺少这些可选服务时其他界面与验收行为不变。页面把 `acceptanceModel` 与 `acceptanceReasoningEffort` 作为同一命名空间中的两个字段，一次 `settings.mutate`（带 revision 的原子操作列表）提交 `set`/`unset`：清除字段用 `unset` 移除覆盖以恢复继承，保存失败保留草稿，revision 冲突需要放弃草稿。页面不新增插件 RPC/路由，不使用浏览器本地存储，也不修改全局默认模型或当前会话模型；写入仍由 DSH ConfigEditor 持久化到当前 profile 的 `fortisloop` 行/`cordis.patch.yml`。模型候选来自 DSH 模型目录服务，只展示当前可用的模型与声明的可选强度（含 `off`）；已保存但当前不可用的路线仍保留并显示，运行时继续校验。
+**设置页与持久化。** 浏览器端在 DSH 设置导航注册 `settings.section`（`id: 'fortisloop'`、导航和标题 `FortisLoop`），通过 `ctx.configForms.get('fortisloop')` 读取表单，并在 `ctx.configForms.whileServed(['fortisloop'], ...)` 内注册；仅当 Host 服务该配置命名空间且提供设置表单与模型目录服务时出现，旧宿主缺少这些可选服务时其他界面与验收行为不变。页面把 `enabled`（“独立验收”开关）与两个可选字段 `acceptanceModel`、`acceptanceReasoningEffort` 放在同一命名空间，一次 `settings.mutate`（带 revision 的原子操作列表）只提交用户改动：清除模型字段用 `unset` 移除覆盖以恢复继承，保存失败保留草稿，revision 冲突需要放弃草稿；关闭开关不删除模型和强度选择。页面不新增插件 RPC/路由，不使用浏览器本地存储，也不修改全局默认模型或当前会话模型；写入仍由 DSH ConfigEditor 持久化到当前 profile 的 `fortisloop` 行/`cordis.patch.yml`。模型候选来自 DSH 模型目录服务，只展示当前可用的模型与声明的可选强度（含 `off`）；已保存但当前不可用的路线仍保留并显示，运行时继续校验。
 
 **每次尝试的解析。** `prepareVerifierSelection`（`src/core/verifier-selection.ts`）按父会话当前路线与有效强度解析计划：两项都未设时完全不传 `agentOptions`，由 `spawn` 子 Agent 继承父级模型路线与强度；仅设强度时只传 `{ reasoningEffort }`；仅设模型时传 `{ provider, model }`，若精确模型解析可用且目标支持继承的强度则同时带上 `reasoningEffort`；两项都设时显式传 `{ provider, model, reasoningEffort }`。仅覆盖模型且未设强度时，Host 先沿用父会话当前有效强度：在可用的精确模型解析器下，目标模型支持则保持，不支持时只让目标模型使用自己的原生默认强度，并通过 `agentOptions.reasoningEffort: undefined` 明确清掉 DSH 的父继承（不切换 provider/model，也不因未显式设置的强度拒绝该模型）；没有精确解析器时，继承强度交由 DSH spawn 预检校验，失败时不换路线。
 
@@ -244,7 +265,7 @@ Attempt: 1/8
 
 ## <a id="stop-hook"></a>停止钩子、门控与结果有效期
 
-`src/index.ts` 是 Host 适配层。它通过 `apply` 注册 Cordis 监听器，把事件、只读文件读取器、工作区观测、`verify`、`steer` 和 `isCurrent` 传给不依赖 DSH 的控制器。`inject = []`；验收通过可选的 `subagents` 服务及 `spawn` provider 启动子 Agent，通过可选的 `agents` 注册表读取子 Agent 活动与用量；`connection` 只用于网页路由，`sessionProjections` 只读等待信号和用量；`tools` 只注册 `verify_task`，`systemPrompt` 只注入短提示；可选的 `llm` 精确模型解析用于校验验收模型覆盖。缺少子 Agent 服务或 provider 时验收以 `request-failed` 结束，不回退到共享请求。`resolveConfig` 只识别布尔键 `enabled`；配置缺省、`null` 或 `{}` 时默认开启；类型不合法或 `enabled` 非布尔值在激活时报错；`acceptanceModel` 与 `acceptanceReasoningEffort` 由 `parseVerifierSettings` 在每次尝试前解析（见[验收模型与推理强度设置](#acceptance-settings)），不改变 `enabled` 的开关语义。`enabled: false` 时控制器在构建快照前返回，不发请求、不发布状态、不注入反馈、不注册工具/提示、不查询门控，但没有卸载 Host 监听器。
+`src/index.ts` 是 Host 适配层。它通过 `apply` 注册 Cordis 监听器，把事件、只读文件读取器、工作区观测、`verify`、`steer` 和 `isCurrent` 传给不依赖 DSH 的控制器。`inject = []`；验收通过可选的 `subagents` 服务及 `spawn` provider 启动子 Agent，通过可选的 `agents` 注册表读取子 Agent 活动与用量；`connection` 只用于网页路由，`sessionProjections` 只读等待信号和用量；`tools` 只注册 `verify_task`，`systemPrompt` 只注入短提示；可选的 `llm` 精确模型解析用于校验验收模型覆盖。缺少子 Agent 服务或 provider 时验收以 `request-failed` 结束，不回退到共享请求。`resolveConfig` 只识别布尔键 `enabled`；配置缺省、`null` 或 `{}` 时默认开启；类型不合法或 `enabled` 非布尔值在激活时报错；`acceptanceModel` 与 `acceptanceReasoningEffort` 由 `parseVerifierSettings` 在每次尝试前解析（见[验收模型与推理强度设置](#acceptance-settings)），不改变 `enabled` 的开关语义。`enabled` 为 `false` 时不注入提示，工具保持注册但返回禁用错误，控制器在构建快照前跳过新验收，不发请求、不发布状态、不注入反馈、不发起新的门控查询；已经启动的验收保持启动参数且不强制终止，Host 监听器保持安装，重新开启后无需重启即可再次使用。
 
 ### 事件从哪里来
 
@@ -260,7 +281,7 @@ Attempt: 1/8
 
 1. `isMainAgentHeader` 排除 `origin` 为 `subagent` 或 `side` 的会话，也排除 `delegationDepth > 0`；缺少可选头字段不影响准入。主轮次取消或出错不走正常停止路径；停止信号已中止或本轮 `assistant/message`、`assistant/attempt` 的流记录出现 `max-tokens` 时也跳过。
 2. `userQuestions.active` 中有非空问题且标记为 `state: 'open'`（旧格式可缺少 `state`）说明主 Agent 正在等人回答；`continued`、投影不可用或读取失败都不构成等待信号。插件还会单独检查自己的待答问题；正文里的问号不触发等待。
-3. 普通轮次仍需本轮 `turn/start` 和真实用户输入；插件反馈、定时或目标续跑等不算真实用户输入。仅含 `subagent-settled`/`agent-message` 通知、没有真人输入的结算续跑轮次按[多 Agent 门控](#multi-agent-gate)允许构建证据，并锚定最近的真实用户任务需求。快照构建抛错或返回 `null` 时跳过。
+3. 普通轮次仍需本轮 `turn/start` 和真实用户输入；插件反馈、定时或目标续跑等不算真实用户输入。仅含 `subagent-settled`/`agent-message` 通知、没有真人输入的结算续跑轮次按[多 Agent 门控](#multi-agent-gate)允许构建证据，并锚定最近的真实用户任务需求。快照返回 `null` 时按 no-snapshot 跳过；构建抛错时按 `request-failed` 发布插件错误，不要求主 Agent 返工（取消时除外）。
 4. 多 Agent 协作时，根 Agent 的停止还需通过[被动门控](#multi-agent-gate)：相关子 Agent 及后代仍在工作、根 inbox 有未处理的结算消息、或验收返回后异步复核发现新事件或工作状态时，本轮暂缓或丢弃本次验收；门控查询失败时回退既有流程。
 5. 已有同任务验收在途时，停止时入口在同范围合流；不同范围或不能合流时按统一服务规则等待/拒绝，不重复启动。预算、等待用户、截断或未获准的轮次不启动。
 

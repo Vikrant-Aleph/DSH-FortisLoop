@@ -93,7 +93,7 @@ const TASK_WORKSPACE_FINGERPRINT_DOMAIN = 'fortisloop-task-workspace-v1'
 
 export interface Config {
   /** Defaults to true. False skips verification and feedback. */
-  enabled?: boolean
+  enabled?: Volatile<boolean> | boolean
   /** Optional independent-verification route; absence follows the current Session. */
   acceptanceModel?: Volatile<AcceptanceModelOverride | undefined>
   /** Optional explicit effort (including `off`); absence follows the current Session. */
@@ -109,6 +109,7 @@ const acceptanceModelSchema = Schema.object({
 export const Config = Schema.object({
   enabled: Schema.boolean()
     .default(true)
+    .volatile()
     .description('Enable independent completion checks. Defaults to true.'),
   acceptanceModel: (acceptanceModelSchema as Schema<AcceptanceModelOverride | undefined>)
     .default(undefined)
@@ -1657,7 +1658,7 @@ function registerStatusRoute(ctx: Context, controller: FortisLoopController): vo
   }
 }
 
-function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean): void {
+function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean, isEnabled: () => boolean): void {
   ctx.inject(['systemPrompt'], (scope) => {
     scope.systemPrompt.section({
       name: 'fortisloop-verify-task',
@@ -1665,7 +1666,7 @@ function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean): voi
       interpolate: false,
       text: (assembly) => {
         const session = assembly.session
-        if (session === undefined || !isMainAgentHeader(session.header)) return ''
+        if (!isEnabled() || session === undefined || !isMainAgentHeader(session.header)) return ''
         // Only promise the managed tool while it is actually registered. If the
         // Host has no tools service (or registration failed), the safe
         // fallback tells the main Agent to pause instead of citing a missing tool.
@@ -1680,7 +1681,17 @@ function registerVerifyTaskPrompt(ctx: Context, isToolReady: () => boolean): voi
  * Cordis effect so plugin unload removes them and aborts active work.
  */
 export function apply(ctx: Context, config?: Config): void {
-  const resolved: ResolvedConfig = resolveConfig(config)
+  if (config !== undefined && config !== null && (typeof config !== 'object' || Array.isArray(config))) {
+    throw new Error('dsh-fortisloop: config must be an object')
+  }
+  const enabled = liveReader<boolean>(config?.enabled)
+  const resolved: ResolvedConfig = {
+    get enabled() {
+      return resolveConfig({ enabled: enabled.get() }).enabled
+    },
+  }
+  // Validate at mount, including direct non-Cordis callers.
+  void resolved.enabled
   const acceptanceModel = liveReader<AcceptanceModelOverride>(config?.acceptanceModel)
   const acceptanceReasoningEffort = liveReader<string>(config?.acceptanceReasoningEffort)
   const logger = ctx.logger('fortisloop')
@@ -1690,7 +1701,7 @@ export function apply(ctx: Context, config?: Config): void {
   })
   // Only enabled verification can start a verifier child. The helper keeps
   // main Agents and ordinary subagents untouched and cleans up its reservations.
-  const verifierIsolation = resolved.enabled ? createVerifierIsolation(ctx) : undefined
+  const verifierIsolation = createVerifierIsolation(ctx)
   const lifecycle = new AbortController()
   const active = new Set<Promise<unknown>>()
   const finalOutcomes = new WeakMap<Agent, Map<string, FinalToolOutcome>>()
@@ -1820,6 +1831,7 @@ export function apply(ctx: Context, config?: Config): void {
       signal: AbortSignal,
       report: ActivityReporter,
     ): Promise<VerifyResult> => {
+      if (!resolved.enabled) return Promise.resolve({ kind: 'cancelled' })
       const attemptKey = `${review.sessionId}:${review.turn}`
       const attempt = (reviewAttempts.get(attemptKey) ?? 0) + 1
       reviewAttempts.set(attemptKey, attempt)
@@ -2023,6 +2035,9 @@ export function apply(ctx: Context, config?: Config): void {
         throw new Error(
           'verify_task is unavailable while FortisLoop is unloading; no verification verdict was issued and no approval was given.',
         )
+      }
+      if (!resolved.enabled) {
+        throw new Error('verify_task did not start (disabled); this is NOT a PASS and no approval was given.')
       }
 
       const session = agent.session
@@ -2312,6 +2327,7 @@ export function apply(ctx: Context, config?: Config): void {
                 if (!accepting || lifecycle.signal.aborted) {
                   throw new Error('fortisloop: plugin is unloading')
                 }
+                if (!resolved.enabled) return
                 agent.steer(makeSteerMessage(text))
               },
               isCurrent: hooks.isCurrent,
@@ -2531,8 +2547,10 @@ export function apply(ctx: Context, config?: Config): void {
   }, 'fortisloop lifecycle')
 
   registerStatusRoute(ctx, controller)
-  if (resolved.enabled) {
-    registerVerifyTaskTool()
-    registerVerifyTaskPrompt(ctx, () => verifyTaskToolReady)
-  }
+  registerVerifyTaskTool()
+  registerVerifyTaskPrompt(
+    ctx,
+    () => verifyTaskToolReady,
+    () => resolved.enabled,
+  )
 }

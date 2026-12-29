@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH-FortisLoop",
-    "description": "Independent, evidence-based completion checks for DeepSeek Harness, with five business verdicts, gap feedback, clarification, and bounded rechecks.",
+    "description": "FortisLoop adds adaptive, independent verification to DeepSeek Harness for a more powerful, more reliable Agent Loop.",
     "detail": "docs/DETAIL.en.md"
   }
 }

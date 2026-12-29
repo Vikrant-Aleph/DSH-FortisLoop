@@ -627,6 +627,62 @@ describe('FortisLoop native settings section', () => {
     expect(mounted.catalogState.listeners.size).toBe(0)
   })
 
+  it('saves the accessible enable switch without losing model settings and preserves a failed draft', async () => {
+    const form = new FakeConfigForm({
+      revision: 5,
+      value: { enabled: true, acceptanceModel: ALPHA, acceptanceReasoningEffort: 'high' },
+      user: { acceptanceModel: ALPHA, acceptanceReasoningEffort: 'high' },
+    })
+    const mounted = mountSettings({ form })
+    let tree = mounted.render()
+    const toggle = attr(tree, 'data-fortisloop-settings-enabled')
+    expect(toggle.type).toBe('input')
+    expect(toggle.props).toMatchObject({ type: 'checkbox', role: 'switch', checked: true })
+    expect(
+      nodes(tree, (node) => node.type === 'label' && node.props['htmlFor'] === toggle.props['id']),
+    ).toHaveLength(1)
+    expect(nodes(tree, (node) => node.props['id'] === toggle.props['aria-describedby'])).toHaveLength(1)
+    const setEnabled = (checked: boolean): void => {
+      const onChange = attr(tree, 'data-fortisloop-settings-enabled').props['onChange'] as (event: {
+        target: { checked: boolean }
+      }) => void
+      onChange({ target: { checked } })
+    }
+    setEnabled(false)
+    tree = mounted.render()
+    expect(attr(tree, 'data-fortisloop-settings-enabled').props['checked']).toBe(false)
+    expect(form.calls).toHaveLength(0)
+    click(tree, 'data-fortisloop-settings-save')
+    await flush()
+    tree = mounted.render()
+    expect(form.calls[0]).toEqual({ ops: [{ op: 'set', path: ['enabled'], value: false }], revision: 5 })
+    expect(form.snapshot['user']).toEqual({
+      enabled: false,
+      acceptanceModel: ALPHA,
+      acceptanceReasoningEffort: 'high',
+    })
+
+    form.mutateImpl = async () => false
+    setEnabled(true)
+    tree = mounted.render()
+    click(tree, 'data-fortisloop-settings-save')
+    await flush()
+    tree = mounted.render()
+    expect(attr(tree, 'data-fortisloop-settings-enabled').props['checked']).toBe(true)
+    expect((form.snapshot['value'] as AnyRecord)['enabled']).toBe(false)
+    expect(isDisabled(tree, 'data-fortisloop-settings-save')).toBe(false)
+    form.mutateImpl = undefined
+    click(tree, 'data-fortisloop-settings-save')
+    await flush()
+    expect((form.snapshot['value'] as AnyRecord)['enabled']).toBe(true)
+    expect(form.snapshot['user']).toEqual({
+      enabled: true,
+      acceptanceModel: ALPHA,
+      acceptanceReasoningEffort: 'high',
+    })
+    mounted.cleanup()
+  })
+
   it('displays base-provided effective values without claiming follow or override, and restores base on clear', async () => {
     const form = new FakeConfigForm({
       revision: 5,

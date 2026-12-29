@@ -1490,7 +1490,7 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
     }
   })
 
-  it('removes verify_task and the verification prompt when enabled is false; no status, verifier, or steer is created', async () => {
+  it('keeps verify_task registered but disabled and hides the prompt when enabled is false; no status, verifier, or steer is created', async () => {
     const rootId = 'action-root-disabled'
     let runtime: ActionRuntime | undefined
     try {
@@ -1504,15 +1504,15 @@ describe('packed plugin verify_task tool in the real DSH Agent Loop', () => {
       )
       const { root, adapter, ctx } = runtime
       const mainDeclared = ctx.tools.getAll(root).map((tool) => tool.name)
-      expect(mainDeclared).not.toContain(ACTION_REVIEW_TOOL_NAME)
+      expect(mainDeclared).toContain(ACTION_REVIEW_TOOL_NAME)
       expect(mainDeclared).toContain('pwsh')
-      expect(ctx.tools.get(ACTION_REVIEW_TOOL_NAME, root)).toBeUndefined()
+      expect(ctx.tools.get(ACTION_REVIEW_TOOL_NAME, root)).toBeDefined()
 
       sendUser(root, '解释一下为什么购物车总价错误，只分析即可。')
       await waitFor(adapter, () => turnEnds(root).length >= 1, 'the disabled-plugin turn to finish')
       expect(adapter.rootCalls).toHaveLength(1)
       const mainCall = adapter.rootCalls[0]!
-      expect(requestedToolNames(mainCall)).not.toContain(ACTION_REVIEW_TOOL_NAME)
+      expect(requestedToolNames(mainCall)).toContain(ACTION_REVIEW_TOOL_NAME)
       expect(requestedToolNames(mainCall)).toContain('pwsh')
       expect(requestSystemText(mainCall)).not.toContain(ACTION_REVIEW_MARKER)
       expect(requestModelText(mainCall)).not.toContain(ACTION_REVIEW_TOOL_NAME)

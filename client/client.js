@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
     const POLL_MS = 800
     const SETTINGS_SECTION_ID = 'fortisloop'
     const SETTINGS_NAMESPACE = 'fortisloop'
+    const SETTINGS_ENABLED_FIELD = 'enabled'
     // Host Config fields. Leaving either absent in the user layer follows the
     // current session; presence is the override, including reasoning "off".
     const SETTINGS_MODEL_FIELD = 'acceptanceModel'
@@ -109,7 +110,10 @@ window.__ModuleLoader__.load({
         'settings.nav': 'FortisLoop',
         'settings.title': 'FortisLoop',
         'settings.intro':
-          'Choose the model and reasoning effort used for acceptance checks. Unset fields follow the current session unless the deployment provides a value.',
+          'Manage acceptance checks and choose their model and reasoning effort. Unset fields follow the current session unless the deployment provides a value.',
+        'settings.enabled.label': 'Acceptance checks',
+        'settings.enabled.hint':
+          'When off, automatic and requested acceptance checks are disabled. Your model and reasoning settings are kept. After saving, changes apply to the next check in existing sessions.',
         'settings.model.label': 'Acceptance model',
         'settings.model.hint':
           "Leave unset to use the current session's model. Changing the model sends the task content and evidence required for acceptance to the selected provider.",
@@ -173,7 +177,10 @@ window.__ModuleLoader__.load({
         'settings.nav': 'FortisLoop',
         'settings.title': 'FortisLoop',
         'settings.intro':
-          '选择独立验收使用的模型和推理强度。未设置的项目跟随当前会话；若部署配置提供了值，则沿用部署配置。',
+          '管理独立验收，并选择验收使用的模型和推理强度。未设置的项目跟随当前会话；若部署配置提供了值，则沿用部署配置。',
+        'settings.enabled.label': '独立验收',
+        'settings.enabled.hint':
+          '关闭后，自动验收和主动验收均不可用，模型和推理设置会保留。保存后，更改会在现有会话的下一次验收时生效。',
         'settings.model.label': '验收模型',
         'settings.model.hint':
           '不设置时使用当前会话的模型。更换模型后，验收所需的任务内容与证据将发送给所选提供方。',
@@ -1130,6 +1137,13 @@ window.__ModuleLoader__.load({
       .fl-set-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 0; }
       .fl-set-field + .fl-set-field, .fl-set-field + .fl-set-footer { border-top: 0.5px solid var(--dsw-alias-border-l2); }
       .fl-set-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .fl-set-switch { appearance: none; flex: none; box-sizing: border-box; width: 36px; height: 20px; margin: 0; padding: 2px; border: 0; border-radius: 10px; background: var(--dsw-alias-border-l4, var(--dsw-alias-label-secondary)); cursor: pointer; }
+      .fl-set-switch::before { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-bg-layer-1); }
+      .fl-set-switch:checked { background: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); }
+      .fl-set-switch:checked::before { transform: translateX(16px); }
+      .fl-set-switch:disabled { opacity: 0.6; cursor: default; }
+      .fl-set-switch:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+      @media (forced-colors: active) { .fl-set-switch { appearance: auto; } .fl-set-switch::before { display: none; } }
       .fl-set-label { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; font-weight: 500; color: var(--dsw-alias-label-primary); }
       .fl-set-badges { display: inline-flex; align-items: center; gap: 8px; flex: none; }
       .fl-set-tag { padding: 1px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xs); font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
@@ -1210,6 +1224,7 @@ window.__ModuleLoader__.load({
       const modelOverridden = settingsHasOwn(user, SETTINGS_MODEL_FIELD)
       const reasoningOverridden = settingsHasOwn(user, SETTINGS_REASONING_FIELD)
       return {
+        enabled: typeof value?.[SETTINGS_ENABLED_FIELD] === 'boolean' ? value[SETTINGS_ENABLED_FIELD] : true,
         modelOverridden,
         reasoningOverridden,
         userModel: modelOverridden ? settingsModelOf(user?.[SETTINGS_MODEL_FIELD]) : null,
@@ -1322,6 +1337,7 @@ window.__ModuleLoader__.load({
         this.conflict = false
         this.saved = false
         this.savedRevision = undefined
+        this.draftEnabled = undefined
         this.draftModel = undefined
         this.draftReasoning = undefined
         this.draftRevision = undefined
@@ -1387,7 +1403,11 @@ window.__ModuleLoader__.load({
       }
 
       hasDraft() {
-        return this.draftModel !== undefined || this.draftReasoning !== undefined
+        return (
+          this.draftEnabled !== undefined ||
+          this.draftModel !== undefined ||
+          this.draftReasoning !== undefined
+        )
       }
 
       desiredModel(host) {
@@ -1410,6 +1430,7 @@ window.__ModuleLoader__.load({
           this.draftReasoning !== undefined ? this.draftReasoning !== null : host.reasoningOverridden
         const reasoningValue = this.draftReasoning !== undefined ? this.draftReasoning : host.userReasoning
         return (
+          (this.draftEnabled === undefined || this.draftEnabled === host.enabled) &&
           modelPresent === host.modelOverridden &&
           (!modelPresent || settingsSameModel(modelValue, host.userModel)) &&
           reasoningPresent === host.reasoningOverridden &&
@@ -1440,6 +1461,7 @@ window.__ModuleLoader__.load({
           modelCount: groups.reduce((count, group) => count + group.models.length, 0),
           baseModel: host.baseModel !== null,
           baseReasoning: host.baseReasoning !== null,
+          enabled: this.draftEnabled ?? host.enabled,
           model,
           reasoning,
           modelOverridden,
@@ -1450,11 +1472,18 @@ window.__ModuleLoader__.load({
           conflict: this.conflict,
           saved: this.saved,
           dirty,
-          canSave: ready && !this.saving && !this.conflict && invalidReason === null && dirty,
+          canSave:
+            ready &&
+            !this.saving &&
+            !this.conflict &&
+            (invalidReason === null ||
+              (this.draftModel === undefined && this.draftReasoning === undefined)) &&
+            dirty,
           canClearAll:
             ready &&
             !this.saving &&
-            (dirty ||
+            (this.draftModel !== undefined ||
+              this.draftReasoning !== undefined ||
               (this.draftModel === undefined && host.modelOverridden) ||
               (this.draftReasoning === undefined && host.reasoningOverridden)),
         }
@@ -1465,6 +1494,7 @@ window.__ModuleLoader__.load({
       }
 
       clearDraft() {
+        this.draftEnabled = undefined
         this.draftModel = undefined
         this.draftReasoning = undefined
         this.draftRevision = undefined
@@ -1491,6 +1521,16 @@ window.__ModuleLoader__.load({
           snapshot.status === 'ready' &&
           snapshot.writable === true
         )
+      }
+
+      stageEnabled(desired) {
+        const snapshot = this.form.getSnapshot()
+        if (!this.editable(snapshot) || typeof desired !== 'boolean') return
+        const host = settingsHostState(snapshot)
+        if ((this.draftEnabled ?? host.enabled) === desired) return
+        this.beginDraft(snapshot)
+        this.draftEnabled = desired === host.enabled ? undefined : desired
+        this.afterEdit()
       }
 
       stageModel(desired) {
@@ -1645,6 +1685,7 @@ window.__ModuleLoader__.load({
         const model = this.desiredModel(host)
         const reasoning = this.desiredReasoning(host)
         if (
+          (this.draftModel !== undefined || this.draftReasoning !== undefined) &&
           settingsReasoningInvalid(
             settingsCatalogGroups(this.catalogSnapshot().value, this.modelDirectories),
             model,
@@ -1655,6 +1696,9 @@ window.__ModuleLoader__.load({
           return
         }
         const ops = []
+        if (this.draftEnabled !== undefined) {
+          ops.push({ op: 'set', path: [SETTINGS_ENABLED_FIELD], value: this.draftEnabled })
+        }
         if (this.draftModel !== undefined) {
           ops.push(
             this.draftModel === null
@@ -1697,6 +1741,7 @@ window.__ModuleLoader__.load({
         const latest = this.form.getSnapshot()
         if (latest.revision !== revision) this.conflict = true
         if (accepted && this.matchesHost()) {
+          this.draftEnabled = undefined
           this.draftModel = undefined
           this.draftReasoning = undefined
           this.draftRevision = undefined
@@ -1900,6 +1945,31 @@ window.__ModuleLoader__.load({
       }
 
       const fields = [
+        h(
+          'div',
+          { key: 'enabled', className: 'fl-set-field' },
+          h(
+            'div',
+            { className: 'fl-set-head' },
+            h(
+              'label',
+              { className: 'fl-set-label', htmlFor: 'fl-settings-enabled' },
+              t('settings.enabled.label'),
+            ),
+            h('input', {
+              id: 'fl-settings-enabled',
+              type: 'checkbox',
+              role: 'switch',
+              className: 'fl-set-switch',
+              'aria-describedby': 'fl-settings-enabled-hint',
+              'data-fortisloop-settings-enabled': 'true',
+              checked: state.enabled,
+              disabled,
+              onChange: (event) => controller.stageEnabled(event.target.checked),
+            }),
+          ),
+          h('p', { id: 'fl-settings-enabled-hint', className: 'fl-set-hint' }, t('settings.enabled.hint')),
+        ),
         h(
           'div',
           { key: 'model', className: 'fl-set-field' },

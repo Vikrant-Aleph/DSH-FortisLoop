@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-29
+
+### Added
+
+- **Settings → FortisLoop** now has an **Acceptance checks** switch, enabled by default. Saving it pauses or resumes verification while retaining the selected model and reasoning effort.
+
+### Fixed
+
+- Already-open sessions read the saved acceptance model and reasoning effort for subsequent reviews without restarting the session or plugin; reviews already started keep their original route. Disabling checks prevents new reviews and automatic feedback, but does not forcibly terminate a started review, and completed results can still be displayed. Re-enabling does not reset the turn budget. While disabled, the proactive verification tool returns a disabled error, not `PASS`; re-enabling restores it without a restart.
+
 ## [0.1.2] - 2026-12-28
 
 ### Changed

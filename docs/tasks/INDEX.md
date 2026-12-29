@@ -18,3 +18,7 @@
 | T-0014 | [发布 DSH-FortisLoop 0.1.1](T-0014-release-0.1.1/TASK.md) |
 | T-0015 | [验收证据优化：回答历史、最小充分证据与取数恢复](T-0015-acceptance-evidence/TASK.md) |
 | T-0016 | [0.1.2 本地发布候选](T-0016-release-0.1.2/TASK.md) |
+| T-0017 | [双语文档整理与验证](T-0017-docs-refresh/TASK.md) |
+| T-0018 | [双语 README 在线安装入口](T-0018-readme-npm-install/TASK.md) |
+| T-0019 | [双语产品简介统一](T-0019-product-description/TASK.md) |
+| T-0020 | [存量会话验收设置与 0.1.3 候选](T-0020-live-settings-release/TASK.md) |

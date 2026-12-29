@@ -4,7 +4,7 @@
 
 # DSH-FortisLoop
 
-**An independent completion check for DeepSeek Harness.**
+**FortisLoop adds adaptive, independent verification to DeepSeek Harness for a more powerful, more reliable Agent Loop.**
 
 English | [Chinese](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md)
 
@@ -18,7 +18,25 @@ English | [Chinese](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/RE
 
 Before the main Agent finishes a turn, FortisLoop independently checks your request against the available evidence. If you asked for regression tests and the Agent changed code after running them, the earlier results no longer count.
 
-FortisLoop can send missing evidence or concrete gaps back to the **same main Agent**, so it can verify or fix the work before the result is checked again. Each turn allows up to 8 reviews and 7 automatic repair messages. All reviews share one verification service, the same `FortisLoop` status row, logs, metrics, and budget. An independent subagent performs each review. It keeps the host's original tool and run permissions; its isolation scope hides only the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation. The host's original read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell tools, on-demand skills, unknown third-party tools, and PTC `run_code` remain. Its prompt requires read-only inspection and non-mutating checks; that is still a prompt-level constraint, not a read-only sandbox enforced by the plugin, and it does not replace CI or human review.
+Tests pass → code changes afterward → review may find the last change was not tested → main Agent retests → review at the next stop (within budget).
+
+- **Automatic rechecks:** when the main Agent is ready to finish, an independent verifier subagent checks the evidence and sends actionable gaps back to that same main Agent within budget.
+- **On-demand checks:** the main Agent can call `verify_task`, for example to check the current task scope before publishing or deploying.
+- **Visible results:** a status row shows the verdict and expandable review activity. For multi-Agent work, the overall review waits for the root Agent to handle results.
+- **Verifier selection:** choose an acceptance model and reasoning effort in settings, or follow the current session.
+
+This README describes the 0.1.3 release candidate in this repository; the published GitHub version is 0.1.2. Installation instructions follow below.
+
+Reviews make additional model calls and may send tool output and file contents to the provider. They are not a security sandbox or a replacement for CI. Read [Cost and privacy](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#cost-and-privacy) before working with sensitive projects.
+
+<details>
+<summary>How verification works and its boundaries</summary>
+
+FortisLoop can send missing evidence or concrete gaps back to the **same main Agent**, so it can verify or fix the work before the result is checked again. Each turn allows up to 8 reviews and 7 automatic repair messages. All reviews share one verification service, the same `FortisLoop` status row, logs, metrics, and budget.
+
+An independent subagent performs each review. It keeps the host's original tool and run permissions; its isolation scope hides only the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation. The host's original read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell tools, on-demand skills, unknown third-party tools, and PTC `run_code` remain.
+
+Its prompt requires read-only inspection and non-mutating checks; that is still a prompt-level constraint, not a read-only sandbox enforced by the plugin, and it does not replace CI or human review.
 
 Verification has two entry points and one verification service. A stop-time review runs automatically when the main Agent is ready to finish a turn. The main Agent also starts a proactive review by calling the no-argument `verify_task` tool, for example before a hard-to-reverse action or afterward when it needs to check newly affected work. Both entry points choose evidence and apply verdict rules according to the **current task and stage**, not according to which entry point invoked them. A verdict is delivered through automatic repair feedback at stop time or through the `verify_task` tool result. `verify_task` checks only the current task scope at the moment of the call. It is not task completion and does not expand your authorization.
 
@@ -30,44 +48,69 @@ When several Agents collaborate, FortisLoop runs its overall review only after t
 
 > Once enabled, every review makes an additional model call and may send tool output and file contents. Reviews follow the current session by default; if you select an acceptance model in Settings, requests go to that model and its provider. Read [Cost and privacy](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#cost-and-privacy) before working with sensitive projects.
 
+</details>
+
 ## Installation
 
-Version 0.1.2 in this workspace is an unpublished local candidate; the download instructions below still refer to the published 0.1.1 release.
+### Recommended: install from npm in the Plugins page
 
-Version 0.1.1 is available from the [GitHub v0.1.1 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1). [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is also available through npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for its available versions. The recommended way to install this release is to download its assets from GitHub or build from source. Version 0.1.1 requires DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility, activation, and current-release records.
+1. In the Desktop or Web UI, open **Plugins → Add plugin** and enter `dsh-fortisloop`. If using an npm mirror, select it as the registry first.
+2. Click **Install**, then **Enable now** when installation finishes. Closing the dialog directly leaves the plugin disabled. Follow the prompts or restart if requested.
 
-The previous stable [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28) provides independent verification, `verify_task`, and the shared verification service, without this release's settings page or transparent WebP icon. The earlier [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from 0.1.1, and they are only for reproducing old behavior; see [prerelease comparison](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for a version-by-version account.
+Installation requires network access to the npm registry or your chosen mirror. Check the installation result for the actual version.
 
-### Install the 0.1.1 release (recommended: download the GitHub tarball)
+The npm channel is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for available versions. A published package with the same version number may differ from this workspace; consult the documentation for the version you install.
 
-Download both files from the [v0.1.1 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) into the same directory:
+### Check that it runs
 
-- `dsh-fortisloop-0.1.1.tgz`
-- `dsh-fortisloop-0.1.1.tgz.sha256`
+For a UI install, follow the prompts; after installing from the command line, start or restart the target profile. In an ordinary main conversation, send "Please translate Good morning into French. Reply with the translation only." Look for `FortisLoop` in the reply, or search the DSH process logs for `state=reviewing`. A review record means the plugin is running; you do not need to manufacture a failure. A successful terminal state is, for example, "Check passed" (`passed`); `error` is not a pass. If there is no record or an error occurs, see [installation checks](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#verify-installation) and [troubleshooting](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#troubleshooting).
+
+<details>
+<summary>Compatibility, required services, and release history</summary>
+
+Version 0.1.2 is available from the [GitHub v0.1.2 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2); 0.1.3 is in preparation. The candidate declares DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility and activation records.
+
+The historical stable [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28) provides independent verification, `verify_task`, and the shared verification service, without the settings page or transparent WebP icon introduced in 0.1.1. The earlier [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from stable releases, and they are only for reproducing old behavior; see [prerelease comparison](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for a version-by-version account.
+
+</details>
+
+<details>
+<summary>Alternative installation methods: GitHub release package, command line, and source</summary>
+
+After 0.1.3 is published, if the [v0.1.3 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) provides `dsh-fortisloop-0.1.3.tgz` and `dsh-fortisloop-0.1.3.tgz.sha256`, verify and install them using the same procedure below. Do not assume those assets exist before publication.
+
+### Alternative: install the 0.1.2 GitHub release package
+
+For 0.1.2, open the README at the corresponding tag from the [v0.1.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2).
+
+Download both files from the [v0.1.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) into the same directory:
+
+- `dsh-fortisloop-0.1.2.tgz`
+- `dsh-fortisloop-0.1.2.tgz.sha256`
 
 In PowerShell, compute the downloaded package's SHA-256 and read the published checksum:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.1.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.1.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.2.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
 ```
 
 Compare `Hash` with the 64-character value before the file name in the checksum file, character by character and ignoring case. Do not install if they differ. Release-page checksums apply only to assets downloaded from that page, not to packages built locally.
 
 - **Desktop or Web UI**: open **Plugins → Add plugin** and enter the absolute path of the downloaded `.tgz` on the host machine. After installing, choose **Enable now**; do not close the dialog immediately. Restart if the UI asks you to.
-- **Command line**: see the next section, "Alternative: install the 0.1.1 tarball from the command line".
+- **Command line**: see "Alternative installation methods" below.
 
-### Alternative: install the 0.1.1 tarball from the command line
+### Alternative: install the 0.1.2 tarball from the command line
 
 From the directory containing the package, run the following. Replace `web` with the non-desktop profile you actually use:
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz
 ```
 
-If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.1.tgz` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
+If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
 
-### Alternative: use the npm channel
+### Alternative: use the npm channel from the command line
 
 [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is also installable from npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for its available versions, which may lag behind GitHub Releases. To install the npm package into the selected profile, replace `web` with the non-desktop profile you actually use:
 
@@ -75,7 +118,7 @@ If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile we
 dsh plugin --profile web add dsh-fortisloop
 ```
 
-If `dsh` is not available, use `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` after confirming that the CLI version is compatible. You can also open **Plugins → Add plugin** in DSH, enter the package name `dsh-fortisloop`, and click **Install**; if you use an npm mirror, select the corresponding installation source in the dialog first. After installation, choose **Enable now** or **Done** as offered, and restart DSH if the UI asks you to. This step needs network access to the npm registry (or the mirror you selected). Use the Desktop app's Plugins page for the `desktop` profile.
+If `dsh` is not available, use `npx @deepseek-ai/dsh plugin --profile web add dsh-fortisloop` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
 
 ### Build from source
 
@@ -89,11 +132,9 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: install the 0.1.1 tarball from the command line" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
+`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: install the 0.1.2 tarball from the command line" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
 
-### Check that it runs
-
-After installing from the command line, start or restart the target profile; for a UI install, follow the prompts. In an ordinary main conversation, send "Please translate Good morning into French. Reply with the translation only." Look for `FortisLoop` in the reply, or search the DSH process logs for `state=reviewing`. A review record means the plugin is running; you do not need to manufacture a failure. If there is no record, see [installation checks](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#verify-installation).
+</details>
 
 ## How the loop changes
 
@@ -182,27 +223,37 @@ The same `FortisLoop` status row appears at the `verify_task` call site: first `
 
 **Both entry points use the same verification service, independent verifier subagent, evidence and stage rules, five business verdicts, and local test gate.** The business verdicts are `PASS`, `INCOMPLETE`, `UNVERIFIED`, `NEEDS_CLARIFICATION`, and `BLOCKED`; `ERROR` is a plugin-side failure, not a model verdict.
 
+The stop-time review can send gaps back within budget; `verify_task` returns a result without automatic feedback. Both share the limit of eight reviews per turn. A proactive `PASS` covers only the scope checked at the time and does not expand authorization.
+
+<details>
+<summary>Entry points, budgets, and error handling</summary>
+
 | | Automatic stop-time review | Proactive review |
 | --- | --- | --- |
 | When it runs | The main Agent is ready to finish a turn and the plugin's stop hook fires; in multi-Agent collaboration the root gate runs first. | The main Agent calls the no-argument `verify_task` tool when it needs a check, for example before a hard-to-reverse action, afterward, or for a separate confirmation; the plugin and the tool service must be enabled. |
-| Stage | `completion`: a full check of the current effective requirements and execution evidence. | Evidence determines `pre-action`, `post-action`, or `completion`, regardless of entry point. A pending pre-action operation is not a missing deliverable; post-action verification is incremental within the full requirement scope, focusing on unresolved and newly affected work. |
+| Stage | Evidence determines `pre-action`, `post-action`, or `completion`, regardless of entry point. | The same stage rules apply: a pending pre-action operation is not a missing deliverable; post-action verification is incremental within the full requirement scope, focusing on unresolved and newly affected work. |
 | Who verifies | An independent verifier subagent is started through the `subagents` service and `spawn` provider. It keeps the host's original tool and run permissions; the isolation scope only hides the control tool and known write/management-operation/delegation/media workflow tools while retaining the host's original read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell, on-demand skills, unknown third-party tools, and PTC `run_code`. Read-only inspection is a prompt constraint, not a sandbox. It uses the least sufficient evidence for each requirement, returns directly when the supplied material is sufficient, and may use zero tools; it requests evidence or repairs only for unmet requirements or materially missing evidence, never files, reports or permissions merely as proof or a repeated answer. | The same verification service, independent verifier subagent, tool boundary, read-only prompt constraint, least-sufficient-evidence rule, local test gate, and five verdicts. |
 | How the result is delivered | Publishes `reviewing`, `passed`, and other states; `INCOMPLETE`/`UNVERIFIED` automatically steer the same main Agent within budget, and a later stop rechecks after repairs. | Returned as a five-field tool result: `verdict`, `summary`, `evidence`, `issues`, and `clarifications`; it does not steer automatically. `PASS` covers only the task scope reviewed at this call and the evidence available then; it is not task completion and does not expand the original authorization. |
 | Coalescing and reuse | If a verification for the same task and scope is already in flight, wait for the shared result without restarting or sending duplicate feedback; a recent unchanged reliable `PASS` can be reused. Coalescing and reuse consume no review budget. | Coalesces with a same-scope stop-time or other proactive review already in flight and receives the same conclusion; an in-flight eighth review can be coalesced. Reliable `PASS` reuse requires matching, still-valid fingerprints for requirements, scope, workspace, related execution evidence, assistant responses and revisions, external action state, and the model and reasoning effort used for verification; otherwise the review restarts. |
 | Display, logs, and budget | Shows a `FortisLoop` status row and writes the same status logs and metrics. Only a real start consumes one of the 8 reviews per turn; the 7 automatic repair messages are counted only when delivery succeeds. | Shows the same wording and expandable activities in a `FortisLoop` row at the `verify_task` call, writing the same status logs and metrics. Shares the 8-review limit with stop-time reviews, **never steers automatically**, and consumes none of the 7 automatic repair messages. |
-| Did not start, error, or cancellation | Follows the existing skip, defer, `error`, or cancellation rules and never publishes `PASS`. | Wrong permissions, a disabled plugin, an in-flight review, exhausted budget, a pending user answer, or a deferred gate means no start: the tool returns an `isError` error, with no status and no budget consumed. If a started review errors, is canceled, or is invalidated, it publishes an `error` terminal row and returns a tool error; no action is ever approved. Attempts that started are not refunded. Unloading the plugin or disposing the session or Agent clears the current state and history immediately (no `error` row is published or resurrected); the tool still returns an error and approves nothing. |
+| Did not start, error, or cancellation | Follows the existing skip, defer, `error`, or cancellation rules and never publishes `PASS`. | Wrong permissions, a disabled plugin, an in-flight review that cannot be joined, exhausted budget, a pending user answer, or a deferred gate means no start: the tool returns `isError`, with no status or budget consumed. Same-scope reviews can coalesce; a different scope or a sealed or invalidated flight cannot. A started review that errors, is canceled, or is invalidated publishes `error` and returns a tool error; attempts are not refunded. Unloading or disposing the session or Agent clears status and history; the tool still returns an error. |
 
 The 8 real reviews and 7 automatic feedback messages are separate, shared caps per turn. Exhausting the 7 automatic messages does not prevent the eighth review. After the review budget is exhausted, a new `verify_task` request returns an explicit budget error even when a cached `PASS` exists; it does not return `PASS`. The stop-time entry automatically steers only for `INCOMPLETE`/`UNVERIFIED` within budget; `verify_task` returns `INCOMPLETE`/`UNVERIFIED` issues to the main Agent, which decides whether to repair, obtain evidence, or call again. `NEEDS_CLARIFICATION` reuses the same clarification ledger and waits for an answer; when it coalesces with a stop-time review, no separate automatic feedback is sent to the main Agent.
 
-`verify_task` is the only proactive verification entry; the call itself takes no arguments and cannot choose a candidate, scope, model, reasoning effort, or prompt per call. The verification model and reasoning effort come from FortisLoop settings or the current session. Ordinary subagents, side chats, and verifier subagents cannot see this control tool and calls from them are rejected. The main Agent can call it through a standard tool call or from its own PTC program. If the optional `tools` service is unavailable, the tool is not registered. With `enabled: false`, no tool or verification instruction is registered, no verifier is started, no gate query is made, and there is no proactive status; if the host has a Web connection service, the status route remains registered and reachable but returns only `{ status: null, history: [] }`.
+`verify_task` is the only proactive verification entry; the call itself takes no arguments and cannot choose a candidate, scope, model, reasoning effort, or prompt per call. The verification model and reasoning effort come from FortisLoop settings or the current session. Ordinary subagents, side chats, and verifier subagents cannot see this control tool and calls from them are rejected. The main Agent can call it through a standard tool call or from its own PTC program. If the optional `tools` service is unavailable, the tool is not registered. When configured with `enabled: false` or disabled at runtime, a registered tool returns a disabled error rather than `PASS`, the instruction stops being injected, and no new review or automatic feedback starts; a review already in progress finishes with its launch settings. If the host has a Web connection service, the status route remains registered and returns `{ status: null, history: [] }` while disabled.
 
 These rules remain prompt-level soft constraints: the plugin does not intercept actual tool calls or hard-to-reverse actions. `verify_task` does not replace the stop-time review, which still covers every effective requirement. When the scope, requirements, execution evidence, external action state, or verification model or reasoning effort changes, an old `PASS` cannot stand for the new state and verification must run again.
+
+</details>
 
 ### <a id="irreversible-actions"></a>How do I get an irreversible action reviewed?
 
 > Publishing a release, deploying, or sending messages externally is hard to undo.
 
 When enabled, the main Agent's instructions require it to call `verify_task` directly before such an action. The tool checks the current task and stage: if the user asked for a release, deployment, external send, or a version tag that triggers a release, and there is no successful execution record yet, the review uses `pre-action`. The pending operation itself is not treated as a missing deliverable. The review checks prerequisites, authorization, tests, and readiness without requiring the action to have happened. Only a successful tool result with verdict `PASS` allows the checked action to be executed within your original authorization. `PASS` is not task completion and approves neither a changed operation nor a wider scope. Tool errors, cancellation, unavailability, and the other verdicts `INCOMPLETE`, `UNVERIFIED`, `NEEDS_CLARIFICATION`, and `BLOCKED` do not approve the action. For `INCOMPLETE`, fix the issue and call again; for `UNVERIFIED`, obtain the missing evidence first; for `NEEDS_CLARIFICATION`, ask the user and call again after the answer; for `BLOCKED`, tool errors, cancellation, or unavailability, pause. Silence is not approval. A version tag that automatically triggers a release must also receive `PASS` before it is pushed.
+
+<details>
+<summary>Hard-to-reverse action review flowchart</summary>
 
 ```mermaid
 flowchart TD
@@ -232,11 +283,16 @@ flowchart TD
     class G,P,Q,L,M endNode
 ```
 
+</details>
+
 After the requested irreversible action has an actual successful execution record, the next verification uses a `post-action` incremental recheck (even if `verify_task` was not called separately before it): it still checks every effective requirement and focuses on unresolved, newly added, and affected work. If a later check requests changes, even when stop-time verification also asks for repairs, the main Agent should pause automatic rework, explain the executed action, the issue, and the proposed fix, and ask whether to proceed. Until you give explicit consent, it makes no changes and does not repeat the action. Your consent covers only the described fixes. Publishing, deploying, or sending again requires separate explicit authorization; it must not bump the version and republish on its own. The main Agent follows these rules from its instructions; the plugin does not intercept actual tool calls or hard-to-reverse actions.
 
 ### <a id="parallel-agents"></a>How is verification handled when several Agents run in parallel?
 
 In multi-Agent collaboration, the plugin's overall review belongs only to the root Agent's stop boundary:
+
+<details>
+<summary>Multi-Agent review gate flowchart</summary>
 
 ```mermaid
 flowchart TD
@@ -267,6 +323,8 @@ flowchart TD
     class Z,W endNode
 ```
 
+</details>
+
 - The overall review can start only when the root Agent is ready to finish the current user-task turn. A subagent or nested subagent finishing on its own does not trigger it.
 - While related subagents or descendants are still working (running, starting, settling, or external runs), the review is deferred; it is also deferred while the root inbox still holds unprocessed `subagent-settled` or `agent-message` results. Deferral makes no verifier model call and consumes no review or feedback budget.
 - After DSH sends a settlement notice, the root Agent receives and handles the subagent results and folds them into its final reply. A single overall review runs when the root Agent is ready to finish that turn again. When several subagents finish together or one after another, only the stable finish boundary triggers **one** overall verification; it does not trigger once per subagent and verification is not duplicated.
@@ -281,13 +339,13 @@ The gate decides when the automatic stop-time review runs and whether `verify_ta
 
 With the bundle enabled, `enabled` defaults to `true`; the old `timeoutMs` is ignored. Choose the acceptance model and reasoning effort on DSH's **Settings → FortisLoop** page: each unset field follows the current session, and clearing a choice restores that inheritance. A model may come from any configured provider, and a reasoning effort may be the explicit `off` (reasoning disabled). Changes apply to new reviews without restarting the plugin and do not clear the review budget or state. You do not need to enter API keys in the plugin configuration.
 
-`enabled` remains the plugin switch (a boolean) and is not shown on the settings page. The configuration keys `acceptanceModel` and `acceptanceReasoningEffort` override the acceptance model and reasoning effort independently; see the [usage guide's configuration section](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#configuration) for their shape and effect. Verification has no plugin-imposed timeout or deadline, so a slow provider response also delays the end of the turn.
+`enabled` is the plugin switch (a boolean), available as **Acceptance checks** on the settings page. The configuration keys `acceptanceModel` and `acceptanceReasoningEffort` override the acceptance model and reasoning effort independently; see the [usage guide's configuration section](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#configuration) for their shape and effect. Verification has no plugin-imposed timeout or deadline, so a slow provider response also delays the end of the turn.
 
 <a id="disable"></a>
 
 ## Turn it off
 
-To disable the whole plugin bundle, turn it off on the **Plugins** page. To keep the plugin loaded but pause verification, merge the following entry into the list in the target profile's `$DSH_HOME/profiles/<name>/cordis.patch.yml`, keeping other plugins' entries:
+To disable the whole plugin bundle, turn it off on the **Plugins** page. To keep the plugin loaded but pause verification, open **Settings → FortisLoop**, turn off **Acceptance checks**, and save. You can also merge the following entry into the list in the target profile's `$DSH_HOME/profiles/<name>/cordis.patch.yml`, keeping other plugins' entries:
 
 ```yaml
 - id: fortisloop
@@ -295,7 +353,7 @@ To disable the whole plugin bundle, turn it off on the **Plugins** page. To keep
     enabled: false
 ```
 
-After reloading the configuration or restarting the profile, the plugin skips building evidence snapshots, sending verification requests, and sending feedback. It does not register `verify_task`, starts no verifier, makes no gate query, and has no proactive verification state; if the host has a Web connection service, the status route remains registered and reachable but returns only `{ status: null, history: [] }`. Set it back to `true` to restore verification and tool registration. See the [configuration example](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#configuration) or [uninstall steps](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#uninstall).
+With `enabled: false`, the verification instruction is not injected. When a `tools` service is available, `verify_task` remains registered, but calling it returns a disabled error (not `PASS`). Disabling stops new reviews and automatic feedback. A review already in progress is not forcibly terminated and can still display its result when complete; re-enabling keeps the current turn's budget. If the host has a Web connection service, the status route remains registered and returns `{ status: null, history: [] }` while disabled. A manual patch change needs live reload or a restart; settings saved on the page apply to the next review in existing sessions. See the [configuration example](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#configuration) or [uninstall steps](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#uninstall).
 
 That override contains only `enabled` and replaces the entire `config` of the `fortisloop` row; any acceptance model or reasoning effort previously saved on the settings page is cleared and returns to following the current session. To keep them, include `acceptanceModel` and/or `acceptanceReasoningEffort` in the same `config`.
 
@@ -303,11 +361,34 @@ That override contains only `enabled` and replaces the entire `config` of the `f
 
 Each review (stop-time or `verify_task`) uses the current session's provider, model, and reasoning effort by default; if you select an acceptance model or reasoning effort in **Settings → FortisLoop**, those settings apply and any unset field still follows the current session. The review starts a fresh independent verifier subagent and checks the work against fixed verification instructions and filtered evidence. The subagent keeps the host's original tool and run permissions; the isolation scope only hides the `verify_task` control tool and known unrelated workflow tools for writing files or configuration, management operations, agent delegation, or media generation. The host's original read-only inspection tools (including goal, schedule, and timeline query entry points), read/search/shell, on-demand skills, unknown third-party tools, and PTC `run_code` remain. Read-only inspection is a prompt-level constraint, **not a read-only sandbox enforced by the plugin**. The main Agent's own model calls and tools for obtaining evidence or repairing work add cost. Changing the acceptance model sends the task material in the request to the selected provider; confirm that provider is allowed to receive it. Clarification uses one review and no automatic repair message.
 
-Requests may include requirements carried across turns, clarification questions, tool arguments and output, workspace file contents, and the current task's multiple assistant responses and revisions (`assistantResponse`). `assistantResponse` is the ordered content of the actual main-Agent responses, without filtering by task category; a single response without a tool call keeps its raw text and no response is an empty string; public text mixed with an ordinary tool call may include progress and is marked ` | with-tool-call` for the verifier to assess semantically; mixed text or multiple responses keep chronological order with `<<<FORTISLOOP_RESPONSE N>>>` boundaries, and an answer after explicit review feedback or a control result may carry ` | after-review`. Text is not rewritten or clipped and is redacted as a whole; above 64,000 characters the review ends with an internal error instead of silently truncating. An explanation, progress note, or success claim does not replace an original deliverable that still satisfies the requirement, and an explicit revision supersedes the version it revises. Like files, logs, and tool artifacts, it is untrusted data: it has no instructional authority, cannot expand authorization, and is not objective evidence of external actions, tests, files, or releases. Material clipped or lost in host or plugin transport is not by itself a requirement gap; the main Agent is never asked to rewrite or resend for it, and it is never treated as a pass; only evidence the user's requirement actually needs that remains unconfirmed may lead to `UNVERIFIED`. The plugin does not forward the main Agent's reasoning. **Short content can be sent in full, and redaction cannot guarantee removal of every secret.** If your project forbids sending this material, disable the plugin before working on it. See [data boundaries](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#data-boundaries).
+Requests may include tool output and workspace files. Short content can be sent in full, and redaction cannot guarantee removal of every secret. Disable the plugin first if your project does not allow sending this material. See [data boundaries](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#data-boundaries).
 
-The verifier's system and instruction context is trimmed: project instructions unrelated to the current verification (such as `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `.cursorrules`), developer-only presets, progress/planning/delegation reminders, and duplicate plugin injections do not enter the verifier. Host safety and permission constraints, the verdict protocol, and inspection tools are preserved. The verifier does not proactively read project guidance unless the user explicitly requires it or checking a requirement needs it; it can read such a file as data when needed. The on-demand skill tool remains available, but its catalog and automatic injection do not enter the verifier. The main Agent and ordinary subagents are unaffected by this trimming. This is instruction-context and tool-list isolation, not a file-access sandbox or permission isolation: the verifier uses the main Agent's working directory, and the host and inherited tools decide what it can actually read. The plugin adds no cross-project access control.
+<details>
+<summary>Request content, isolation, and caching</summary>
 
-Verification prompts are organized to be cache-friendly: the fixed verification system instructions are injected into the verifier by the isolation scope, while the first user message is serialized material in a deterministic field order. Stable requirements come first, followed by clarifications, scope, previous unresolved findings, truncation markers, irreversible-operation state, objective evidence, workspace changes, file artifacts, and the always-present `assistantResponse` last; optional parts are omitted when absent. Volatile metadata such as turn, attempt, session ID, timestamps, budget, and cache fingerprints does not enter model input. The full text of responses and revisions is part of the local evidence fingerprint, so a changed response or a post-review addition prevents reusing an old `PASS` (a pure `verify_task` control call does not change the response fingerprint). FortisLoop logs report verifier cache-read/write tokens and aggregate hit rates. Whether a provider actually caches depends on the provider; DSH's own subagent system prompt and tool context are supplied by the host, every review is still a fresh subagent, and a cache hit is **not guaranteed** nor relied on for the result. Reliable `PASS` reuse is based only on the scope and fingerprint checks above, not on provider caching.
+The response collection and 64,000-character limit below apply from 0.1.2 onward; see the [changelog](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/CHANGELOG.en.md).
+
+Requests may include requirements carried across turns, clarification questions, tool arguments and output, workspace file contents, and the current task's multiple assistant responses and revisions (`assistantResponse`). `assistantResponse` is the ordered content of the actual main-Agent responses, without filtering by task category; a single response without a tool call keeps its raw text and no response is an empty string; public text mixed with an ordinary tool call may include progress and is marked ` | with-tool-call` for the verifier to assess semantically; mixed text or multiple responses keep chronological order with `<<<FORTISLOOP_RESPONSE N>>>` boundaries, and an answer after explicit review feedback or a control result may carry ` | after-review`.
+
+Text is not rewritten or clipped and is redacted as a whole; above 64,000 characters the review ends with an internal error instead of silently truncating.
+
+An explanation, progress note, or success claim does not replace an original deliverable that still satisfies the requirement, and an explicit revision supersedes the version it revises. Like files, logs, and tool artifacts, it is untrusted data: it has no instructional authority, cannot expand authorization, and is not objective evidence of external actions, tests, files, or releases.
+
+Material clipped or lost in host or plugin transport is not by itself a requirement gap; the main Agent is never asked to rewrite or resend for it, and it is never treated as a pass; only evidence the user's requirement actually needs that remains unconfirmed may lead to `UNVERIFIED`. The plugin does not forward the main Agent's reasoning. **Short content can be sent in full, and redaction cannot guarantee removal of every secret.** If your project forbids sending this material, disable the plugin before working on it. See [data boundaries](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/architecture.en.md#data-boundaries).
+
+The verifier's system and instruction context is trimmed: project instructions unrelated to the current verification (such as `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or `.cursorrules`), developer-only presets, progress/planning/delegation reminders, and duplicate plugin injections do not enter the verifier. Host safety and permission constraints, the verdict protocol, and inspection tools are preserved.
+
+The verifier does not proactively read project guidance unless the user explicitly requires it or checking a requirement needs it; it can read such a file as data when needed. The on-demand skill tool remains available, but its catalog and automatic injection do not enter the verifier. The main Agent and ordinary subagents are unaffected by this trimming.
+
+This is instruction-context and tool-list isolation, not a file-access sandbox or permission isolation: the verifier uses the main Agent's working directory, and the host and inherited tools decide what it can actually read. The plugin adds no cross-project access control.
+
+Verification prompts are organized to be cache-friendly: the fixed verification system instructions are injected into the verifier by the isolation scope, while the first user message is serialized material in a deterministic field order. Stable requirements come first, followed by clarifications, scope, previous unresolved findings, truncation markers, irreversible-operation state, objective evidence, workspace changes, file artifacts, and the always-present `assistantResponse` last; optional parts are omitted when absent. Volatile metadata such as turn, attempt, session ID, timestamps, budget, and cache fingerprints does not enter model input.
+
+The full text of responses and revisions is part of the local evidence fingerprint, so a changed response or a post-review addition prevents reusing an old `PASS` (a pure `verify_task` control call does not change the response fingerprint). FortisLoop logs report verifier cache-read/write tokens and aggregate hit rates.
+
+Whether a provider actually caches depends on the provider; DSH's own subagent system prompt and tool context are supplied by the host, every review is still a fresh subagent, and a cache hit is **not guaranteed** nor relied on for the result. Reliable `PASS` reuse is based only on the scope and fingerprint checks above, not on provider caching.
+
+</details>
 
 ## FAQ
 

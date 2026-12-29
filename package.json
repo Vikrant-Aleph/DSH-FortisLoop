@@ -1,7 +1,7 @@
 {
   "name": "dsh-fortisloop",
-  "version": "0.1.2",
-  "description": "DSH-FortisLoop：为 DeepSeek Harness 提供独立验收、缺口反馈与复验的更强健 Agent Loop。 | Independent completion checks for DeepSeek Harness with gap feedback and rechecks.",
+  "version": "0.1.3",
+  "description": "为 DeepSeek Harness 加入自适应的独立验收环节，打造更强大、更可靠的 Agent Loop。 | FortisLoop adds adaptive, independent verification to DeepSeek Harness for a more powerful, more reliable Agent Loop.",
   "type": "module",
   "license": "MIT",
   "packageManager": "pnpm@11.28.5",

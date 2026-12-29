@@ -397,6 +397,7 @@ async function launchEdge(runDir, tag, lang) {
       '--disable-background-networking',
       '--disable-component-update',
       '--disable-sync',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
       '--disable-features=msEdgeFirstRunExperience',
       '--no-service-autorun',
       '--password-store=basic',
@@ -805,11 +806,37 @@ async function main() {
   })
   const label = parsed.values.label
   const runtime = resolveRuntime()
+  const runDir = createRunDirectory(`settings-${label}`)
+  // Never pass the invoking session's credentials or account/profile paths to
+  // the isolated host, its model subprocesses, or the browser.
+  const safeEnv = {}
+  for (const key of [
+    'SystemRoot',
+    'WINDIR',
+    'COMSPEC',
+    'PATHEXT',
+    'PATH',
+    'TEMP',
+    'TMP',
+    'ProgramFiles',
+    'ProgramFiles(x86)',
+    'ProgramW6432',
+  ]) {
+    if (process.env[key] !== undefined) safeEnv[key] = process.env[key]
+  }
+  safeEnv.DSH_NODE_EXECUTABLE = runtime.executable
+  safeEnv.DSH_INSTALL_DIR = runtime.installDir
+  safeEnv.HOME = path.join(runDir, 'os-home')
+  safeEnv.USERPROFILE = safeEnv.HOME
+  safeEnv.APPDATA = path.join(safeEnv.HOME, 'AppData', 'Roaming')
+  safeEnv.LOCALAPPDATA = path.join(safeEnv.HOME, 'AppData', 'Local')
+  fs.mkdirSync(safeEnv.APPDATA, { recursive: true })
+  fs.mkdirSync(safeEnv.LOCALAPPDATA, { recursive: true })
+  process.env = safeEnv
   const versions = readRuntimeVersion(runtime)
   if (versions.dsh !== '0.4.0-rc.1') {
     throw new Error(`This probe was validated on DSH 0.4.0-rc.1, but found ${versions.dsh}`)
   }
-  const runDir = createRunDirectory(`settings-${label}`)
   const sourceRoot = parsed.values.source === undefined ? REPO_ROOT : path.resolve(parsed.values.source)
   const screenshotsDir =
     parsed.values.screenshots === undefined
@@ -820,6 +847,7 @@ async function main() {
   const clientFile = path.join(plugin.dir, 'client', 'client.js')
   const clientSha256 = fs.existsSync(clientFile) ? hashText(fs.readFileSync(clientFile)) : null
   const model = await createLocalModelStub({ runDir })
+  assert(new URL(model.baseURL).hostname === '127.0.0.1', 'model endpoint must use IPv4 loopback')
   const gates = new Map()
   buildPolicy.counts.clear()
   model.setPolicy({ scenario: WIRE_SCENARIO, respond: buildPolicy(gates) })
@@ -1723,6 +1751,26 @@ async function main() {
             },
           )
 
+          // Establish a real review before changing settings. All subsequent
+          // UI checks use this same session and host, not a replacement session.
+          const uiSession = await createSession('ui-live', { provider: 'bench-primary', model: 'main-model' })
+          const uiHostPid = host.child.pid
+          await runTurn({
+            id: 'T19A_UI_EXISTING_BASELINE',
+            title: 'Existing session completes a review before the UI change',
+            sessionId: uiSession.sessionId,
+            tag: 'PROBE_T19A_UI_EXISTING_BASELINE',
+            settingsBefore: await readNamespace(),
+            expectations: {
+              mainModel: 'main-model',
+              mainEffort: 'medium',
+              verifierModel: 'main-model',
+              verifierEffort: 'medium',
+              verifierMin: 1,
+              statusState: 'passed',
+            },
+          })
+
           const chooseModel = await app.choose(
             '[data-fortisloop-settings-model]',
             'Bench Review Beta|review-beta',
@@ -1760,7 +1808,6 @@ async function main() {
             },
           )
 
-          const uiSession = await createSession('ui1', { provider: 'bench-primary', model: 'main-model' })
           await runTurn({
             id: 'T19_UI_SAVED_OVERRIDE',
             title: 'A review requested after the UI save uses the UI-selected model and effort',
@@ -1770,6 +1817,107 @@ async function main() {
             expectations: {
               mainModel: 'main-model',
               mainEffort: 'medium',
+              verifierModel: 'review-beta',
+              verifierEffort: 'high',
+              verifierMin: 1,
+              statusState: 'passed',
+            },
+          })
+          const disableClick = await app.click('[data-fortisloop-settings-enabled]')
+          const disableSave = await app.click('[data-fortisloop-settings-save]')
+          const disabled = await waitForNamespace((view) => view.value?.enabled === false)
+          check(
+            'ui.enabled-off',
+            'UI saves disabled on the live host',
+            disableClick.ok && disableSave.ok && disabled.ok && host.child.pid === uiHostPid,
+            { disableClick, disableSave, saved: disabled.ok, hostPidUnchanged: host.child.pid === uiHostPid },
+          )
+          await runTurn({
+            id: 'T19B_UI_DISABLED_EXISTING',
+            title: 'Disabled setting suppresses stop review in the same session',
+            sessionId: uiSession.sessionId,
+            tag: 'PROBE_T19B_UI_DISABLED_EXISTING',
+            settingsBefore: disabled.view,
+            expectations: { mainModel: 'main-model', mainEffort: 'medium', verifierExact: 0 },
+          })
+          const enableClick = await app.click('[data-fortisloop-settings-enabled]')
+          const enableSave = await app.click('[data-fortisloop-settings-save]')
+          const enabled = await waitForNamespace((view) => view.value?.enabled === true)
+          check(
+            'ui.enabled-on',
+            'UI re-enables acceptance without replacing the host',
+            enableClick.ok && enableSave.ok && enabled.ok && host.child.pid === uiHostPid,
+            { enableClick, enableSave, saved: enabled.ok, hostPidUnchanged: host.child.pid === uiHostPid },
+          )
+          await runTurn({
+            id: 'T19C_UI_REENABLED_EXISTING',
+            title: 'Re-enabled same session uses the saved verifier model',
+            sessionId: uiSession.sessionId,
+            tag: 'PROBE_T19C_UI_REENABLED_EXISTING',
+            settingsBefore: enabled.view,
+            expectations: {
+              mainModel: 'main-model',
+              mainEffort: 'medium',
+              verifierModel: 'review-beta',
+              verifierEffort: 'high',
+              verifierMin: 1,
+              statusState: 'passed',
+            },
+          })
+          await runTurn({
+            id: 'T19D_ACTIVE_UI_EXISTING',
+            title: 'Isolated active check uses the UI-selected model in the same session',
+            sessionId: uiSession.sessionId,
+            tag: 'PROBE_T19D_ACTIVE_UI_EXISTING',
+            settingsBefore: enabled.view,
+            expectations: {
+              mainModel: 'main-model',
+              mainEffort: 'medium',
+              mainCountExact: 2,
+              verifierModel: 'review-beta',
+              verifierEffort: 'high',
+              verifierMin: 1,
+              statusState: 'passed',
+            },
+          })
+          await app.click('[data-fortisloop-settings-enabled]')
+          await app.click('[data-fortisloop-settings-save]')
+          const beforeDisabledRestart = await waitForNamespace((view) => view.value?.enabled === false)
+          assert(beforeDisabledRestart.ok, 'UI failed to save disabled before restart')
+          await closeApp()
+          await startNewHost()
+          const initiallyDisabled = await readNamespace()
+          check(
+            'ui.disabled-restart',
+            'A disabled setting survives a host restart',
+            initiallyDisabled?.value?.enabled === false,
+            { value: initiallyDisabled?.value ?? null },
+          )
+          app = await openUiForHost('disabled-restart')
+          await app.openSettings()
+          const disabledSection = await app.openSection('^FortisLoop$')
+          assert(disabledSection.found, 'Settings page unavailable after starting disabled')
+          await app.waitForPageReady()
+          const restartEnableClick = await app.click('[data-fortisloop-settings-enabled]')
+          const restartEnableSave = await app.click('[data-fortisloop-settings-save]')
+          const restartEnabled = await waitForNamespace((view) => view.value?.enabled === true)
+          check(
+            'ui.restart-enable',
+            'The UI can re-enable a host started disabled',
+            restartEnableClick.ok && restartEnableSave.ok && restartEnabled.ok,
+            { restartEnableClick, restartEnableSave, saved: restartEnabled.ok },
+          )
+          const afterDisabledSession = await createSession('after-disabled-restart')
+          await runTurn({
+            id: 'T19E_ACTIVE_AFTER_DISABLED_RESTART',
+            title: 'Isolated active check works after starting disabled and enabling through the UI',
+            sessionId: afterDisabledSession.sessionId,
+            tag: 'PROBE_T19E_ACTIVE_AFTER_DISABLED_RESTART',
+            settingsBefore: restartEnabled.view,
+            expectations: {
+              mainModel: 'main-model',
+              mainEffort: 'medium',
+              mainCountExact: 2,
               verifierModel: 'review-beta',
               verifierEffort: 'high',
               verifierMin: 1,

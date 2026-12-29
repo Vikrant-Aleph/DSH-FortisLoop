@@ -278,12 +278,11 @@ export const EN_INTRO =
   'Before the main Agent finishes a turn, FortisLoop independently checks your request against the available evidence. If you asked for regression tests and the Agent changed code after running them, the earlier results no longer count.'
 export const ZH_INTRO =
   '主 Agent 准备结束一轮任务时，FortisLoop 会独立核对你的要求和执行记录。比如，你要求运行回归测试，Agent 跑完测试后又改了代码。此时，之前的通过记录不能证明最后一次修改也通过了测试。'
-export const EN_TAGLINE = 'An independent completion check for DeepSeek Harness.'
-export const ZH_TAGLINE = '在 DeepSeek Harness 结束任务前，独立检查交付结果。'
-export const EN_DESCRIPTION =
-  'Independent, evidence-based completion checks for DeepSeek Harness, with five business verdicts, gap feedback, clarification, and bounded rechecks.'
-export const ZH_DESCRIPTION =
-  '在 DeepSeek Harness 结束一轮任务前独立核对完成证据，给出五种证据驱动的业务结论，并在有限预算内反馈缺口、请求澄清与复验。'
+export const EN_TAGLINE =
+  'FortisLoop adds adaptive, independent verification to DeepSeek Harness for a more powerful, more reliable Agent Loop.'
+export const ZH_TAGLINE = '为 DeepSeek Harness 加入自适应的独立验收环节，打造更强大、更可靠的 Agent Loop。'
+export const EN_DESCRIPTION = EN_TAGLINE
+export const ZH_DESCRIPTION = ZH_TAGLINE
 
 export const OFFICIAL_REPOSITORY_URL = 'https://github.com/Vikrant-Aleph/DSH-FortisLoop'
 export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-fortisloop'
@@ -291,8 +290,8 @@ export const README_BLOB_BASE_URL = `${OFFICIAL_REPOSITORY_URL}/blob/main/`
 export const README_RAW_BASE_URL = 'https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/'
 export const README_LOGO_URL = `${README_RAW_BASE_URL}icon.webp`
 // Installation docs describe the last published release, not the local candidate.
-const CANDIDATE_VERSION = '0.1.2'
-const CURRENT_VERSION = '0.1.1'
+const CANDIDATE_VERSION = '0.1.3'
+const CURRENT_VERSION = '0.1.2'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
@@ -2243,6 +2242,8 @@ export function validateMetadataAndAssets(root) {
   for (const detail of ['docs/DETAIL.en.md', 'docs/DETAIL.md']) {
     if (!exists(root, detail)) continue
     const text = readText(root, detail)
+    const tagline = detail === 'docs/DETAIL.en.md' ? EN_TAGLINE : ZH_TAGLINE
+    if (!text.includes(tagline)) issue(issues, `${detail} must contain its localized tagline`)
     if (text.length < 200 || text.length > 10_000)
       issue(issues, `${detail} must stay a concise plugin detail page`)
     if (/!\[|<img\b/.test(text)) issue(issues, `${detail} must be text-only (no feature image is packaged)`)
@@ -2253,6 +2254,8 @@ export function validateMetadataAndAssets(root) {
   if (exists(root, 'package.json')) {
     const pkg = JSON.parse(readText(root, 'package.json'))
     if (pkg.name !== 'dsh-fortisloop') issue(issues, 'package.json name must be dsh-fortisloop')
+    if (pkg.description !== `${ZH_TAGLINE} | ${EN_TAGLINE}`)
+      issue(issues, 'package.json description must contain the Chinese and English taglines')
     if (pkg.version !== CANDIDATE_VERSION)
       issue(issues, `package.json version must be the local candidate ${CANDIDATE_VERSION}`)
     if (pkg.engines?.node !== NODE_RANGE) issue(issues, `package.json engines.node must be ${NODE_RANGE}`)

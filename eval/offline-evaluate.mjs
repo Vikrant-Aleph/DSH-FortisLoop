@@ -838,14 +838,18 @@ export function renderMarkdown(result) {
   lines.push('简体中文 | [English](RESULTS.en.md)')
   lines.push('')
   lines.push(
-    `本次用 ${result.corpusSize} 个合成任务比较旧策略模拟与当前核心实现。两组都用脚本代替模型，每次请求模拟等待 ${result.fixtureLatencyMsPerVerifierRequest} ms。结果只反映这些用例，不能用于估算线上准确率或账单。`,
+    `本次用 ${result.corpusSize} 个合成任务比较旧策略模拟与运行时构建的核心。两组均使用脚本化判断，每次请求模拟等待 ${result.fixtureLatencyMsPerVerifierRequest} ms。结果适用于采样时的构建和用例，不能估算真实模型准确率或线上账单。`,
   )
   lines.push('')
   lines.push(`[方法与指标定义](README.md) · [原始数据](results.json) · 采样时间：${result.generatedAt}`)
   lines.push('')
   lines.push('## 汇总')
   lines.push('')
-  lines.push('| 指标 | 旧策略模拟 | 当前实现 |')
+  lines.push(
+    '四类错误计数以全部任务为分母，类别可能重叠。请求和反馈为总数；字符与耗时的口径见[指标定义](README.md#如何读结果)。',
+  )
+  lines.push('')
+  lines.push('| 指标 | 旧策略模拟 | 快照中的核心 |')
   lines.push('| --- | ---: | ---: |')
   for (const key of [
     'falsePass',
@@ -866,7 +870,14 @@ export function renderMarkdown(result) {
         `| fixedPromptCharsPerRequest | ${result.fixedPromptCharsPerRequest.before} | ${result.fixedPromptCharsPerRequest.after} |`,
       )
     } else {
-      lines.push(`| ${key} | ${fmt(result.before[key])} | ${fmt(result.after[key])} |`)
+      const denominator = ['falsePass', 'falseReject', 'extraClarification', 'missingClarification'].includes(
+        key,
+      )
+        ? `/${result.corpusSize}`
+        : ''
+      lines.push(
+        `| ${key} | ${fmt(result.before[key])}${denominator} | ${fmt(result.after[key])}${denominator} |`,
+      )
     }
   }
   lines.push('')
@@ -915,7 +926,7 @@ export function renderMarkdownEn(result) {
   lines.push('English | [Chinese](RESULTS.md)')
   lines.push('')
   lines.push(
-    `This run compares a simulation of the old policy with the current core on ${result.corpusSize} synthetic tasks. Both use scripted decisions and a simulated delay of ${result.fixtureLatencyMsPerVerifierRequest} ms per request. The counts do not estimate production accuracy or cost.`,
+    `This run compares a simulation of the old policy with the core build used at runtime on ${result.corpusSize} synthetic tasks. Both use scripted decisions and a simulated delay of ${result.fixtureLatencyMsPerVerifierRequest} ms per request. The results apply to the build and cases sampled; they do not estimate real-model accuracy or production cost.`,
   )
   lines.push('')
   lines.push(
@@ -924,7 +935,11 @@ export function renderMarkdownEn(result) {
   lines.push('')
   lines.push('## Summary')
   lines.push('')
-  lines.push('| Metric | Legacy simulation | Current core |')
+  lines.push(
+    'The four error counts use all tasks as the denominator; categories can overlap. Requests and feedback are totals. See the [metric definitions](README.en.md#read-the-results) for characters and elapsed time.',
+  )
+  lines.push('')
+  lines.push('| Metric | Legacy simulation | Core in snapshot |')
   lines.push('| --- | ---: | ---: |')
   for (const key of [
     'falsePass',
@@ -945,7 +960,14 @@ export function renderMarkdownEn(result) {
         `| fixedPromptCharsPerRequest | ${result.fixedPromptCharsPerRequest.before} | ${result.fixedPromptCharsPerRequest.after} |`,
       )
     } else {
-      lines.push(`| ${key} | ${fmt(result.before[key])} | ${fmt(result.after[key])} |`)
+      const denominator = ['falsePass', 'falseReject', 'extraClarification', 'missingClarification'].includes(
+        key,
+      )
+        ? `/${result.corpusSize}`
+        : ''
+      lines.push(
+        `| ${key} | ${fmt(result.before[key])}${denominator} | ${fmt(result.after[key])}${denominator} |`,
+      )
     }
   }
   lines.push('')

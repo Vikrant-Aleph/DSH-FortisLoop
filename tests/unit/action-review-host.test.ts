@@ -453,7 +453,7 @@ function toolEvents(
 }
 
 describe('verify_task registration, static schema and prompt', () => {
-  it('declares verify_task with the static empty schema, keeps inject empty, and registers nothing when disabled', async () => {
+  it('keeps verify_task registered but disabled and hides its prompt when configured off', async () => {
     expect(inject).toEqual([])
     const disabledHost = new FakeHost()
     const disabledTools = makeTools()
@@ -463,12 +463,13 @@ describe('verify_task registration, static schema and prompt', () => {
     disabledHost.services.set('systemPrompt', disabledPrompt.service)
     disabledHost.services.set('connection', disabledConnection.service)
     apply(disabledHost.ctx as never, { enabled: false })
-    expect(disabledTools.registered).toEqual([])
-    expect(disabledTools.guards).toEqual([])
-    expect(disabledPrompt.sections).toEqual([])
-    expect(
-      disabledHost.injectCalls.some((deps) => deps.includes('tools') || deps.includes('systemPrompt')),
-    ).toBe(false)
+    expect(disabledTools.registered).toHaveLength(1)
+    expect(disabledTools.guards).toHaveLength(1)
+    expect(disabledPrompt.sections).toHaveLength(1)
+    expect(disabledPrompt.sections[0]?.name).toContain('verify')
+    expect(disabledPrompt.sections[0]?.text({ session: { header: {} } })).toBe('')
+    expect(disabledHost.injectCalls.some((deps) => deps.includes('tools'))).toBe(true)
+    expect(disabledHost.injectCalls.some((deps) => deps.includes('systemPrompt'))).toBe(true)
     expect(disabledHost.logs).toEqual([])
     await disabledHost.unload()
 
@@ -1340,12 +1341,14 @@ describe('acceptance verifier settings', () => {
   const rootSelection = { provider: 'parent-provider', model: 'parent-model', reasoningEffort: 'high' }
 
   function liveConfig(initialModel?: { provider: string; model: string }) {
-    const state: { model?: { provider: string; model: string }; effort?: string } = {
+    const state: { model?: { provider: string; model: string }; effort?: string; enabled: boolean } = {
+      enabled: true,
       ...(initialModel === undefined ? {} : { model: initialModel }),
     }
     return {
       state,
       config: {
+        enabled: { get: () => state.enabled },
         acceptanceModel: { get: () => state.model },
         acceptanceReasoningEffort: { get: () => state.effort },
       },
@@ -1450,6 +1453,70 @@ describe('acceptance verifier settings', () => {
     await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
     const spec = enabled.subagents.state.activations[0] ?? {}
     expect(spec).not.toHaveProperty('agentOptions')
+    await enabled.host.unload()
+  })
+
+  it('stops starting reviews while disabled and resumes the same session with its selection intact', async () => {
+    const live = liveConfig({ provider: 'target-provider', model: 'target-model' })
+    live.state.effort = 'off'
+    const enabled = setupEnabled(undefined, undefined, { config: live.config })
+    enabled.main.agent['model'] = { current: () => rootSelection }
+    live.state.enabled = false
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).rejects.toThrow(
+      /disabled/,
+    )
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(enabled.subagents.state.activations).toHaveLength(0)
+    expect(enabled.main.state.steers).toEqual([])
+    live.state.enabled = true
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    expect(enabled.subagents.state.activations[0]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'off',
+    })
+    await enabled.host.unload()
+  })
+
+  it('can enable a session whose volatile setting was disabled at registration', async () => {
+    const live = liveConfig()
+    live.state.enabled = false
+    const enabled = setupEnabled(undefined, undefined, { config: live.config })
+    expect(enabled.tools.registered).toHaveLength(1)
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).rejects.toThrow(
+      /disabled/,
+    )
+    const section = enabled.systemPrompt.sections.find((item) => item.name.includes('verify'))
+    expect(section).toBeDefined()
+    expect(section?.text({ session: { header: {} } })).toBe('')
+    live.state.enabled = true
+    expect(section?.text({ session: { header: {} } })).toContain('verify_task')
+    await expect(enabled.tool.execute({}, runContext(enabled.main.agent, 'review-1'))).resolves.toEqual(PASS)
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    await enabled.host.unload()
+  })
+
+  it('does not deliver automatic feedback from a review that finishes while disabled', async () => {
+    const live = liveConfig()
+    const enabled = setupEnabled(undefined, undefined, { config: live.config })
+    enabled.subagents.state.queue.push({ manual: true })
+    const stopping = enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    await waitUntil(() => enabled.subagents.state.release !== undefined)
+    live.state.enabled = false
+    expect(enabled.subagents.state.disposed).toBe(0)
+    enabled.subagents.state.release?.(INCOMPLETE)
+    await stopping
+    expect(enabled.subagents.state.activations).toHaveLength(1)
+    expect(enabled.main.state.steers).toEqual([])
     await enabled.host.unload()
   })
 
@@ -1559,6 +1626,31 @@ describe('acceptance verifier settings', () => {
     const statusLines = enabled.host.infoLines().filter((line) => line.startsWith('FortisLoop turn='))
     expect(statusLines).toHaveLength(4)
     expect(statusLines.filter((line) => line.includes('state=passed'))).toHaveLength(2)
+
+    live.state.effort = 'off'
+    appendVerificationResult('review-3')
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(enabled.subagents.state.activations).toHaveLength(3)
+    expect(enabled.subagents.state.activations[2]?.['agentOptions']).toEqual({
+      provider: 'target-provider',
+      model: 'target-model',
+      reasoningEffort: 'off',
+    })
+
+    delete live.state.model
+    delete live.state.effort
+    appendVerificationResult('review-4')
+    await enabled.host.emit('agent/turn-stopping', {
+      agent: enabled.main.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+    expect(enabled.subagents.state.activations).toHaveLength(4)
+    expect(enabled.subagents.state.activations[3]).not.toHaveProperty('agentOptions')
     await enabled.host.unload()
   })
 })

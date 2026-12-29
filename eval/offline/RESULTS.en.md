@@ -2,18 +2,20 @@
 
 English | [Chinese](RESULTS.md)
 
-This run compares a simulation of the old policy with the current core on 11 synthetic tasks. Both use scripted decisions and a simulated delay of 5 ms per request. The counts do not estimate production accuracy or cost.
+This run compares a simulation of the old policy with the core build used at runtime on 11 synthetic tasks. Both use scripted decisions and a simulated delay of 5 ms per request. The results apply to the build and cases sampled; they do not estimate real-model accuracy or production cost.
 
 [Method and metrics](README.en.md) · [Raw data](results.json) · Sample time: 2026-12-27T20:07:18.824Z
 
 ## Summary
 
-| Metric | Legacy simulation | Current core |
+The four error counts use all tasks as the denominator; categories can overlap. Requests and feedback are totals. See the [metric definitions](README.en.md#read-the-results) for characters and elapsed time.
+
+| Metric | Legacy simulation | Core in snapshot |
 | --- | ---: | ---: |
-| falsePass | 2 | 0 |
-| falseReject | 3 | 0 |
-| extraClarification | 2 | 0 |
-| missingClarification | 1 | 0 |
+| falsePass | 2/11 | 0/11 |
+| falseReject | 3/11 | 0/11 |
+| extraClarification | 2/11 | 0/11 |
+| missingClarification | 1/11 | 0/11 |
 | requests | 26 | 33 |
 | steers | 15 | 23 |
 | fixedPromptCharsPerRequest | 3851 | 5332 |

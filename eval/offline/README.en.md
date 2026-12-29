@@ -4,9 +4,11 @@ English | [Chinese](README.md)
 
 [Per-task results](RESULTS.en.md) · [Raw data](results.json) · [Review protocol](../../docs/architecture.en.md#protocol) · [Project home](../../README.en.md)
 
-Given the same conversation and tool records, would the old policy simulation and the current core accept the work, request evidence, or ask the user for a decision? All 11 tasks are synthetic. The evaluation needs no model provider or API key.
+Given the same conversation and tool records, would the old policy simulation and the core at evaluation time accept the work, request evidence, or ask the user for a decision? All 11 tasks and their judgments are scripted. The evaluation needs no model provider or API key.
 
-In `missing-test-then-fixed`, both sides pass after two requests and one feedback message. In `persistent-test-failure`, the legacy policy uses all 8 requests and 7 feedback messages and ends `not-passed`; the current core also exhausts 8 reviews and 7 feedback messages and retains the more specific `incomplete` verdict. The runner drives the current core to its real terminal state; compare **the final decision**, **the evidence quality behind it**, and **the requests spent**. In this snapshot the current core totals 33 requests/23 feedback messages versus the legacy 26/15; it keeps gathering evidence and reduces false passes and rejects. This is not a live cost comparison.
+### Reading the results
+
+The [saved results](RESULTS.en.md) show the sample time, error counts, total requests and feedback, and per-task decisions. Error counts use all tasks as the denominator and categories can overlap; read them alongside the [metric definitions](#read-the-results) and individual cases. Results depend on the sampled build and cases; they do not establish real-model accuracy, production cost, or latency.
 
 ## <a id="reproduce"></a>Run the evaluation or refresh the snapshot
 
@@ -57,4 +59,4 @@ Cases cover unsupported claims of success, failing tests, a passing rerun, trans
 
 `prefixOnly` measures how much of each recheck string matches the beginning of the preceding request. The real cache hit rate is `unknown` offline. At runtime, `FortisLoop review cache summary` divides cache reads by the sum of cache reads, writes, and uncached input. A zero denominator or missing input bucket gives `unknown`. See [logs and diagnostics](../../docs/usage.en.md#logs-and-diagnostics).
 
-The assertions check the four error counts, relative request and feedback totals, shared prefixes, and markers for unmeasured results. They do not check every non-pass state against its exact expected label. Inspect `groundTruth`, `state`, and `outcome` by case ID in `rows`. Zero counted errors do not establish live model accuracy.
+The assertions check the four error counts, positive request and feedback totals for the current side, shared prefixes, and some markers for unmeasured results. They do not check every non-pass state against its exact expected label. Inspect `groundTruth`, `state`, and `outcome` by case ID in `rows`. Zero counted errors do not establish live model accuracy.

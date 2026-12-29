@@ -589,6 +589,7 @@ export class FortisLoopController {
 
       // Start one real attempt. Budget is charged only here: after gates,
       // cache and coalescing checks, immediately before the verifier is started.
+      if (this.disposed || !this.deps.config.enabled) return this.skipped('disabled')
       let sessionTasks = this.tasks.get(input.sessionId)
       if (sessionTasks === undefined) {
         sessionTasks = new Map()
@@ -714,9 +715,7 @@ export class FortisLoopController {
       const executionSignal = AbortSignal.any([input.signal, flight.abort.signal])
       let result: VerifyResult
       try {
-        const verifyTask = Promise.resolve().then(() =>
-          input.verify(verifierSnapshot, executionSignal, report),
-        )
+        const verifyTask = Promise.resolve(input.verify(verifierSnapshot, executionSignal, report))
         const raced = await raceWithSignal(verifyTask, executionSignal)
         result = raced === ABORTED ? { kind: 'cancelled' } : raced
       } catch {
@@ -891,6 +890,7 @@ export class FortisLoopController {
           delivery !== 'received' &&
           delivery !== 'aborted' &&
           !this.disposed &&
+          this.deps.config.enabled &&
           !input.signal.aborted &&
           this.tasks.get(sessionId)?.get(flight.turn) === state &&
           !flight.invalidated
@@ -934,7 +934,7 @@ export class FortisLoopController {
       state.steerCount < MAX_STEERS_PER_TASK
     if (canFeedback) {
       const delivery = await this.activeDeliveryOutcome(waiters, input)
-      if (delivery === 'none' && !this.disposed && !input.signal.aborted) {
+      if (delivery === 'none' && !this.disposed && this.deps.config.enabled && !input.signal.aborted) {
         // The initiator may have been invalidated/turned over while it waited
         // for attached active callers to confirm; never steer a stale task.
         if (this.tasks.get(sessionId)?.get(flight.turn) === state && !flight.invalidated) {
