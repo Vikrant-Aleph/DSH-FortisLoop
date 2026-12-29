@@ -25,7 +25,7 @@ Tests pass → code changes afterward → review may find the last change was no
 - **Visible results:** a status row shows the verdict and expandable review activity. For multi-Agent work, the overall review waits for the root Agent to handle results.
 - **Verifier selection:** choose an acceptance model and reasoning effort in settings, or follow the current session.
 
-This README describes the 0.1.3 release candidate in this repository; the published GitHub version is 0.1.2. Installation instructions follow below.
+The current stable GitHub release is `0.1.3`. The npm channel is updated separately; check the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) and your installation result for the available version.
 
 Reviews make additional model calls and may send tool output and file contents to the provider. They are not a security sandbox or a replacement for CI. Read [Cost and privacy](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.en.md#cost-and-privacy) before working with sensitive projects.
 
@@ -68,7 +68,7 @@ For a UI install, follow the prompts; after installing from the command line, st
 <details>
 <summary>Compatibility, required services, and release history</summary>
 
-Version 0.1.2 is available from the [GitHub v0.1.2 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2); 0.1.3 is in preparation. The candidate declares DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility and activation records.
+Version 0.1.3 is available from the [GitHub v0.1.3 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3). It declares DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` and Node.js `^24.22.3 || >=26.13.1`; DSH `0.2.x` is not supported. Reviews start an independent subagent through DSH's `subagents` service and the `spawn` provider; `verify_task` is registered through the optional `tools` service; a Web status row also needs the Web connection service. The host suite is verified on DSH `0.3.0-rc.5`; see [Compatibility and verification scope](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for the `0.4.0-rc.1` compatibility and activation records.
 
 The historical stable [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28) provides independent verification, `verify_task`, and the shared verification service, without the settings page or transparent WebP icon introduced in 0.1.1. The earlier [v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) and `v0.1.0-beta.1` through `v0.1.0-beta.5` are GitHub prereleases. Their version ranges, review machinery, or docs differ from stable releases, and they are only for reproducing old behavior; see [prerelease comparison](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md#compatibility) for a version-by-version account.
 
@@ -77,22 +77,18 @@ The historical stable [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/r
 <details>
 <summary>Alternative installation methods: GitHub release package, command line, and source</summary>
 
-After 0.1.3 is published, if the [v0.1.3 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) provides `dsh-fortisloop-0.1.3.tgz` and `dsh-fortisloop-0.1.3.tgz.sha256`, verify and install them using the same procedure below. Do not assume those assets exist before publication.
+### Alternative: install the 0.1.3 GitHub release package
 
-### Alternative: install the 0.1.2 GitHub release package
+Download both files from the [v0.1.3 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) into the same directory:
 
-For 0.1.2, open the README at the corresponding tag from the [v0.1.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2).
-
-Download both files from the [v0.1.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) into the same directory:
-
-- `dsh-fortisloop-0.1.2.tgz`
-- `dsh-fortisloop-0.1.2.tgz.sha256`
+- `dsh-fortisloop-0.1.3.tgz`
+- `dsh-fortisloop-0.1.3.tgz.sha256`
 
 In PowerShell, compute the downloaded package's SHA-256 and read the published checksum:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.3.tgz.sha256
 ```
 
 Compare `Hash` with the 64-character value before the file name in the checksum file, character by character and ignoring case. Do not install if they differ. Release-page checksums apply only to assets downloaded from that page, not to packages built locally.
@@ -100,15 +96,15 @@ Compare `Hash` with the 64-character value before the file name in the checksum 
 - **Desktop or Web UI**: open **Plugins → Add plugin** and enter the absolute path of the downloaded `.tgz` on the host machine. After installing, choose **Enable now**; do not close the dialog immediately. Restart if the UI asks you to.
 - **Command line**: see "Alternative installation methods" below.
 
-### Alternative: install the 0.1.2 tarball from the command line
+### Alternative: install the 0.1.3 tarball from the command line
 
 From the directory containing the package, run the following. Replace `web` with the non-desktop profile you actually use:
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz
 ```
 
-If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
+If `dsh` is not available, you can use `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz` after confirming that the CLI version is compatible. Use the Desktop app's Plugins page for the `desktop` profile.
 
 ### Alternative: use the npm channel from the command line
 
@@ -132,7 +128,7 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: install the 0.1.2 tarball from the command line" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
+`pnpm pack` produces a package with the same file name as the release asset, but a local rebuild is not guaranteed to have the same hash. In the UI you can instead enter the absolute path of the built repository root, not the `dist` directory; on the command line, use the command in "Alternative: install the 0.1.3 tarball from the command line" from the directory containing the package, replacing the file name with the generated package. Keep this directory and its build output, and rebuild after changing the source.
 
 </details>
 

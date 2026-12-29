@@ -64,7 +64,7 @@ const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const PUBLISHED_DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
 const CANDIDATE_VERSION = '0.1.3'
-const CURRENT_VERSION = '0.1.2'
+const CURRENT_VERSION = '0.1.3'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const PREVIOUS_VERSION = '0.1.0'

@@ -16,13 +16,14 @@ FortisLoop 在主 Agent 准备结束普通对话时，启动独立子 Agent 核�
 
 ## <a id="compatibility"></a>选择安装包与版本兼容性
 
-本工作区为 `0.1.3` 发布候选；下面的下载命令使用已发布的 [v0.1.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)。候选的设置行为不应视为 0.1.2 的保证，版本变化见[更新日志](../CHANGELOG.md)。
+当前 GitHub 正式版为 [v0.1.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3)，下面的 GitHub 下载命令使用此版本。npm 渠道单独更新，实际版本以 npm 包页或安装结果为准。版本变化见[更新日志](../CHANGELOG.md)。
 
 [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) 可从 npm 获取；npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop) 为准。GitHub 压缩包可作为备选，下载后请核对校验值。历史正式版包括 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）。`v0.1.0-beta.1` 至 `v0.1.0-beta.6` 是更早的 GitHub 预发布版，机制或兼容范围与正式版不同，只在复现旧行为时使用。
 
 | 来源 | DSH 要求 | 验收机制与适用场景 |
 | --- | --- | --- |
-| [v0.1.2 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 已发布版本，保留回答与修订并改进关键外部操作证据处理。 |
+| [v0.1.3 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3)（2026-12-29） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 当前正式版。设置页新增默认开启的“独立验收”开关；已开启会话在后续验收时读取保存的模型与推理强度。 |
+| [v0.1.2 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 历史正式版，保留回答与修订并改进关键外部操作证据处理。 |
 | [v0.1.1 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 历史正式版。在 v0.1.0 的独立验收、`verify_task`、共享验收服务与多 Agent 门控基础上，新增验收模型与推理强度设置（未设字段跟随当前会话、支持显式 `off`、热生效及旧 `PASS` 失效）和透明 WebP 插件图标。 |
 | [v0.1.0 正式版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28） | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | 历史正式版。独立 `spawn` 子 Agent 验收，主动与被动共用验收服务与 `FortisLoop` 状态行；含无参数 `verify_task`、同范围合流、可靠 `PASS` 复用、阶段与入口无关的前置/操作后复验，以及多 Agent 协作下的门控。 |
 | [v0.1.0-beta.6 GitHub 预发布版](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27） | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | `v0.1.0` 的最后一个预发布版。独立子 Agent 被动验收、多 Agent 门控，以及只提示主 Agent 自行调用普通独立子 Agent 的操作送审；**不含** `verify_task` 和共享验收服务的主动验收。 |
@@ -71,13 +72,13 @@ FortisLoop 在主 Agent 准备结束普通对话时，启动独立子 Agent 核�
 
 插件没有必选服务依赖（`inject = []`）。verifier 继承主 Agent 的工具和运行权限；隔离只隐藏控制工具及已知写入、管理、委派和媒体生成工具，保留 read/search/shell、按需 skill、未知第三方工具、PTC `run_code`，以及 goal、schedule、timeline 等只读查询入口。权限边界见[费用与隐私](#cost-and-privacy)。
 
-### 从 GitHub 安装 v0.1.2 压缩包（备选）
+### 从 GitHub 安装 v0.1.3 压缩包（备选）
 
-从 [v0.1.2 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) 下载 `dsh-fortisloop-0.1.2.tgz` 和 `dsh-fortisloop-0.1.2.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
+从 [v0.1.3 发布页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) 下载 `dsh-fortisloop-0.1.3.tgz` 和 `dsh-fortisloop-0.1.3.tgz.sha256`，放在同一目录。在下载目录用 PowerShell 核对：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.3.tgz.sha256
 ```
 
 将 `Hash` 与校验文件开头的 SHA-256 逐位比较（忽略大小写）。不一致就不要安装。匹配后，**桌面或网页界面**可打开 **插件 → 添加插件**，填入下载的 `.tgz` 的绝对路径，安装后点 **立即启用**；直接关闭对话框会让插件保持关闭。**命令行**按[安装压缩包](#cli-install)操作。按界面提示决定是否重启。
@@ -109,11 +110,11 @@ pnpm build
 在所选压缩包的目录中运行。下文用 `web` 举例，其他普通配置档案请把所有命令中的 `web` 换成同一个档案名。
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz
 dsh --profile web --dump-config
 ```
 
-POSIX shell 用 `./dsh-fortisloop-0.1.2.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
+POSIX shell 用 `./dsh-fortisloop-0.1.3.tgz`；从其他目录安装时用绝对路径。安装本地构建或旧包时，将文件名换成对应文件即可。第一条命令让 DSH 在该档案中通过 pnpm 安装并选中新插件包。第二条只预览合成配置，查找同一条目下的 `id: fortisloop` 和 `name: dsh-fortisloop`。不要公开完整配置输出。`--dump-config` 不适用于 `desktop`。
 
 安装成功后，启动或重启相应的 DSH 进程（例如 `dsh web`）。
 

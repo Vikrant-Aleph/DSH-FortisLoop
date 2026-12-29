@@ -22,3 +22,4 @@
 | T-0018 | [双语 README 在线安装入口](T-0018-readme-npm-install/TASK.md) |
 | T-0019 | [双语产品简介统一](T-0019-product-description/TASK.md) |
 | T-0020 | [存量会话验收设置与 0.1.3 候选](T-0020-live-settings-release/TASK.md) |
+| T-0021 | [修正 0.1.3 主分支文档版本引用](T-0021-docs-published-version/TASK.md) |

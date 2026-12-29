@@ -16,13 +16,14 @@ When the main Agent is ready to finish an ordinary turn, FortisLoop starts an in
 
 ## <a id="compatibility"></a>Choose a build and check version compatibility
 
-This workspace contains the `0.1.3` release candidate; the download commands below use the published [v0.1.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2). Do not assume the candidate's settings behavior applies to 0.1.2; see the [changelog](../CHANGELOG.en.md) for version changes.
+The current stable GitHub release is [v0.1.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3), and the GitHub download commands below use that release. npm is updated separately; check the npm package page or your installation result for the actual version. See the [changelog](../CHANGELOG.en.md) for version changes.
 
 [dsh-fortisloop](https://www.npmjs.com/package/dsh-fortisloop) is available through npm, which is updated separately; see the [npm package page](https://www.npmjs.com/package/dsh-fortisloop) for available versions. A verified GitHub tarball is an alternative. Historical stable releases include [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28). `v0.1.0-beta.1` through `v0.1.0-beta.6` are earlier GitHub prereleases with different machinery or compatibility ranges; use them only to reproduce old behavior.
 
 | Source | DSH requirement | Review machinery and intended use |
 | --- | --- | --- |
-| [v0.1.2 release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) (2026-12-28) | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | Published release; retains responses and revisions and improves handling of key external-action evidence. |
+| [v0.1.3 release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) (2026-12-29) | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | Current stable release. Adds the default-on **Acceptance checks** switch to settings; already-open sessions read the saved model and reasoning effort for subsequent reviews. |
+| [v0.1.2 release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) (2026-12-28) | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | Historical release; retains responses and revisions and improves handling of key external-action evidence. |
 | [v0.1.1 release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1) (2026-12-28) | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | Historical release. Builds on v0.1.0's independent verification, `verify_task`, shared verification service, and multi-Agent gate with acceptance model and reasoning-effort settings (unset fields follow the current session, explicit `off` is supported, changes apply live, and an old `PASS` is invalidated) and a transparent WebP plugin icon. |
 | [v0.1.0 release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0) (2026-12-28) | `^0.3.0-alpha.1 \|\| >=0.4.0-alpha.1` | Historical stable release. Independent `spawn` subagent verification; the proactive and passive entries share the verification service and the `FortisLoop` status row; includes the no-argument `verify_task`, same-scope coalescing, reliable `PASS` reuse, stage- and entry-independent pre-action/post-action checks, and the multi-Agent gate. |
 | [v0.1.0-beta.6 GitHub prerelease](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6) (2026-12-27) | `^0.3.0-alpha.1 \|\| 0.4.0-alpha.1` | The last prerelease for `v0.1.0`. Independent subagent passive review, the multi-Agent gate, and an action-review prompt that only asks the main Agent to call an ordinary independent subagent itself; **no** `verify_task` or proactive review over the shared verification service. |
@@ -71,13 +72,13 @@ Verification needs a working model route. It follows the current session by defa
 
 The plugin has no required service dependencies (`inject = []`). The verifier inherits the main Agent's tools and run permissions. Isolation hides the control tool and known write, management, delegation, and media-generation workflow tools, but retains read/search/shell, on-demand skills, unknown third-party tools, PTC `run_code`, and read-only goal, schedule, and timeline query entry points. See [cost and privacy](#cost-and-privacy) for the permission boundary.
 
-### Install the v0.1.2 tarball from GitHub (alternative)
+### Install the v0.1.3 tarball from GitHub (alternative)
 
-From the [v0.1.2 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2), download `dsh-fortisloop-0.1.2.tgz` and `dsh-fortisloop-0.1.2.tgz.sha256` into the same directory. In that download directory, verify them in PowerShell:
+From the [v0.1.3 release page](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3), download `dsh-fortisloop-0.1.3.tgz` and `dsh-fortisloop-0.1.3.tgz.sha256` into the same directory. In that download directory, verify them in PowerShell:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.3.tgz.sha256
 ```
 
 Compare `Hash` with the SHA-256 at the start of the checksum file, character by character and ignoring case. Do not install if they differ. When they match, in the **Desktop or Web UI** open **Plugins → Add plugin**, enter the absolute path of the downloaded `.tgz`, and after installing click **Enable now**. Closing the dialog immediately leaves the plugin disabled. For the **command line**, follow [Install a tarball](#cli-install). Follow the UI prompt about restarting.
@@ -109,11 +110,11 @@ Use these only to reproduce old behavior. `v0.1.0-beta.6` through `v0.1.0-beta.1
 Run this in the directory of the package you selected. The example uses `web`; replace every `web` with the same non-desktop profile name you use.
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz
 dsh --profile web --dump-config
 ```
 
-On POSIX shells use `./dsh-fortisloop-0.1.2.tgz`; from another directory use an absolute path. For a local build or an older package, replace the file name. The first command installs the new plugin package into that profile through pnpm and selects it. The second only previews the composed config; look for `id: fortisloop` and `name: dsh-fortisloop` under the same entry. Do not publish the full config output. `--dump-config` does not apply to `desktop`.
+On POSIX shells use `./dsh-fortisloop-0.1.3.tgz`; from another directory use an absolute path. For a local build or an older package, replace the file name. The first command installs the new plugin package into that profile through pnpm and selects it. The second only previews the composed config; look for `id: fortisloop` and `name: dsh-fortisloop` under the same entry. Do not publish the full config output. `--dump-config` does not apply to `desktop`.
 
 After installation, start or restart the corresponding DSH process (for example `dsh web`).
 

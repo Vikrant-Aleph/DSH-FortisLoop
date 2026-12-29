@@ -14,7 +14,7 @@ Each review may add cost and send task material to the selected model provider. 
 | Toggle checks or change the model or reasoning effort | DSH **Settings → FortisLoop** |
 | Diagnose, pause, or remove | [Troubleshooting](usage.en.md#troubleshooting) · [Configuration](usage.en.md#configuration) · [Uninstall](usage.en.md#uninstall) |
 
-This workspace contains the `0.1.3` release candidate. GitHub has released `0.1.2`; npm is updated separately, so check the installed version. See the [changelog](../CHANGELOG.en.md) for candidate changes.
+The current stable GitHub release is `0.1.3`; npm is updated separately, so check your installed version. See the [changelog](../CHANGELOG.en.md) for version changes.
 
 Relative links may appear as plain text in the detail view. Open the full guide in a browser: https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.en.md. This link points to the latest repository version; consult the documentation for your installed version and its tag for applicable behavior. After installation, send a simple translation request in a new conversation in the same profile and look for the `FortisLoop` row; if it is absent, check the DSH process logs.
 

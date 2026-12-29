@@ -25,7 +25,7 @@
 - **看得见的结果**：状态行显示验收结论，并可展开查看验收活动；多 Agent 任务等根 Agent 处理结果后再整体验收。
 - **可选验收模型**：在设置中选择验收模型和推理强度，未设置时跟随当前会话。
 
-本文描述本仓库的 0.1.3 发布候选；已发布的 GitHub 版本为 0.1.2，安装说明见下方。
+当前 GitHub 正式版为 `0.1.3`。npm 渠道单独更新，实际版本以 [npm 包页](https://www.npmjs.com/package/dsh-fortisloop)和安装结果为准。
 
 验收会额外调用模型，可能将工具输出和文件内容发送给提供方；它不是安全沙箱或 CI 的替代品。处理敏感项目之前，请先了解[费用与隐私](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/README.md#费用与隐私)。
 
@@ -68,7 +68,7 @@ npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/pack
 <details>
 <summary>兼容性、依赖服务与历史版本</summary>
 
-0.1.2 已发布为 [GitHub v0.1.2 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)；0.1.3 尚在准备。候选声明 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与验证记录见[兼容性与验证范围](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
+0.1.3 已发布为 [GitHub v0.1.3 Release](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3)。本版本声明 DSH `^0.3.0-alpha.1 || >=0.4.0-alpha.1` 与 Node.js `^24.22.3 || >=26.13.1`，不支持 DSH `0.2.x`。验收通过 DSH 的 `subagents` 服务与 `spawn` provider 启动独立子 Agent；`verify_task` 通过可选的 `tools` 服务注册；网页状态行还需要网页连接服务。宿主套件在 DSH `0.3.0-rc.5` 上验证；`0.4.0-rc.1` 的兼容、激活与验证记录见[兼容性与验证范围](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
 历史正式版 [v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）提供独立验收、`verify_task` 与共享验收服务，不含 0.1.1 引入的设置页和透明 WebP 图标。[v0.1.0-beta.6](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0-beta.6)（2026-12-27）以及更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.5` 都是 GitHub 预发布版，版本区间、验收机制或文档与正式版不同，只在复现旧行为时使用；逐版说明见[历史版本对照](https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md#compatibility)。
 
@@ -77,22 +77,18 @@ npm 渠道单独更新，可用版本以 [npm 包页](https://www.npmjs.com/pack
 <details>
 <summary>备选安装方式：GitHub 发布包、命令行和源码构建</summary>
 
-0.1.3 发布后，若 [v0.1.3 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3)提供 `dsh-fortisloop-0.1.3.tgz` 和 `dsh-fortisloop-0.1.3.tgz.sha256`，可按下方相同方法校验并安装；发布前不要假定资产已存在。
+### 备选：安装 0.1.3 GitHub 发布包
 
-### 备选：安装 0.1.2 GitHub 发布包
+从 [v0.1.3 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3) 将以下两个文件下载到同一目录：
 
-使用 0.1.2 时，请从 [v0.1.2 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)进入对应标签的 README。
-
-从 [v0.1.2 版本页](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2) 将以下两个文件下载到同一目录：
-
-- `dsh-fortisloop-0.1.2.tgz`
-- `dsh-fortisloop-0.1.2.tgz.sha256`
+- `dsh-fortisloop-0.1.3.tgz`
+- `dsh-fortisloop-0.1.3.tgz.sha256`
 
 在 PowerShell 中计算下载包的 SHA-256 并查看随附校验值：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.2.tgz | Format-List Hash
-Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
+Get-FileHash -Algorithm SHA256 .\dsh-fortisloop-0.1.3.tgz | Format-List Hash
+Get-Content .\dsh-fortisloop-0.1.3.tgz.sha256
 ```
 
 将 `Hash` 与校验文件中文件名之前的 64 位值逐位比较，忽略大小写。不一致就不要安装。版本页的校验值只适用于从该页下载的资产，不适用于在本机重新打包的文件。
@@ -100,15 +96,15 @@ Get-Content .\dsh-fortisloop-0.1.2.tgz.sha256
 - **桌面或网页界面**：打开 **插件 → 添加插件**，填入宿主机器上下载的 `.tgz` 绝对路径。安装后选择 **立即启用**，不要直接关闭对话框。按界面提示重启。
 - **命令行**：见下方“备选安装方式”。
 
-### 备选：通过命令行安装 0.1.2 压缩包
+### 备选：通过命令行安装 0.1.3 压缩包
 
 在压缩包所在目录运行以下命令，把 `web` 换成实际使用的非桌面档案：
 
 ```powershell
-dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz
+dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz
 ```
 
-若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.2.tgz`，先确认所用 CLI 版本兼容。`desktop` 档案请使用桌面应用的插件页。
+若没有 `dsh` 命令，可改用 `npx @deepseek-ai/dsh plugin --profile web add .\dsh-fortisloop-0.1.3.tgz`，先确认所用 CLI 版本兼容。`desktop` 档案请使用桌面应用的插件页。
 
 ### 备选：通过命令行使用 npm 渠道
 
@@ -132,7 +128,7 @@ pnpm build
 pnpm pack
 ```
 
-`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用“备选：通过命令行安装 0.1.2 压缩包”中的命令，把文件名换成生成的压缩包。保留这个目录及构建产物，修改源码后要重新构建。
+`pnpm pack` 生成的压缩包与发布资产同名，但重新打包的哈希不保证相同。界面中可改为填入已构建仓库根目录的绝对路径，不是 `dist` 目录；命令行可在生成压缩包的目录使用“备选：通过命令行安装 0.1.3 压缩包”中的命令，把文件名换成生成的压缩包。保留这个目录及构建产物，修改源码后要重新构建。
 
 </details>
 

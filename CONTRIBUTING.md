@@ -121,14 +121,14 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm build
 
 两个工作流都在 `ubuntu-latest` 上用上述工具链和冻结锁文件安装，依次检查格式、lint、类型、构建、覆盖率、文档、宿主、打包和渲染。它们逐项调用脚本，并未执行本地 `pnpm verify` 最后的 `pnpm eval:offline:check`。
 
-### 发布运行手册（最近已发布参考：v0.1.2）
+### 发布运行手册（最近已发布参考：v0.1.3）
 
-[DSH-FortisLoop v0.1.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)（2026-12-28）是正式 GitHub Release（非 prerelease、非草稿）。它保留了独立验收、`verify_task`、共享验收服务、多 Agent 门控与设置页，并改进回答/修订保留及关键外部操作的证据处理。发布资产名是 `dsh-fortisloop-0.1.2.tgz`，校验文件是 `dsh-fortisloop-0.1.2.tgz.sha256`。上一正式版 [v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28）新增了验收模型/推理强度设置和透明 WebP 插件图标；[v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）提供共享验收与操作前后复验。更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.6`（2026-12-26 至 2026-12-27）是 GitHub 预发布版，机制或文档不同，不含 `verify_task` 或共享验收服务；只在复现旧行为时使用。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
+[DSH-FortisLoop v0.1.3](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.3)（2026-12-29）是正式 GitHub Release（非 prerelease、非草稿）。它新增默认开启的“独立验收”开关，并让已开启会话在后续验收时读取保存的验收模型与推理强度。发布资产名是 `dsh-fortisloop-0.1.3.tgz`，校验文件是 `dsh-fortisloop-0.1.3.tgz.sha256`。上一正式版 [v0.1.2](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.2)（2026-12-28）改进了回答/修订保留及关键外部操作证据处理；[v0.1.1](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.1)（2026-12-28）新增了验收模型/推理强度设置和透明 WebP 插件图标；[v0.1.0](https://github.com/Vikrant-Aleph/DSH-FortisLoop/releases/tag/v0.1.0)（2026-12-28）提供共享验收与操作前后复验。更早的 `v0.1.0-beta.1` 至 `v0.1.0-beta.6`（2026-12-26 至 2026-12-27）是 GitHub 预发布版，机制或文档不同，不含 `verify_task` 或共享验收服务；只在复现旧行为时使用。发布页上的校验值只用于对应原始资产。**不要复用或移动已发布标签。**
 
-1. 为新版本选择完整 SemVer `X.Y.Z`，可带预发布后缀，不带构建元数据。`package.json` 写版本，标签为 `v` 加同一版本。同步更新双语文档、校验器、宿主包名断言和发布夹具中的当前版本引用，保留历史记录。依赖元数据变化时用 `pnpm install --lockfile-only` 更新锁文件。预发布后缀控制 `--prerelease`；正式版 `0.1.2` 不带该标志。
-2. 将实际交付的条目从 `CHANGELOG.md` 与 `CHANGELOG.en.md` 的 `## [Unreleased]` 移至 `## [X.Y.Z] - YYYY-MM-DD`（例如 `## [0.1.2] - 2026-12-28`）。未发布标题不带日期。解析器也接受 `## [X.Y.Z]`，但发布时要人工核对两边的真实日期和内容。两份文件的标签集合必须一致，标签不得重复，所有版本正文都不能为空。
+1. 为新版本选择完整 SemVer `X.Y.Z`，可带预发布后缀，不带构建元数据。`package.json` 写版本，标签为 `v` 加同一版本。同步更新双语文档、校验器、宿主包名断言和发布夹具中的当前版本引用，保留历史记录。依赖元数据变化时用 `pnpm install --lockfile-only` 更新锁文件。预发布后缀控制 `--prerelease`；正式版 `0.1.3` 不带该标志。
+2. 将实际交付的条目从 `CHANGELOG.md` 与 `CHANGELOG.en.md` 的 `## [Unreleased]` 移至 `## [X.Y.Z] - YYYY-MM-DD`（例如 `## [0.1.3] - 2026-12-29`）。未发布标题不带日期。解析器也接受 `## [X.Y.Z]`，但发布时要人工核对两边的真实日期和内容。两份文件的标签集合必须一致，标签不得重复，所有版本正文都不能为空。
 3. 运行快速开始的两条命令，再执行 `pnpm release:preview --out-dir .tmp/release-preview`。核对 `release-plan.json` 和 `release-notes.md`。脚本只取精确匹配版本的正文，至代码围栏外下一个二级标题或文件末尾，去掉首尾空行及末尾引用定义。说明按 `## English`、`## 简体中文` 排列，不带版本标题、日期行或未发布条目。
-4. 以下仅为新版本流程的占位示例，**不要原样执行**。获准发布后，检查 `git status` 和 `git diff`，将 `<new-tag>` 替换为已批准且尚未使用的新版本标签，在已验证提交上创建标签：`git tag <new-tag>`，再运行 `pnpm release:verify <new-tag> --require-tag`。确认标签指向 `HEAD` 且提交已按项目流程进入远端主分支后，才单独执行 `git push origin <new-tag>`。不得使用已发布的 `v0.1.2`。
+4. 以下仅为新版本流程的占位示例，**不要原样执行**。获准发布后，检查 `git status` 和 `git diff`，将 `<new-tag>` 替换为已批准且尚未使用的新版本标签，在已验证提交上创建标签：`git tag <new-tag>`，再运行 `pnpm release:verify <new-tag> --require-tag`。确认标签指向 `HEAD` 且提交已按项目流程进入远端主分支后，才单独执行 `git push origin <new-tag>`。不得使用已发布的 `v0.1.3`。
 5. 跟踪 Release 任务。它在标签提交上检查后，先打包到 `dist/release`，再生成说明、计划和 SHA-256 文件，重新获取标签并校验。只有 `publish` 任务有 `contents: write`，使用 `github.token` 调用 `gh release create`，带 `--verify-tag`；只有带预发布后缀的版本自动带 `--prerelease`，正式版不带。
 6. 用 `gh release view <new-tag>` 核对非草稿状态、与新版本一致的标题、预发布标志、双语正文及两个附件。下载 `.tgz` 和 `.tgz.sha256`，将压缩包的 SHA-256 与校验文件中的值比对。
 

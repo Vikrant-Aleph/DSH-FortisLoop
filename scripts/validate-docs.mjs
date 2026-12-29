@@ -289,9 +289,9 @@ export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-fortisloop'
 export const README_BLOB_BASE_URL = `${OFFICIAL_REPOSITORY_URL}/blob/main/`
 export const README_RAW_BASE_URL = 'https://raw.githubusercontent.com/Vikrant-Aleph/DSH-FortisLoop/main/'
 export const README_LOGO_URL = `${README_RAW_BASE_URL}icon.webp`
-// Installation docs describe the last published release, not the local candidate.
+// Installation docs describe the latest published release, matching the current package version.
 const CANDIDATE_VERSION = '0.1.3'
-const CURRENT_VERSION = '0.1.2'
+const CURRENT_VERSION = '0.1.3'
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
@@ -2257,7 +2257,7 @@ export function validateMetadataAndAssets(root) {
     if (pkg.description !== `${ZH_TAGLINE} | ${EN_TAGLINE}`)
       issue(issues, 'package.json description must contain the Chinese and English taglines')
     if (pkg.version !== CANDIDATE_VERSION)
-      issue(issues, `package.json version must be the local candidate ${CANDIDATE_VERSION}`)
+      issue(issues, `package.json version must be the current release ${CANDIDATE_VERSION}`)
     if (pkg.engines?.node !== NODE_RANGE) issue(issues, `package.json engines.node must be ${NODE_RANGE}`)
     if (pkg.engines?.dsh !== DSH_RANGE) issue(issues, `package.json engines.dsh must be ${DSH_RANGE}`)
     if (pkg.packageManager !== 'pnpm@11.28.5')

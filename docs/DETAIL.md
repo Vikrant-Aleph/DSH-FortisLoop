@@ -14,7 +14,7 @@
 | 开关验收、更改模型和推理强度 | DSH **设置 → FortisLoop** |
 | 排查、暂停或移除 | [排障](usage.md#troubleshooting) · [配置](usage.md#configuration) · [卸载](usage.md#uninstall) |
 
-本工作区为 `0.1.3` 发布候选；GitHub 已发布版本为 `0.1.2`，npm 渠道独立更新，实际版本以安装结果为准。候选变更见[更新日志](../CHANGELOG.md)。
+当前 GitHub 正式版为 `0.1.3`；npm 渠道独立更新，实际版本以安装结果为准。版本变化见[更新日志](../CHANGELOG.md)。
 
 详情页中的相对链接可能显示为纯文本。完整指南可在浏览器打开：https://github.com/Vikrant-Aleph/DSH-FortisLoop/blob/main/docs/usage.md 。该链接指向仓库最新版；具体行为请以所装版本及对应标签的文档为准。安装后，在同一配置档案的新对话中发送简单翻译请求，再查看回复中的 `FortisLoop` 行；没有状态时查 DSH 进程日志。
 
