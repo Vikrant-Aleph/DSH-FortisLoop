@@ -4,11 +4,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { CHANGELOG_EN_FILE, CHANGELOG_ZH_FILE, sha256Hex } from '../../scripts/release-lib.mjs'
+import { PACKAGE_VERSION } from '../../scripts/doc-version.mjs'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const CHANGELOG_EN = path.join(REPO_ROOT, CHANGELOG_EN_FILE)
 export const CHANGELOG_ZH = path.join(REPO_ROOT, CHANGELOG_ZH_FILE)
-export const CURRENT_VERSION = '0.1.3'
+export const CURRENT_VERSION = PACKAGE_VERSION
 export const CURRENT_TAG = `v${CURRENT_VERSION}`
 export const NOTES_SNAPSHOT = path.join(REPO_ROOT, `tests/release/fixtures/${CURRENT_TAG}-release-notes.md`)
 export const PREVIOUS_VERSION = '0.1.0'

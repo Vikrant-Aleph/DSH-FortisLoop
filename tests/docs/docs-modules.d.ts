@@ -52,6 +52,10 @@ declare module '*/validate-docs.mjs' {
   export function validateDocs(root: string): string[]
 }
 
+declare module '*/doc-version.mjs' {
+  export const PACKAGE_VERSION: string
+}
+
 declare module '*/render-diagrams.mjs' {
   export const README_FILES: string[]
   export const DIAGRAMS_PER_README: number

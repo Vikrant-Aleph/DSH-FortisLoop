@@ -53,6 +53,7 @@ import {
 } from '../../scripts/validate-docs.mjs'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
 import { validateWebp } from '../../scripts/verify-pack.mjs'
+import { PACKAGE_VERSION } from '../../scripts/doc-version.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n?/g, '\n')
@@ -63,8 +64,7 @@ const READMES = ['README.en.md', 'README.md']
 const DSH_RANGE = '^0.3.0-alpha.1 || >=0.4.0-alpha.1'
 const PUBLISHED_DSH_RANGE = '^0.3.0-alpha.1 || 0.4.0-alpha.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
-const CANDIDATE_VERSION = '0.1.3'
-const CURRENT_VERSION = '0.1.3'
+const CURRENT_VERSION = PACKAGE_VERSION
 const CURRENT_TAG = `v${CURRENT_VERSION}`
 const CURRENT_TARBALL = `dsh-fortisloop-${CURRENT_VERSION}.tgz`
 const PREVIOUS_VERSION = '0.1.0'
@@ -816,7 +816,7 @@ describe('documentation contract', () => {
     const pkg = readJson('package.json')
     expect(pkg.description).toBe(`${ZH_TAGLINE} | ${EN_TAGLINE}`)
     expect(pkg.name).toBe('dsh-fortisloop')
-    expect(pkg.version).toBe(CANDIDATE_VERSION)
+    expect(pkg.version).toBe(PACKAGE_VERSION)
     expect(pkg.engines).toEqual({ node: NODE_RANGE, dsh: DSH_RANGE })
     expect(pkg.packageManager).toBe('pnpm@11.28.5')
     expect(read('README.md').startsWith('<p align="left">')).toBe(true)
