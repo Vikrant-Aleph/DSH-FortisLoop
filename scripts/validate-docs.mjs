@@ -14,7 +14,7 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from './render-diagrams.mjs'
 import { validateWebp } from './verify-pack.mjs'
-import { PACKAGE_VERSION } from './doc-version.mjs'
+import { PACKAGE_VERSION, validateDocVersionFiles } from './doc-version.mjs'
 
 const CURRENT_GUIDES = [
   ['README.en.md', 'README.md'],
@@ -2194,6 +2194,7 @@ export function validateBilingualPairs(root, pairs = BILINGUAL_PAIRS) {
 /** WebP icon, locale metadata, and manifest checks for the delivered package. */
 export function validateMetadataAndAssets(root) {
   const issues = []
+  for (const message of validateDocVersionFiles(root)) issue(issues, message)
   const icon = 'icon.webp'
   if (!exists(root, icon)) {
     issue(issues, `${icon} is missing`)

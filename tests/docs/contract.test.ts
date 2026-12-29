@@ -53,7 +53,7 @@ import {
 } from '../../scripts/validate-docs.mjs'
 import { DIAGRAMS_PER_README, extractMermaidBlocks } from '../../scripts/render-diagrams.mjs'
 import { validateWebp } from '../../scripts/verify-pack.mjs'
-import { PACKAGE_VERSION } from '../../scripts/doc-version.mjs'
+import { PACKAGE_VERSION, renderDocVersion, validateDocVersionFiles } from '../../scripts/doc-version.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n?/g, '\n')
@@ -107,6 +107,9 @@ function countExecutedHostCases(source: string): number {
 function copyDocs(target: string): void {
   fs.mkdirSync(path.join(target, 'docs'), { recursive: true })
   fs.mkdirSync(path.join(target, 'locale'), { recursive: true })
+  fs.cpSync(path.join(root, 'docs', 'templates'), path.join(target, 'docs', 'templates'), {
+    recursive: true,
+  })
   fs.cpSync(path.join(root, 'eval', 'offline'), path.join(target, 'eval', 'offline'), { recursive: true })
   for (const name of fs.readdirSync(path.join(root, 'docs'))) {
     if (name.endsWith('.md')) fs.copyFileSync(path.join(root, 'docs', name), path.join(target, 'docs', name))
@@ -809,6 +812,23 @@ describe('documentation contract', () => {
       'docs/DETAIL.md': ['验收通过', '仍有遗漏', '未验证', '需要澄清', '受阻'],
     })) {
       for (const verdict of verdicts) expect(read(file), `${file}: ${verdict}`).toContain(verdict)
+    }
+  })
+
+  it('renders current documentation versions from package.json and detects template drift', () => {
+    expect(renderDocVersion('v{{VERSION}}')).toBe(`v${PACKAGE_VERSION}`)
+    expect(() => renderDocVersion('{{UNKNOWN}}')).toThrow(/Unknown documentation template token/)
+    expect(validateDocVersionFiles(root)).toEqual([])
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fortisloop-doc-version-'))
+    try {
+      copyDocs(temp)
+      const readme = path.join(temp, 'README.md')
+      fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace(PACKAGE_VERSION, '9.9.9'), 'utf8')
+      expect(validateDocVersionFiles(temp)).toContain(
+        'README.md is out of sync with docs/templates/README.md.tmpl; run pnpm docs:version',
+      )
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
     }
   })
 

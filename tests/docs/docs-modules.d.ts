@@ -54,6 +54,9 @@ declare module '*/validate-docs.mjs' {
 
 declare module '*/doc-version.mjs' {
   export const PACKAGE_VERSION: string
+  export const DOC_VERSION_FILES: { template: string; output: string }[]
+  export function renderDocVersion(template: string, version?: string): string
+  export function validateDocVersionFiles(root?: string): string[]
 }
 
 declare module '*/render-diagrams.mjs' {

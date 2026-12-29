@@ -9,7 +9,7 @@
 - 将双语 README、使用指南、插件详情和贡献指南中的当前 GitHub 版本、下载文件名与运行手册示例统一为 `0.1.3`；只保留 `0.1.2` 的历史版本、兼容说明和“自 0.1.2 起适用”的行为来源。
 - 文档校验器与文档契约的当前版本常量同步为 `0.1.3`，保留 `0.1.2` 的历史发布与 npm 独立更新说明。
 - `node scripts/validate-docs.mjs` 通过；`vitest run tests/docs` 30 项通过；`vitest run tests/release` 186 项通过；`git diff --check` 通过。
-- 文档校验、文档契约和发布测试现统一从 `package.json.version` 读取当前版本，移除各自硬编码的版本常量；贡献指南同步说明这一单一来源。
+- 双语文档模板使用 `{{VERSION}}`，`pnpm docs:version` 从 `package.json.version` 生成提交用的 Markdown；文档校验、文档契约和发布测试直接读取同一版本来源，并检查生成结果是否漂移。贡献指南同步说明该维护流程。
 
 ## 边界
 

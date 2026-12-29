@@ -71,6 +71,7 @@
     "test:docs": "vitest run tests/docs",
     "test:host": "pnpm build && vitest run --config vitest.host.config.ts",
     "test:coverage": "vitest run --coverage tests/unit tests/integration tests/release",
+    "docs:version": "node scripts/doc-version.mjs",
     "docs:render": "node scripts/render-diagrams.mjs",
     "eval:offline": "pnpm build && node eval/offline-evaluate.mjs",
     "eval:offline:check": "node eval/offline-evaluate.mjs --quiet",
